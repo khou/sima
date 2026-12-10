@@ -1,6 +1,7 @@
-import { logFailure } from "./log.js";
+import { logFailure, logInfo } from "./log.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
@@ -27,6 +28,8 @@ export const clean = z
   .transform((s) => s.trim());
 export const required = (max: number) => clean.pipe(z.string().min(1).max(max));
 export const subject = required(200);
+const loggedTokens = new Set<string>();
+let lastAuthFailure = -Infinity;
 export function mountMcp(
   app: Express,
   pool: pg.Pool,
@@ -47,11 +50,22 @@ export function mountMcp(
       }
       next();
     },
-    requireBearerAuth({
-      verifier: provider,
+    (req, res, next) => requireBearerAuth({
+      verifier: {
+        async verifyAccessToken(raw) {
+          try { return await provider.verifyAccessToken(raw); }
+          catch (err) {
+            if (err instanceof InvalidTokenError && Date.now() - lastAuthFailure >= 10000) {
+              lastAuthFailure = Date.now();
+              logInfo("mcp_auth_failed", { status: 401 }, req, res);
+            }
+            throw err;
+          }
+        },
+      },
       resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
       expectedResource: resource,
-    }),
+    })(req, res, next),
     async (req, res) => {
       const {
         workspace_id: w,
@@ -62,6 +76,12 @@ export function mountMcp(
         bot_id: string;
         name: string;
       };
+      const digest = hash(req.auth!.token);
+      if (!loggedTokens.has(digest)) {
+        loggedTokens.add(digest);
+        if (loggedTokens.size > 1000) loggedTokens.delete(loggedTokens.values().next().value!);
+        logInfo("mcp_auth_ok", { client_id: req.auth!.clientId.slice(0, 6), bot_id: b }, req, res);
+      }
       const callId = res.locals.request_id;
       const server = new McpServer(
         { name: "SIMA", version: "1.0.0" },

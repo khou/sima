@@ -17,3 +17,11 @@ export function logFailure(err: unknown, status: number, req?: Request, res?: Re
   }));
   return request_id;
 }
+
+export function logInfo(event: string, fields: Record<string, unknown>, req?: Request, res?: Response) {
+  console.log(JSON.stringify({
+    level: "info", event, request_id: res?.locals.request_id ?? randomUUID(),
+    route: req?.route?.path ?? req?.path ?? "background",
+    status: res?.statusCode ?? 200, ...fields,
+  }));
+}

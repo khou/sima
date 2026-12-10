@@ -104,12 +104,12 @@ export function fixture(publicUrl?: string) {
       .split(";")[0];
     return { cookie, csrf: (await board({ cookie })).csrf_token };
   }
-  async function register(name = "Bot", uri = redirect): Promise<string> {
+  async function register(name = "Bot", uri: string | string[] = redirect): Promise<string> {
     const response = await req("/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        redirect_uris: [uri],
+        redirect_uris: Array.isArray(uri) ? uri : [uri],
         token_endpoint_auth_method: "none",
         client_name: name,
       }),
@@ -168,8 +168,7 @@ export function fixture(publicUrl?: string) {
       id: await consentId(clientId, h),
       decision: "approve",
     });
-    expect(response.status).toBe(303);
-    const location = new URL(response.headers.get("location")!);
+    const location = await consentCallback(response);
     expect(location.searchParams.get("state")).toBe("client-state");
     const code = location.searchParams.get("code");
     expect(code).toBeTruthy();
@@ -277,3 +276,13 @@ export const question = (workstream_id: string) => ({
   options: ["yes", "no"],
   context: "Context",
 });
+
+export async function consentCallback(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const html = await response.text();
+  const href = html.match(/<a class="primary" href="([^"]+)">Continue<\/a>/)?.[1];
+  expect(!!href).toBe(true);
+  expect(html.includes('<meta http-equiv="refresh" content="0;url=' + href + '">')).toBe(true);
+  return new URL(href!.replaceAll("&amp;", "&").replaceAll("&#39;", "'"));
+}

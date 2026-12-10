@@ -56,3 +56,7 @@ Sessions, MCP tokens and refresh tokens carry over; only a person who is mid-sig
 Postgres serializes tool transactions, so one or two app machines are both safe. The app runs on one machine. Rate limits are per machine, so two machines double them.
 
 Add PUBLIC_URL/mcp as a custom connector and approve it on the board.
+
+## OAuth consent
+
+The consent POST returns a 200 interstitial with a Continue link and automatic navigation, not a redirect. Repeated Approve returns the same code until redeemed or expired. JSON info events: `authorize_consent_shown`, `consent_approved`, `consent_approved_repeat`, `consent_denied`, `token_issued`, `token_error`, `mcp_auth_ok`, `mcp_auth_failed`.

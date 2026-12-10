@@ -173,8 +173,8 @@ async function main() {
           headers: { origin: base, "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ csrf, id, decision: "approve" }),
         });
-        check(approval.status === 303, "Consent failed");
-        const location = approval.headers.get("location");
+        check(approval.status === 200, "Consent failed");
+        const location = (await approval.text()).match(/<a class="primary" href="([^"]+)">Continue<\/a>/)?.[1]?.replaceAll("&amp;", "&");
         check(location, "Missing callback");
         const callback = new URL(location);
         check(callback.origin + callback.pathname === redirectUrl && callback.searchParams.get("state") === state, "Invalid callback");

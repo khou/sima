@@ -1,6 +1,6 @@
 import { chromium, type Browser } from "playwright";
 import { createServer, type Server } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -24,10 +24,10 @@ async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
     throw new Error("Step failed");
   }
 }
-async function listen(server: Server) {
+async function listen(server: Server, host = "localhost") {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "localhost", resolve);
+    server.listen(0, host, resolve);
   });
   const address = server.address();
   check(address && typeof address !== "string", "Missing listener");
@@ -91,6 +91,70 @@ async function main() {
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
   });
+  const hopContext = await chrome.newContext();
+  await hopContext.addCookies(await page.context().cookies());
+  const hopPage = await hopContext.newPage();
+  const serverB = createServer();
+  const serverA = createServer();
+  try {
+    const target = "http://127.0.0.1:" + await listen(serverB, "127.0.0.1") + "/cb";
+    const callback = "http://localhost:" + await listen(serverA) + "/cb";
+    let received: URLSearchParams | undefined;
+    serverB.on("request", (req, res) => {
+      const url = new URL(req.url ?? "/", target);
+      if (url.pathname === "/cb") received = url.searchParams;
+      res.end("Connected");
+    });
+    serverA.on("request", (req, res) => {
+      const url = new URL(req.url ?? "/", callback);
+      res.writeHead(308, { location: target + url.search }).end();
+    });
+    const violations: string[] = [];
+    hopPage.on("console", msg => {
+      if (/content security policy|form-action/i.test(msg.text())) violations.push("CSP violation");
+    });
+    for (const double of [false, true]) {
+      await step(double ? "Chrome double Approve follows a cross-origin redirect hop" : "Chrome Approve follows a cross-origin redirect hop", async () => {
+        received = undefined;
+        violations.length = 0;
+        const registration = await hopPage.request.post(base + "/register", { data: {
+          client_name: "Redirect hop test", redirect_uris: [callback], token_endpoint_auth_method: "none",
+        } });
+        check(registration.status() === 201, "DCR failed");
+        const { client_id } = await registration.json();
+        const verifier = randomBytes(32).toString("base64url");
+        const state = randomUUID();
+        await hopPage.goto(base + "/authorize?" + new URLSearchParams({
+          client_id, redirect_uri: callback, response_type: "code", state,
+          code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+          code_challenge_method: "S256",
+        }));
+        const approve = hopPage.getByRole("button", { name: "Approve" });
+        if (double) await approve.dblclick();
+        else await approve.click();
+        await hopPage.waitForURL(target + "**", { timeout: 10000 });
+        check(violations.length === 0, "CSP blocked the callback");
+        const query = received as URLSearchParams | undefined;
+        const code = query?.get("code");
+        check(code && query?.get("state") === state, "Missing callback code or state");
+        const exchanged = await hopPage.request.post(base + "/token", { form: {
+          client_id, grant_type: "authorization_code", redirect_uri: callback, code, code_verifier: verifier,
+        } });
+        check(exchanged.status() === 200, "Code exchange failed");
+        const { access_token } = await exchanged.json();
+        const init = await hopPage.request.post(base + "/mcp", {
+          headers: { authorization: "Bearer " + access_token, accept: "application/json, text/event-stream" },
+          data: { jsonrpc: "2.0", id: 1, method: "initialize", params: {
+            protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "hop-test", version: "1" },
+          } },
+        });
+        check(init.status() === 200 && (await init.json()).result, "MCP initialize failed");
+      });
+    }
+  } finally {
+    await hopContext.close();
+    await Promise.all([close(serverA), close(serverB)]);
+  }
   await step("Board copy setup text and responsive layout", async () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
     const setup = await page.locator("#setup-text").textContent();
@@ -226,7 +290,7 @@ async function main() {
     const before = await page.request.get(base + "/api/board");
     check(before.ok(), "Expected signed-in board");
     const board = await before.json();
-    const removePath = "/api/bots/" + board.bots[0].id;
+    const removePath = "/api/bots/" + board.bots.find((b: {name: string}) => b.name === "SIMA local e2e bot").id;
     const foreignBase = "http://localhost:" + await listen(foreign);
     foreign.on("request", (_req, res) => {
       res.writeHead(200, { "Content-Type": "text/html" }).end(
@@ -257,7 +321,7 @@ async function main() {
     check(await page.getByRole("button", { name: "Add", exact: true }).count() === 0, "Unexpected Add button");
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
-    check(posts.length === 5 && posts.filter(p => p.status === 303).length === 3 && posts.filter(p => p.status === 403).length === 2, "Expected three 303 and two 403 form responses");
+    check(posts.length === 5 && posts.filter(p => p.status === 303).length === 2 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, two 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });
 
@@ -265,7 +329,8 @@ async function main() {
 
 try {
   await main();
-} catch {
+} catch (error) {
+  console.error("FAIL unexpected:", error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 } finally {
   try {

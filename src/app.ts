@@ -7,7 +7,7 @@ import cookieParser from "cookie-parser";
 import type pg from "pg";
 import type { Config } from "./config.js";
 import { github, loginRoutes } from "./web.js";
-import { oauth } from "./oauth.js";
+import { oauth, tokenLogging } from "./oauth.js";
 import { mountMcp } from "./mcp.js";
 import { mountBoard } from "./board.js";
 export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
@@ -50,6 +50,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
     next();
   });
   app.get("/consent.css", (_req, res) => res.type("css").send(consentCss));
+  app.post("/token", tokenLogging);
   app.use(
     cookieParser(),
     express.json({ limit: "64kb" }),

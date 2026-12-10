@@ -1,6 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import type pg from "pg";
-import type { Express } from "express";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { logInfo } from "./log.js";
+import type { Express, Request, Response, NextFunction } from "express";
 import {
   OAuthServerProvider,
   AuthorizationParams,
@@ -21,7 +23,16 @@ import { metadata, validRedirect } from "./cimd.js";
 import { consentPage } from "./consent-page.js";
 import type { Config } from "./config.js";
 let activeMetadata = 0;
+const tokenContext = new AsyncLocalStorage<{ req: Request; res: Response }>();
 export function oauth(app: Express, pool: pg.Pool, config: Config) {
+  const issued = (grant_type: string, client_id: string, bot_id: string) => {
+    const ctx = tokenContext.getStore();
+    logInfo("token_issued", { route: "/token", grant_type, client_id: client_id.slice(0, 6), bot_id }, ctx?.req, ctx?.res);
+  };
+  const reason = (value: string) => {
+    const ctx = tokenContext.getStore();
+    if (ctx) ctx.res.locals.token_reason = value;
+  };
   const resource = new URL(config.PUBLIC_URL + "/mcp");
   const inflight = new Map<string, ReturnType<typeof metadata>>();
   const cache = new Map<
@@ -34,8 +45,10 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       ? new URL(c.client_id).host
       : c.client_id);
   const checkResource = (r?: URL) => {
-    if (r && r.href !== resource.href)
+    if (r && r.href !== resource.href) {
+      reason("resource_mismatch");
       throw new InvalidRequestError("Invalid resource");
+    }
   };
   async function issue(
     db: pg.PoolClient,
@@ -183,13 +196,10 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           [hash(id), s.workspace_id, client.client_id, JSON.stringify(params)],
         );
       });
-      // form-action also checks the 303 redirect chain.
-      res.set(
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self' " +
-          new URL(params.redirectUri).origin +
-          "; frame-ancestors 'none'; base-uri 'none'",
-      );
+      logInfo("authorize_consent_shown", {
+        route: "/authorize", client_host: client.client_id.startsWith("https:") ? new URL(client.client_id).host : "dcr",
+        redirect_origin: new URL(params.redirectUri).origin,
+      }, res.req, res);
       res.send(
         consentPage(
           '<p class="eyebrow">Sima · Bot connection</p><h1>Connect ' +
@@ -217,14 +227,14 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           [hash(code), client.client_id],
         )
       ).rows[0];
-      if (!row) throw new InvalidGrantError("Invalid code");
+      if (!row) { reason("code_not_found"); throw new InvalidGrantError("Invalid code"); }
       return row.challenge;
     },
     async exchangeAuthorizationCode(client, code, _verifier, redirect, r) {
       checkResource(r);
-      return tx(pool, async (db) => {
-        await db.query(
-          "SELECT b.id FROM bots b JOIN oauth_codes c ON c.workspace_id=b.workspace_id AND c.bot_id=b.id WHERE c.hash=$1 AND b.client_id=$2 FOR UPDATE OF b",
+      const result = await tx(pool, async (db) => {
+        const locked = await db.query(
+          "SELECT b.id,c.redirect_uri FROM bots b JOIN oauth_codes c ON c.workspace_id=b.workspace_id AND c.bot_id=b.id WHERE c.hash=$1 AND b.client_id=$2 FOR UPDATE OF b",
           [hash(code), client.client_id],
         );
         const row = (
@@ -233,11 +243,15 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
             [hash(code), client.client_id, redirect],
           )
         ).rows[0];
-        if (!row) throw new InvalidGrantError("Invalid code");
-        if (row.resource && r && row.resource !== r.href)
+        if (!row) { reason(locked.rows[0] && locked.rows[0].redirect_uri !== redirect ? "redirect_mismatch" : "code_not_found"); throw new InvalidGrantError("Invalid code"); }
+        if (row.resource && r && row.resource !== r.href) {
+          reason("resource_mismatch");
           throw new InvalidGrantError("Invalid resource");
-        return issue(db, row);
+        }
+        return { tokens: await issue(db, row), bot_id: row.bot_id };
       });
+      issued("authorization_code", client.client_id, result.bot_id);
+      return result.tokens;
     },
     async exchangeRefreshToken(client, refresh, _scopes, r) {
       checkResource(r);
@@ -263,10 +277,11 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         await db.query("UPDATE oauth_tokens SET used=true WHERE hash=$1", [
           hash(refresh),
         ]);
-        return issue(db, row);
+        return { tokens: await issue(db, row), bot_id: row.bot_id };
       });
-      if (!result) throw new InvalidGrantError("Invalid refresh token");
-      return result;
+      if (!result) { reason("invalid_refresh_token"); throw new InvalidGrantError("Invalid refresh token"); }
+      issued("refresh_token", client.client_id, result.bot_id);
+      return result.tokens;
     },
     async verifyAccessToken(raw) {
       const row = (
@@ -314,6 +329,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     if (!["approve", "deny"].includes(req.body?.decision))
       return fail(400, "bad_decision");
 
+    const code = createHmac("sha256", config.SIMA_COOKIE_KEY).update("consent-code:" + req.body.id).digest("base64url");
     const key = [hash(req.body.id), s.workspace_id];
     const sql = "SELECT * FROM consents WHERE hash=$1 AND workspace_id=$2 AND expires_at>now()";
     const initial = (await pool.query(sql, key)).rows[0];
@@ -325,21 +341,29 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [s.workspace_id]);
       const row = (await db.query(sql + " FOR UPDATE", key)).rows[0];
       if (!row) return { reason: "consent_not_found" };
-      if (row.params.approved === true)
-        return req.body.decision === "approve"
-          ? { approved: true }
-          : { reason: "consent_already_approved" };
+      if (row.params.approved === true) {
+        if (req.body.decision !== "approve") return { reason: "consent_already_approved" };
+        const existing = (await db.query(
+          "SELECT c.redirect_uri,b.id,b.name FROM oauth_codes c JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id WHERE c.hash=$1 AND c.workspace_id=$2 AND b.client_id=$3 AND NOT b.removed AND c.expires_at>now()",
+          [hash(code), s.workspace_id, row.client_id],
+        )).rows[0];
+        if (!existing) return { approved: true };
+        const url = new URL(existing.redirect_uri);
+        if (row.params.state !== undefined) url.searchParams.set("state", row.params.state);
+        url.searchParams.set("code", code);
+        return { location: url.href, name: existing.name, event: "consent_approved_repeat", client_id: row.client_id, bot_id: existing.id };
+      }
       const params = row.params as AuthorizationParams;
       if (!client) return { reason: "client_not_found" };
       if (!client.redirect_uris.includes(params.redirectUri))
         return { reason: "redirect_not_registered" };
       const url = new URL(params.redirectUri);
-      if (params.state) url.searchParams.set("state", params.state);
+      if (params.state !== undefined) url.searchParams.set("state", params.state);
       if (req.body.decision === "deny") {
         await db.query("DELETE FROM consents WHERE hash=$1 AND workspace_id=$2", key);
         url.searchParams.set("error", "access_denied");
+        return { location: url.href, name: name(client), event: "consent_denied", client_id: client.client_id, bot_id: null };
       } else {
-        const code = token();
         const bot = (
           await db.query(
             "INSERT INTO bots(workspace_id,client_id,name) VALUES($1,$2,$3) ON CONFLICT(workspace_id,client_id) DO UPDATE SET removed=false,name=excluded.name RETURNING id",
@@ -350,21 +374,32 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           "INSERT INTO oauth_codes VALUES($1,$2,$3,$4,$5,$6,now()+interval '10 minutes')",
           [hash(code), s.workspace_id, bot.id, params.codeChallenge, params.redirectUri, params.resource ?? null],
         );
-        // Keep a bounded receipt until the original expiry, without storing the raw code.
+        // Keep a bounded receipt for the code lifetime, without storing the raw code.
         await db.query(
-          "UPDATE consents SET params=$3 WHERE hash=$1 AND workspace_id=$2",
-          [...key, JSON.stringify({ approved: true })],
+          "UPDATE consents SET params=$3,expires_at=now()+interval '10 minutes' WHERE hash=$1 AND workspace_id=$2",
+          [...key, JSON.stringify({ approved: true, state: params.state })],
         );
         url.searchParams.set("code", code);
+        return { location: url.href, name: name(client), event: "consent_approved", client_id: client.client_id, bot_id: bot.id };
       }
-      return { location: url.href };
     });
     if (result.reason) return fail(400, result.reason);
     if (result.approved) {
       res.send(consentPage('<p class="eyebrow">Sima · Bot connection</p><h1>Connection already approved</h1><p>Return to your bot to continue. If it did not connect, try connecting again from your bot.</p>'));
       return;
     }
-    res.redirect(303, result.location!);
+    const location = escape(result.location!);
+    const title = "Returning to " + escape(result.name) + "…";
+    logInfo(result.event!, {
+      client_id: result.client_id!.slice(0, 6), bot_id: result.bot_id,
+      redirect_origin: new URL(result.location!).origin,
+    }, req, res);
+    res.send(consentPage(
+      '<p class="eyebrow">Sima · Bot connection</p><h1>' + title + '</h1><p>' +
+      (result.event === "consent_denied" ? "Connection denied" : "Connection approved") +
+      '.</p><a class="primary" href="' + location + '">Continue</a>',
+      '<meta http-equiv="refresh" content="0;url=' + location + '">', title,
+    ));
   });
   const opts = {
     provider,
@@ -410,4 +445,31 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   });
   app.use(mcpAuthRouter(opts));
   return provider;
+}
+
+const oauthErrors = new Set([
+  "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+  "unsupported_grant_type", "invalid_scope", "server_error", "temporarily_unavailable",
+  "too_many_requests", "invalid_token", "access_denied", "method_not_allowed",
+  "unsupported_response_type", "unsupported_token_type", "invalid_client_metadata",
+  "insufficient_scope", "invalid_target",
+]);
+
+export function tokenLogging(req: Request, res: Response, next: NextFunction) {
+  const send = res.send.bind(res);
+  res.send = (body?: unknown) => {
+    if (res.statusCode >= 400) {
+      let payload: { error?: string; error_description?: string } = {};
+      try { if (typeof body === "string") payload = JSON.parse(body); } catch {}
+      const error = payload?.error;
+      logInfo("token_error", {
+        route: "/token",
+        error: typeof error === "string" && oauthErrors.has(error)
+          ? error : res.statusCode === 400 || res.statusCode === 413 ? "invalid_request" : "server_error",
+        reason: res.locals.token_reason ?? (payload?.error_description === "code_verifier does not match the challenge" ? "pkce_mismatch" : undefined),
+      }, req, res);
+    }
+    return send(body);
+  };
+  tokenContext.run({ req, res }, next);
 }

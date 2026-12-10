@@ -1,5 +1,5 @@
-export const consentPage = (body: string) =>
-  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sima · Bot connection</title><link rel="stylesheet" href="/consent.css"><body><main>' +
+export const consentPage = (body: string, head = "", title = "Sima · Bot connection") =>
+  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + title + '</title>' + head + '<link rel="stylesheet" href="/consent.css"><body><main>' +
   body + "</main></body></html>";
 
 export const consentError = () => consentPage(
@@ -20,9 +20,10 @@ export const consentCss = `
   .eyebrow { margin-bottom: 0; font-weight: 600; }
   .note { border-top: 1px solid rgba(255,255,255,.08); padding-top: 16px; }
   form { display: flex; gap: 10px; flex-wrap: wrap; }
-  button { font: inherit; font-weight: 600; border-radius: 999px; padding: 12px 24px;
+  button, a.primary { font: inherit; font-weight: 600; border-radius: 999px; padding: 12px 24px;
     min-height: 48px; cursor: pointer; border: 1px solid transparent; }
   .primary { flex: 1; background: #e5eaff; color: #121316; }
   .secondary { background: transparent; color: #c9cbd2; border-color: rgba(255,255,255,.12); }
-  button:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
+  a.primary { display: inline-block; text-decoration: none; text-align: center; }
+  button:focus-visible, a.primary:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
 `;

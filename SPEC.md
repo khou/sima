@@ -31,6 +31,8 @@ A bot connects only through the standard MCP authorization: OAuth 2.1, with PKCE
 3. The person signs in with GitHub and approves access.
 4. The bot is connected.
 
+The consent POST returns a 200 interstitial with a Continue link and automatic navigation, not a redirect. Repeated Approve returns the same code until redeemed or expired. JSON info events: `authorize_consent_shown`, `consent_approved`, `consent_approved_repeat`, `consent_denied`, `token_issued`, `token_error`, `mcp_auth_ok`, `mcp_auth_failed`.
+
 There is one bot per (workspace, OAuth client).
 
 Each connected bot appears on the board by name, with a remove button that revokes its access.
