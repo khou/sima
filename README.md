@@ -35,10 +35,10 @@ Use this deploy order:
 4. Check `fly status`, `fly logs` and `/healthz`.
 5. Sign in once in a browser.
 
-Do not deploy before step 2.
+Do not deploy before you stage SIMA_COOKIE_KEY.
 
 Sessions, MCP tokens and refresh tokens carry over; only a person who is mid-sign-in during the deploy gets a 400 and clicks sign-in again.
 
-Postgres serializes tool transactions, so one or two app machines are both safe. The app runs on one machine, but two machines double the per-machine rate limits.
+Postgres serializes tool transactions, so one or two app machines are both safe. The app runs on one machine. Rate limits are per machine, so two machines double them.
 
 Add PUBLIC_URL/mcp as a custom connector and approve it on the board.
