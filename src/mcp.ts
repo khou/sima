@@ -13,8 +13,8 @@ export const rules =
 const purpose =
   "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
-  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A to-do is unclaimed work that only bots can add through MCP. Use claim_todo to turn a to-do into your workstream or resume a parked workstream. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
-  "Statuses are todo (To do), progress (In progress), input (Needs your input), review (In review), and done (Done). Use set_status to move a workstream to todo, progress, review, or done. Use ask to ask the human a question on a workstream; it moves to input. A human answer moves it back to progress. The human can park a card to move it to todo when no question is pending. Use check_answers to read the human's answers at the start of each turn.";
+  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
+  "Statuses are progress (In progress), input (Needs your input), review (In review), and done (Done). Use set_status to move a workstream to progress, review, or done. Use ask to ask the human a question on a workstream; it moves to input. A human answer moves it back to progress. Use check_answers to read the human's answers at the start of each turn.";
 const instructions = purpose + "\n\n" + concepts + "\n\n" + rules;
 export const setup = (url: string) =>
   "Connect to " +
@@ -75,7 +75,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream/todo), subject, status (todo/progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
             },
           ],
         }),
@@ -126,7 +126,7 @@ export function mountMcp(
               )
                 return { error: "auth error", unread_answers: [] };
               if (
-                ["start_workstream", "add_todo"].includes(name) &&
+                name === "start_workstream" &&
                 (await cardLimit(db, w))
               )
                 return { error: "card limit reached", unread_answers: [] };
@@ -187,17 +187,17 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id, a.line],
             )
           ).rows[0],
       );
       tool(
         "set_status",
-        "Move a workstream to todo (To do), progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input). Fails with question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
+        "Move a workstream to progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input). Fails with not found for an unavailable workstream, question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
         {
           workstream_id: id,
-          status: z.enum(["todo", "progress", "review", "done"]),
+          status: z.enum(["progress", "review", "done"]),
         },
         async (db, a) => {
           if (
@@ -222,7 +222,7 @@ export function mountMcp(
             return "question pending";
           const result = (
             await db.query(
-              "UPDATE cards SET status=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              "UPDATE cards SET status=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id, a.status],
             )
           ).rows[0];
@@ -251,7 +251,7 @@ export function mountMcp(
             return "card limit reached";
           const card = (
             await db.query(
-              "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id],
             )
           ).rows[0];
@@ -289,42 +289,6 @@ export function mountMcp(
         "Read unread human answers. Call at the start of each turn.",
         {},
         async () => null,
-      );
-      tool(
-        "add_todo",
-        "Add an unclaimed to-do. Only bots add to-dos through MCP.",
-        { subject },
-        async (db, a) =>
-          (
-            await db.query(
-              "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) VALUES($1,'todo',$2,'todo','bot',$3) RETURNING id",
-              [w, a.subject, name],
-            )
-          ).rows[0],
-      );
-      tool(
-        "list_todos",
-        "List unclaimed to-dos and your parked workstreams in To do.",
-        {},
-        async (db) =>
-          (
-            await db.query(
-              "SELECT id,subject,creator_kind,creator_name FROM cards WHERE workspace_id=$1 AND status='todo' AND ((kind='todo' AND bot_id IS NULL) OR (kind='thread' AND bot_id=$2)) ORDER BY created_at,id LIMIT 200",
-              [w, b],
-            )
-          ).rows,
-      );
-      tool(
-        "claim_todo",
-        "Claim a to-do as your workstream or resume your parked workstream. Moves it to progress (In progress). Returns not found if the card is neither an unclaimed to-do nor your own parked workstream.",
-        { todo_id: id },
-        async (db, a) =>
-          (
-            await db.query(
-              "UPDATE cards SET kind='thread',status='progress',bot_id=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2 AND status='todo' AND ((kind='todo' AND bot_id IS NULL) OR (kind='thread' AND bot_id=$3)) RETURNING id",
-              [w, a.todo_id, b],
-            )
-          ).rows[0],
       );
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

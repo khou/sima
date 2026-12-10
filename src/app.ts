@@ -1,6 +1,7 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
+import { consentCss, consentError } from "./consent-page.js";
 import { logFailure } from "./log.js";
 import cookieParser from "cookie-parser";
 import type pg from "pg";
@@ -27,6 +28,28 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
     });
     next();
   });
+  // Render direct OAuth route failures consistently, including parser and SDK errors.
+  // Preserve protocol redirects (including OAuth errors sent to validated callbacks).
+  app.all(["/consent", "/authorize"], (req, res, next) => {
+    const route = req.path.toLowerCase().replace(/\/$/, "");
+    res.locals.oauth_route = route;
+    const send = res.send.bind(res);
+    res.send = (body?: unknown) => {
+      if (res.statusCode >= 400) {
+        const status = res.statusCode;
+        const reason = res.locals.oauth_reason ?? ({
+          400: "invalid_request", 403: "forbidden", 404: "not_found",
+          405: "method_not_allowed", 413: "payload_too_large", 429: "rate_limited",
+        } as Record<number, string>)[status] ?? "internal_error";
+        logFailure(res.locals.oauth_error ?? new Error(), status, req, res, route, reason);
+        res.type("html");
+        return send(consentError());
+      }
+      return send(body);
+    };
+    next();
+  });
+  app.get("/consent.css", (_req, res) => res.type("css").send(consentCss));
   app.use(
     cookieParser(),
     express.json({ limit: "64kb" }),
@@ -47,6 +70,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
       return false;
     };
     if ((req.path !== "/mcp" && nul(req.body)) || nul(req.query)) {
+      res.locals.oauth_reason = "invalid_input";
       res.status(400).json({ error: "bad request" });
       return;
     }
@@ -68,6 +92,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
   );
   loginRoutes(app, pool, config, gh);
   const provider = oauth(app, pool, config);
+  app.all(["/consent", "/authorize"], (_req, res) => res.sendStatus(404));
   mountMcp(app, pool, provider, config.PUBLIC_URL);
   mountBoard(app, pool, config);
   app.use(
@@ -78,7 +103,14 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
       _next: express.NextFunction,
     ) => {
       const status = (err as { status?: number })?.status;
-      const request_id = logFailure(err, status === 400 || status === 413 ? status : 500, req, res, "unmatched");
+      const responseStatus = status === 400 || status === 413 ? status : 500;
+      if (res.locals.oauth_route && !res.headersSent) {
+        res.locals.oauth_error = err;
+        if (status === 400) res.locals.oauth_reason = "invalid_body";
+        res.sendStatus(responseStatus);
+        return;
+      }
+      const request_id = logFailure(err, responseStatus, req, res, "unmatched");
       if (status === 400 || status === 413) {
         res.status(status).json({
           error: status === 400 ? "bad request" : "payload too large",

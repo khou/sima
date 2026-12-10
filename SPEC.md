@@ -92,16 +92,15 @@ The workstream rename changes the MCP and board API names; the old names are no 
 
 Existing card IDs and database rows stay valid. Connected bots must reconnect and replace their saved rules text with the updated rules.
 
+**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit.
+
 ## MCP tools
 
 - `start_workstream(subject)`: start a workstream in In progress for a separate task or goal and return its id.
 - `update(workstream_id, line)`: update the current status sentence on a notable change.
-- `set_status(workstream_id, status)`: set the column (todo, progress, review, done). Fails with `question pending` while a question is open, or `card limit reached` when reopening a done card would exceed the open-card limit.
+- `set_status(workstream_id, status)`: set the column (progress, review, done). Fails with `not found` for an unavailable workstream, `question pending` while a question is open, or `card limit reached` when reopening a done card would exceed the open-card limit.
 - `ask(workstream_id, question, options, context)`: ask the human a question. The card moves to Needs your input.
 - `check_answers()`: read unread human answers at the start of each turn.
-- `add_todo(subject)`: add an unclaimed to-do. Only bots add to-dos through MCP.
-- `list_todos()`: list unclaimed to-dos and the bot’s parked workstreams.
-- `claim_todo(todo_id)`: claim a to-do as a workstream or resume a parked workstream. The card moves to In progress. Returns `not found` if the card is neither an unclaimed to-do nor your own parked workstream.
 
 ## Answers back to bots
 
@@ -113,7 +112,7 @@ An answer is returned in the call that first includes it and in the bot’s next
 
 ## Cards
 
-A workstream is any task or goal the human gave the bot. A to-do is unclaimed work that only bots can add through MCP. Each connected bot owns its workstream cards and keeps them current. A bot can mention its dispatched sessions in the live line.
+A workstream is any task or goal the human gave the bot. Each connected bot owns its workstream cards and keeps them current. A bot can mention its dispatched sessions in the live line.
 
 Each card shows:
 - Subject: a short phrase.
@@ -125,11 +124,10 @@ Each card shows:
 
 | Column | Rule |
 |---|---|
-| To do | Unclaimed to-dos and parked workstreams (todo). |
 | In progress | The bot works on the workstream (progress). A human answer moves it here. |
 | Needs your input | The bot asked the human a question with `ask` (input). |
 | In review | The bot sets this state (review). |
-| Done | The bot sets this state (done). |
+| Done | The bot sets this state (done); removing a bot also closes its open cards and marks them "bot removed". |
 
 - Needs your input holds only questions for the human.
 - The card in Needs your input shows the question, the options and short context.
@@ -140,7 +138,6 @@ Each card shows:
 
 Bots create cards and move them between columns. The server stores and shows what bots send.
 
-Only bots can add to-dos, using the MCP tool `add_todo`.
 
 The human writes answers to questions on the board.
 
@@ -149,8 +146,8 @@ The human writes answers to questions on the board.
 - The Fly app with the API, the board and the remote MCP endpoint.
 - GitHub sign-in, and one workspace per person.
 - OAuth for bots, and the list of connected bots with a remove button.
-- The eight MCP tools, the rules, and answers in tool responses.
-- The five columns and to-dos.
+- The five MCP tools, the rules, and answers in tool responses.
+- The four columns.
 
 ## Storage
 

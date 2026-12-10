@@ -98,11 +98,32 @@ async function main() {
     check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
     await page.getByRole("button", { name: "Copy setup text" }).click();
     await page.locator(".copy-button.copied").waitFor();
-    check(await page.evaluate(() => navigator.clipboard.readText()) === setup, "Clipboard text differs from setup");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    check(copied === setup, "Clipboard text differs from setup");
+    check(copied === copied.trim(), "Clipboard text has surrounding whitespace");
     check(await page.locator(".setup-block [role=status]").textContent() === "Copied", "Missing copied announcement");
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
+      const layout = await page.locator("#setup-text").evaluate(code => {
+        const pre = code.closest("pre")!.getBoundingClientRect();
+        const button = document.querySelector(".copy-button")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const lines = Array.from(range.getClientRects());
+        return {
+          top: lines[0].top - pre.top,
+          overlap: lines.some(line =>
+            line.left < button.right && line.right > button.left &&
+            line.top < button.bottom && line.bottom > button.top),
+        };
+      });
+      check(Math.abs(layout.top - 15) <= 5, "Unexpected setup text top at " + width);
+      check(!layout.overlap, "Copy button overlaps setup text at " + width);
       check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Page overflow at " + width);
+      check(await page.locator(".board-column").count() === 4, "Expected four columns");
+      check(await page.locator(".board-columns").evaluate(el => el.scrollWidth > el.clientWidth) === (width < 760), "Unexpected board scrolling at " + width);
+      check(await page.locator(".board-column + .board-column").evaluateAll(columns =>
+        columns.every(column => getComputedStyle(column).borderLeftWidth === "1px")), "Missing column dividers");
     }
     await page.setViewportSize({ width: 1280, height: 720 });
   });
@@ -133,6 +154,21 @@ async function main() {
         check(url.searchParams.get("code_challenge_method") === "S256", "Expected PKCE");
         await page.route(redirectUrl + "**", route => route.fulfill({ body: "Connected" }));
         await page.goto(url.href);
+        check(await page.getByRole("heading", { name: "Connect SIMA local e2e bot to your Sima board?" }).isVisible(), "Missing consent title");
+        for (const width of [320, 390, 1440]) {
+          await page.setViewportSize({ width, height: 900 });
+          check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Consent overflow at " + width);
+          check(await page.getByRole("button", { name: "Approve" }).isVisible(), "Missing approve button");
+        }
+        await page.goto(base + "/consent");
+        check(await page.getByText("Try connecting again from your bot.").isVisible(), "Missing friendly error");
+        for (const width of [320, 390, 1440]) {
+          await page.setViewportSize({ width, height: 900 });
+          check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Consent error overflow at " + width);
+        }
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.goto(url.href);
+        await page.reload();
         await page.getByRole("button", { name: "Approve" }).click();
         await page.waitForURL(redirectUrl + "**");
         const callback = new URL(page.url());
@@ -190,18 +226,18 @@ async function main() {
     const before = await page.request.get(base + "/api/board");
     check(before.ok(), "Expected signed-in board");
     const board = await before.json();
-    const parkPath = "/api/cards/" + workstream + "/park";
+    const removePath = "/api/bots/" + board.bots[0].id;
     const foreignBase = "http://localhost:" + await listen(foreign);
     foreign.on("request", (_req, res) => {
       res.writeHead(200, { "Content-Type": "text/html" }).end(
-        '<form method="post" action="' + base + parkPath + '">' +
-        '<input type="hidden" name="csrf" value="' + board.csrf_token + '"><button>Submit park</button></form>' +
+        '<form method="post" action="' + base + removePath + '">' +
+        '<input type="hidden" name="csrf" value="' + board.csrf_token + '"><button>Submit remove</button></form>' +
         '<form method="post" action="' + base + '/consent">' +
         '<input name="decision" value="deny"><button>Submit consent</button></form>',
       );
     });
     for (const [path, button] of [
-      [parkPath, "Submit park"], ["/consent", "Submit consent"],
+      [removePath, "Submit remove"], ["/consent", "Submit consent"],
     ]) {
       await page.goto(foreignBase);
       const [response] = await Promise.all([

@@ -16,8 +16,9 @@ import {
   createOAuthMetadata,
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { hash, token, tx } from "./db.js";
-import { csrf, escape, page, session } from "./web.js";
+import { csrf, escape, session } from "./web.js";
 import { metadata, validRedirect } from "./cimd.js";
+import { consentPage } from "./consent-page.js";
 import type { Config } from "./config.js";
 let activeMetadata = 0;
 export function oauth(app: Express, pool: pg.Pool, config: Config) {
@@ -190,22 +191,16 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           "; frame-ancestors 'none'; base-uri 'none'",
       );
       res.send(
-        page(
-          "<h1>Allow " +
+        consentPage(
+          '<p class="eyebrow">Sima · Bot connection</p><h1>Connect ' +
             escape(name(client)) +
-            " to read and update your SIMA board?</h1><p>Client id: " +
-            escape(
-              client.client_id.startsWith("https:")
-                ? new URL(client.client_id).host
-                : "registered dynamically, unverified",
-            ) +
-            "</p><p>Redirect origin: " +
+            ' to your Sima board?</h1><p>It can read and update your board cards.</p><p class="note">Redirect origin: ' +
             escape(new URL(params.redirectUri).origin) +
             '</p><form method="post" action="/consent"><input type="hidden" name="csrf" value="' +
             escape(s.csrf) +
             '"><input type="hidden" name="id" value="' +
             id +
-            '"><button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>',
+            '"><button class="primary" name="decision" value="approve">Approve</button><button class="secondary" name="decision" value="deny">Deny</button></form>',
         ),
       );
     },
@@ -303,40 +298,41 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   };
   app.post("/consent", async (req, res) => {
     const s = await session(pool, req, config);
-    if (!s || !csrf(req, s, config)) {
-      res.sendStatus(403);
-      return;
-    }
-    if (
-      typeof req.body?.id !== "string" ||
-      !["approve", "deny"].includes(req.body?.decision)
-    ) {
-      res.sendStatus(400);
-      return;
-    }
-    const row = (
-      await pool.query(
-        "DELETE FROM consents WHERE hash=$1 AND workspace_id=$2 AND expires_at>now() RETURNING *",
-        [hash(req.body?.id), s.workspace_id],
-      )
-    ).rows[0];
-    if (!row) {
-      res.sendStatus(400);
-      return;
-    }
-    const params = row.params as AuthorizationParams;
-    const client = await provider.clientsStore.getClient(row.client_id);
-    if (!client || !client.redirect_uris.includes(params.redirectUri)) {
-      res.sendStatus(400);
-      return;
-    }
-    const url = new URL(params.redirectUri);
-    if (params.state) url.searchParams.set("state", params.state);
-    if (req.body?.decision === "deny")
-      url.searchParams.set("error", "access_denied");
-    else {
-      const code = token();
-      await tx(pool, async (db) => {
+    const fail = (status: number, reason: string) => {
+      res.locals.oauth_reason = reason;
+      res.sendStatus(status);
+    };
+    if (!s) return fail(403, "no_session");
+    if (!csrf(req, s, config)) return fail(403, "csrf_failed");
+    if (typeof req.body?.id !== "string") return fail(400, "bad_consent_id");
+    if (!["approve", "deny"].includes(req.body?.decision))
+      return fail(400, "bad_decision");
+
+    const key = [hash(req.body.id), s.workspace_id];
+    const sql = "SELECT * FROM consents WHERE hash=$1 AND workspace_id=$2 AND expires_at>now()";
+    const initial = (await pool.query(sql, key)).rows[0];
+    if (!initial) return fail(400, "consent_not_found");
+    const client = initial.params.approved === true
+      ? undefined
+      : await provider.clientsStore.getClient(initial.client_id);
+    const result = await tx(pool, async (db) => {
+      const row = (await db.query(sql + " FOR UPDATE", key)).rows[0];
+      if (!row) return { reason: "consent_not_found" };
+      if (row.params.approved === true)
+        return req.body.decision === "approve"
+          ? { approved: true }
+          : { reason: "consent_already_approved" };
+      const params = row.params as AuthorizationParams;
+      if (!client) return { reason: "client_not_found" };
+      if (!client.redirect_uris.includes(params.redirectUri))
+        return { reason: "redirect_not_registered" };
+      const url = new URL(params.redirectUri);
+      if (params.state) url.searchParams.set("state", params.state);
+      if (req.body.decision === "deny") {
+        await db.query("DELETE FROM consents WHERE hash=$1 AND workspace_id=$2", key);
+        url.searchParams.set("error", "access_denied");
+      } else {
+        const code = token();
         const bot = (
           await db.query(
             "INSERT INTO bots(workspace_id,client_id,name) VALUES($1,$2,$3) ON CONFLICT(workspace_id,client_id) DO UPDATE SET removed=false,name=excluded.name RETURNING id",
@@ -345,19 +341,23 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         ).rows[0];
         await db.query(
           "INSERT INTO oauth_codes VALUES($1,$2,$3,$4,$5,$6,now()+interval '10 minutes')",
-          [
-            hash(code),
-            s.workspace_id,
-            bot.id,
-            params.codeChallenge,
-            params.redirectUri,
-            params.resource ?? null,
-          ],
+          [hash(code), s.workspace_id, bot.id, params.codeChallenge, params.redirectUri, params.resource ?? null],
         );
-      });
-      url.searchParams.set("code", code);
+        // Keep a bounded receipt until the original expiry, without storing the raw code.
+        await db.query(
+          "UPDATE consents SET params=$3 WHERE hash=$1 AND workspace_id=$2",
+          [...key, JSON.stringify({ approved: true })],
+        );
+        url.searchParams.set("code", code);
+      }
+      return { location: url.href };
+    });
+    if (result.reason) return fail(400, result.reason);
+    if (result.approved) {
+      res.send(consentPage('<p class="eyebrow">Sima · Bot connection</p><h1>Connection already approved</h1><p>Return to your bot to continue. If it did not connect, try connecting again from your bot.</p>'));
+      return;
     }
-    res.redirect(303, url.href);
+    res.redirect(303, result.location!);
   });
   const opts = {
     provider,
@@ -378,15 +378,18 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   app.all("/authorize", async (req, res, next) => {
     const params = (req.method === "POST" ? req.body : req.query) ?? {};
     if (typeof params.client_id !== "string") {
+      res.locals.oauth_reason = "bad_client_id";
       next();
       return;
     }
     const client = await provider.clientsStore.getClient(params.client_id);
+    if (!client) res.locals.oauth_reason = "client_not_found";
     if (
       client &&
       params.redirect_uri !== undefined &&
       !client.redirect_uris.includes(params.redirect_uri)
     ) {
+      res.locals.oauth_reason = "redirect_not_registered";
       res.status(400).json({ error: "invalid_request" });
       return;
     }

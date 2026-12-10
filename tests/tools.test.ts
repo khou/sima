@@ -8,7 +8,7 @@ const rule = [
   "At the start of each turn, call check_answers.",
 ];
 
-test("all eight tools change or read the expected board state", async () => {
+test("all five tools change or read the expected board state", async () => {
   const h = await f.human(20),
     { client: c, id } = await f.bot(h);
   const card = async (id: string) =>
@@ -28,7 +28,7 @@ test("all eight tools change or read the expected board state", async () => {
     live_line: "Working",
     status: "progress",
   });
-  for (const status of ["review", "done", "todo", "progress"]) {
+  for (const status of ["review", "done", "progress"]) {
     expect(
       (await call(c, "set_status", { workstream_id: workstream, status })).result.id,
     ).toBe(workstream);
@@ -59,30 +59,7 @@ test("all eight tools change or read the expected board state", async () => {
       .rows[0].delivered_at,
   ).toBeInstanceOf(Date);
   expect(await card(workstream)).toMatchObject({ status: "progress" });
-  const todo = (await call(c, "add_todo", { subject: "Task" })).result.id;
-  expect(await card(todo)).toMatchObject({
-    status: "todo",
-    kind: "todo",
-    bot_id: null,
-    creator_kind: "bot",
-  });
-  const followup = (await call(c, "add_todo", { subject: "Follow-up task" })).result.id;
-  const before = await f.board(h);
-  expect((await call(c, "list_todos")).result).toEqual([
-    expect.objectContaining({ id: todo, subject: "Task", creator_kind: "bot" }),
-    expect.objectContaining({ id: followup, subject: "Follow-up task", creator_kind: "bot" }),
-  ]);
-  expect(await f.board(h)).toEqual(before);
-  expect((await call(c, "claim_todo", { todo_id: todo })).result.id).toBe(todo);
-  expect(await card(todo)).toMatchObject({
-    status: "progress",
-    kind: "workstream",
-    bot_id: id,
-    creator_kind: "bot",
-  });
-  expect((await call(c, "list_todos")).result).toEqual([
-    expect.objectContaining({ id: followup, subject: "Follow-up task" }),
-  ]);
+
 });
 
 test("every tool delivers pending answers twice with rules", async () => {
@@ -90,16 +67,12 @@ test("every tool delivers pending answers twice with rules", async () => {
     { client: c } = await f.bot(h);
   const workstream = (await call(c, "start_workstream", { subject: "Work" })).result.id;
   const other = (await call(c, "start_workstream", { subject: "Other" })).result.id;
-  const todo = (await call(c, "add_todo", { subject: "Claim me" })).result.id;
   for (const [name, args] of [
     ["start_workstream", { subject: "New" }],
     ["update", { workstream_id: workstream, line: "Current" }],
     ["set_status", { workstream_id: workstream, status: "review" }],
     ["ask", question(other)],
     ["check_answers", {}],
-    ["add_todo", { subject: "New todo" }],
-    ["list_todos", {}],
-    ["claim_todo", { todo_id: todo }],
   ] as const) {
     const q = (await call(c, "ask", question(workstream))).result.id;
     expect(
@@ -124,9 +97,9 @@ test("invalid status and oversized tool arguments are rejected without changing 
   for (const [name, args] of [
     ["set_status", { workstream_id: workstream, status: "input" }],
     ["set_status", { workstream_id: workstream, status: "invalid" }],
+    ["set_status", { workstream_id: workstream, status: "todo" }],
     ["start_workstream", { subject: "" }],
     ["start_workstream", { subject: "a".repeat(201) }],
-    ["add_todo", { subject: "a".repeat(201) }],
     ["update", { workstream_id: workstream, line: "a".repeat(281) }],
     ["ask", { ...question(workstream), question: "a".repeat(1001) }],
     ["ask", { ...question(workstream), question: "" }],
@@ -182,28 +155,22 @@ test("board prioritizes oldest open question over creation order", async () => {
   ]);
 });
 
-test("discovery exposes eight tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes five tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const { tools } = await c.listTools();
   expect(tools.map((x) => x.name).sort()).toEqual([
-    "add_todo",
     "ask",
     "check_answers",
-    "claim_todo",
-    "list_todos",
     "set_status",
     "start_workstream",
     "update",
   ]);
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
-    "Fails with question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
-  );
-  expect(tools.find((tool) => tool.name === "claim_todo")?.description).toContain(
-    "Returns not found if the card is neither an unclaimed to-do nor your own parked workstream.",
+    "question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
   );
   expect(c.getInstructions()).toContain("Start one workstream for each separate task or goal.");
-  expect(c.getInstructions()).toContain("A to-do is unclaimed work");
+  expect(c.getInstructions()).not.toMatch(/todo|to-do|parked/i);
   expect(c.getInstructions()).toContain("input (Needs your input)");
   for (const tool of tools) {
     expect(tool.description).not.toMatch(/thread/i);
@@ -233,11 +200,11 @@ test("discovery exposes eight tools, instructions, setup prompt and schema", asy
   const schema = await c.readResource({ uri: "sima://schema" });
   expect(schema.contents[0]).toMatchObject({
     uri: "sima://schema",
-    text: expect.stringContaining("kind (workstream/todo)"),
+    text: expect.stringContaining("kind (workstream)"),
   });
 });
 
-test("replaces open questions, prevents parking/status changes, and resumes parked workstreams", async () => {
+test("replaces open questions, prevents status changes, and closes removed bot cards", async () => {
   const h = await f.human(25),
     b = await f.bot(h),
     c = b.client;
@@ -295,14 +262,22 @@ test("replaces open questions, prevents parking/status changes, and resumes park
   expect((await call(c, "check_answers")).unread_answers).toMatchObject([
     { id: q, answer: "ok" },
   ]);
-  await f.api(h, "/cards/" + id + "/park");
-  expect((await call(c, "list_todos")).result).toMatchObject([{ id }]);
-  expect((await call(c, "claim_todo", { todo_id: id })).result.id).toBe(id);
-  await call(c, "ask", question(id));
+  const pending = (await call(c, "ask", question(id))).result.id;
+  const progress = (await call(c, "start_workstream", { subject: "Progress" })).result.id;
+  const review = (await call(c, "start_workstream", { subject: "Review" })).result.id;
+  await call(c, "set_status", { workstream_id: review, status: "review" });
+  const done = (await call(c, "start_workstream", { subject: "Done" })).result.id;
+  await call(c, "set_status", { workstream_id: done, status: "done" });
   await f.api(h, "/bots/" + b.id, {}, "POST");
-  expect((await f.board(h)).cards[0]).toMatchObject({
-    status: "todo",
-    question_id: null,
+  const cards = (await f.board(h)).cards;
+  for (const closed of [id, progress, review]) {
+    expect(cards.find((x: {id: string}) => x.id === closed)).toMatchObject({
+      status: "done", live_line: "bot removed", question_id: null,
+    });
+  }
+  expect(cards.find((x: {id: string}) => x.id === done)).toMatchObject({ live_line: null });
+  expect((await f.pool.query("SELECT answered_at,delivered_at FROM questions WHERE id=$1", [pending])).rows[0]).toMatchObject({
+    answered_at: expect.any(Date), delivered_at: expect.any(Date),
   });
 });
 
@@ -316,15 +291,17 @@ test("card cap and all pending answers", async () => {
     "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'todo','Task','todo','human','human' FROM generate_series(1,1999)",
     [w],
   );
-  expect((await call(c, "list_todos")).result).toHaveLength(200);
+  expect((await f.board(h)).cards).toHaveLength(1);
+  expect((await call(c, "start_workstream", { subject: "Visible" })).error).toBeUndefined();
+  await f.pool.query(
+    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'thread','Work','progress','bot','bot' FROM generate_series(1,1998)",
+    [w],
+  );
   expect((await call(c, "start_workstream", { subject: "Overflow" })).error).toBe(
     "card limit reached",
   );
-  expect((await call(c, "add_todo", { subject: "Overflow" })).error).toBe(
-    "card limit reached",
-  );
   await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'todo','Done','done','human','human' FROM generate_series(1,101)",
+    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'thread','Done','done','human','human' FROM generate_series(1,101)",
     [w],
   );
   expect(

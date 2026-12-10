@@ -104,12 +104,12 @@ export function fixture(publicUrl?: string) {
       .split(";")[0];
     return { cookie, csrf: (await board({ cookie })).csrf_token };
   }
-  async function register(name = "Bot"): Promise<string> {
+  async function register(name = "Bot", uri = redirect): Promise<string> {
     const response = await req("/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        redirect_uris: [redirect],
+        redirect_uris: [uri],
         token_endpoint_auth_method: "none",
         client_name: name,
       }),

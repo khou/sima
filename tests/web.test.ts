@@ -30,7 +30,17 @@ test("body classes distinguish the board, landing and consent pages", async () =
 
   const consent = await f.authorize(await f.register(), h);
   expect(consent.status).toBe(200);
-  expect(await consent.text()).toContain("<body>");
+  expect(await consent.text()).toContain("Connect Bot to your Sima board?");
+});
+
+test("signed-in board setup text has no surrounding whitespace", async () => {
+  const h = await f.human(41);
+  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const setup = html.match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
+  expect(setup).toBeTruthy();
+  expect(setup).toBe(setup?.trim());
 });
 
 test("GitHub callback requires matching, present state", async () => {
@@ -73,7 +83,7 @@ test("login refuses return paths longer than 1500 characters", async () => {
 test("login preserves a relative same-site return and reuses workspace", async () => {
   const a = await f.human(32);
   const bot = await f.bot(a);
-  await call(bot.client, "add_todo", { subject: "Persisted" });
+  await call(bot.client, "start_workstream", { subject: "Persisted" });
   const previous = await f.board(a);
   const response = await f.login(32, "/authorize?tab=board");
   expect(response.headers.get("location")).toBe("/authorize?tab=board");
@@ -92,7 +102,7 @@ test("login preserves a relative same-site return and reuses workspace", async (
 test("board escapes subjects and sends security headers", async () => {
   const h = await f.human(33);
   const b = await f.bot(h);
-  await call(b.client, "add_todo", { subject: "<script>alert(1)</script>" });
+  await call(b.client, "start_workstream", { subject: "<script>alert(1)</script>" });
   const response = await f.req("/", { headers: { cookie: h.cookie } });
   expect(response.status).toBe(200);
   const html = await response.text();
@@ -109,12 +119,29 @@ test("board escapes subjects and sends security headers", async () => {
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
-test("signed-in humans cannot add to-dos through the board or API", async () => {
+test("board has four columns and hides stored legacy cards", async () => {
   const h = await f.human(39);
+  const { client, id: botId } = await f.bot(h);
+  const visible = (await call(client, "start_workstream", { subject: "Visible work" })).result.id;
+  const w = (await f.board(h)).cards[0].workspace_id;
+  const legacy = (await f.pool.query(
+    "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) VALUES ($1,'todo','Hidden unclaimed','todo',NULL,'bot','bot'),($1,'thread','Hidden parked','todo',$2,'bot','bot') RETURNING id",
+    [w, botId],
+  )).rows;
   const before = await f.board(h);
+  expect(before.cards).toMatchObject([{ id: visible, kind: "workstream", status: "progress" }]);
+  for (const row of legacy) {
+    expect((await call(client, "set_status", { workstream_id: row.id, status: "progress" })).error).toBe("not found");
+  }
   const html = await (
     await f.req("/", { headers: { cookie: h.cookie } })
   ).text();
+  expect([...html.matchAll(/class="board-column column-(\w+)"/g)].map(m => m[1])).toEqual(["input", "progress", "review", "done"]);
+  expect(html).not.toContain("To do");
+  expect(html).not.toContain("<button>Park</button>");
+  expect(html).not.toContain("Hidden unclaimed");
+  expect(html).not.toContain("Hidden parked");
+  expect((await f.pool.query("SELECT count(*) FROM cards WHERE workspace_id=$1 AND status='todo'", [w])).rows[0].count).toBe("2");
   expect(html).not.toContain("New to-do");
   expect(html).not.toContain("<button>Add</button>");
   expect(html).not.toContain('action="/api/todos"');
@@ -133,7 +160,6 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
   const before = await f.board(h);
   const routes = [
     ["/questions/" + q + "/answer", { answer: "yes" }, "POST"],
-    ["/cards/" + workstream + "/park", {}, "POST"],
     ["/bots/" + b.id, {}, "POST"],
   ] as const;
   for (const [path, body, method] of routes) {
@@ -167,7 +193,7 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
     await f.req("/", { headers: { cookie: h.cookie } })
   ).text();
   const forms = [...html.matchAll(/<form[^>]*>(.*?)<\/form>/gs)];
-  expect(forms.length).toBeGreaterThanOrEqual(4);
+  expect(forms.length).toBeGreaterThanOrEqual(3);
   for (const form of forms)
     expect(form[1]).toContain('name="csrf" value="' + h.csrf + '"');
   expect(
@@ -175,14 +201,14 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
       .status,
   ).toBe(303);
   expect((await f.form(h, "/api/cards/" + workstream + "/park", {})).status).toBe(
-    303,
+    404,
   );
   expect((await f.form(h, "/api/bots/" + b.id, {})).status).toBe(303);
   const after = await f.board(h);
   expect(after.bots).toEqual([]);
   expect(after.cards).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: workstream, status: "todo" }),
+      expect.objectContaining({ id: workstream, status: "done", live_line: "bot removed" }),
     ]),
   );
 });

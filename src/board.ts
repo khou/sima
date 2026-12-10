@@ -3,12 +3,12 @@ import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
 import { setup, required } from "./mcp.js";
-import { tx, cardLimit } from "./db.js";
+import { tx } from "./db.js";
 import type { Config } from "./config.js";
 async function board(pool: pg.Pool, w: string) {
   const cards = (
     await pool.query(
-      "SELECT c.*,b.name AS bot_name,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY q.asked_at NULLS LAST,c.created_at",
+      "SELECT c.*,b.name AS bot_name,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY q.asked_at NULLS LAST,c.created_at",
       [w],
     )
   ).rows;
@@ -18,7 +18,7 @@ async function board(pool: pg.Pool, w: string) {
       [w],
     )
   ).rows;
-  return { cards: cards.map(c => ({ ...c, kind: c.kind === "thread" ? "workstream" : c.kind })), bots };
+  return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
   app.get("/", async (req, res) => {
@@ -71,7 +71,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       "</form>";
     const columns = [
       ["input", "Needs your input"],
-      ["todo", "To do"],
       ["progress", "In progress"],
       ["review", "In review"],
       ["done", "Done"],
@@ -139,12 +138,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                             '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
-                      (c.question_id
-                        ? ""
-                        : form(
-                            "/api/cards/" + c.id + "/park",
-                            "<button>Park</button>",
-                          )) +
                       "</article>",
                   )
                   .join("") +
@@ -210,7 +203,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     res
       .type("css")
       .send(
-        "body{font:16px system-ui;margin:24px;background:#f5f5f4;color:#222}header{display:flex;align-items:center;justify-content:space-between}main{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:12px;overflow:auto;margin-top:20px}section{background:#e7e7e5;padding:12px;border-radius:8px}section:first-child{background:#fce5b7}article{background:white;padding:12px;margin:8px 0;border-radius:6px;overflow-wrap:anywhere}h3{margin:0 0 8px}button,input{padding:8px;margin:3px}pre{white-space:pre-wrap}" + `
+        "body{font:16px system-ui;margin:24px;background:#f5f5f4;color:#222}header{display:flex;align-items:center;justify-content:space-between}main{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;overflow:auto;margin-top:20px}section{background:#e7e7e5;padding:12px;border-radius:8px}section:first-child{background:#fce5b7}article{background:white;padding:12px;margin:8px 0;border-radius:6px;overflow-wrap:anywhere}h3{margin:0 0 8px}button,input{padding:8px;margin:3px}pre{white-space:pre-wrap}" + `
         .landing, .board {
           box-sizing: border-box;
           min-height: 100vh;
@@ -325,7 +318,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         .board button:focus-visible, .board input:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
         .board header button { border-radius: 999px; }
         .board input::placeholder { color: #b8bbc4; opacity: 1; }
-        .board .board-columns { grid-template-columns: repeat(5, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid #626875; border-radius: 14px; scroll-snap-type: x proximity; }
+        .board .board-columns { grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid #626875; border-radius: 14px; scroll-snap-type: x proximity; }
         .board .board-column { min-width: 0; min-height: 330px; padding: 12px; background: #101114; border-radius: 0; scroll-snap-align: start; }
         .board .board-column + .board-column { border-left: 1px solid #626875; }
         .board .column-input { background: #151823; box-shadow: inset 0 2px #b8c4e7; }
@@ -345,14 +338,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         .board .board-panel p { color: #b8bbc4; font-size: 14px; margin: 10px 0 0; }
         .board .board-panel form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
         .board .setup-block { position: relative; margin-top: 12px; }
-        .board .setup-block pre { margin: 0; padding: 52px 14px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
-        .board .setup-url { white-space: nowrap; }
+        .board .setup-block pre { margin: 0; padding: 14px 56px 14px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow-x: auto; }
+        .board .setup-url { white-space: normal; overflow-wrap: anywhere; }
         .board .copy-button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
         .board .check-icon, .board .copied .copy-icon { display: none; }
         .board .copied .check-icon { display: block; color: #e5eaff; }
         .board .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
         @media (max-width: 759px) {
-          .board .board-columns { grid-template-columns: repeat(5, minmax(252px, 82%)); }
+          .board .board-columns { grid-template-columns: repeat(4, minmax(252px, 82%)); }
           .board .board-details { grid-template-columns: minmax(0, 1fr); }
           .board .board-panel { padding: 16px; }
         }
@@ -419,31 +412,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     });
     finish(req, res, ok);
   });
-  app.post("/api/cards/:id/park", async (req, res) => {
-    if (!z.uuid().safeParse(req.params.id).success) {
-      finish(req, res, false);
-      return;
-    }
-    const w = res.locals.s.workspace_id;
-    const r = await tx(pool, async (db) => {
-      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
-      if (
-        (await cardLimit(db, w)) &&
-        (
-          await db.query(
-            "SELECT id FROM cards WHERE workspace_id=$1 AND id=$2 AND status='done'",
-            [w, req.params.id],
-          )
-        ).rowCount
-      )
-        return { rowCount: 0 };
-      return db.query(
-        "UPDATE cards SET status='todo',updated_at=now() WHERE workspace_id=$1 AND id=$2 AND NOT EXISTS (SELECT 1 FROM questions WHERE workspace_id=$1 AND card_id=$2 AND answered_at IS NULL)",
-        [w, req.params.id],
-      );
-    });
-    finish(req, res, !!r.rowCount);
-  });
   const remove: import("express").RequestHandler = async (req, res) => {
     if (!z.uuid().safeParse(req.params.id).success) {
       finish(req, res, false);
@@ -466,11 +434,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         [w, req.params.id],
       );
       await db.query(
-        "DELETE FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NULL",
+        "UPDATE questions SET answer='bot removed',answered_at=now(),delivered_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NULL",
         [w, req.params.id],
       );
       await db.query(
-        "UPDATE cards SET status='todo',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status='input'",
+        "UPDATE cards SET status='done',live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
         [w, req.params.id],
       );
       return true;

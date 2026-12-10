@@ -50,7 +50,7 @@ export async function cardLimit(db: DB, w: string) {
     Number(
       (
         await db.query(
-          "SELECT count(*) FROM cards WHERE workspace_id=$1 AND status<>'done'",
+          "SELECT count(*) FROM cards WHERE workspace_id=$1 AND status IN ('progress','input','review')",
           [w],
         )
       ).rows[0].count,

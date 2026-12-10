@@ -14,6 +14,8 @@ The workstream rename changes the MCP and board API names; the old names are no 
 
 Existing card IDs and database rows stay valid. Connected bots must reconnect and replace their saved rules text with the updated rules.
 
+**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit.
+
 ## Configuration
 
 - DATABASE_URL: Postgres connection URL.

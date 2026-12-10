@@ -205,7 +205,7 @@ async function main() {
     const instructions = bot.getInstructions();
     check(instructions?.includes("check_answers"), "Missing instructions");
     const names = (await bot.listTools()).tools.map(t => t.name).sort();
-    check(names.join(",") === "add_todo,ask,check_answers,claim_todo,list_todos,set_status,start_workstream,update", "Unexpected tools");
+    check(names.join(",") === "ask,check_answers,set_status,start_workstream,update", "Unexpected tools");
     const schema = await bot.readResource({ uri: "sima://schema" });
     check(schema.contents.some(c => "text" in c && c.text.includes("Cards:")), "Missing schema");
     const prompt = await bot.getPrompt({ name: "sima_setup" });
@@ -255,20 +255,15 @@ async function main() {
   await step("check_answers returns none", async () => {
     check((await call("check_answers")).unread_answers.length === 0, "Duplicate answer");
   });
-  const todo = await step("add_todo", () => idCall("add_todo", { subject: "Follow-up smoke test" }));
-  await step("list_todos", async () => {
-    const { result } = await call("list_todos");
-    check(Array.isArray(result) && result.some(c => c.id === todo), "Missing todo");
-  });
-  await step("claim_todo", async () => { check(await idCall("claim_todo", { todo_id: todo }) === todo, "Wrong todo"); });
+  const followup = await step("start follow-up", () => idCall("start_workstream", { subject: "Follow-up smoke test" }));
   await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
   await step("Final board columns", async () => {
     const data = await board();
-    const cards = data.cards.filter(c => [workstream, todo].includes(c.id));
+    const cards = data.cards.filter(c => [workstream, followup].includes(c.id));
     // Filter to this run so repeated runs do not depend on old test cards.
     console.log("Final columns (this run):");
-    check(cards.find(c => c.id === workstream)?.status === "done" && cards.find(c => c.id === todo)?.status === "progress", "Wrong final columns");
-    for (const [status, label] of [["input", "Needs your input"], ["todo", "To do"], ["progress", "In progress"], ["review", "In review"], ["done", "Done"]]) {
+    check(cards.find(c => c.id === workstream)?.status === "done" && cards.find(c => c.id === followup)?.status === "progress", "Wrong final columns");
+    for (const [status, label] of [["input", "Needs your input"], ["progress", "In progress"], ["review", "In review"], ["done", "Done"]]) {
       console.log(label + ": " + (cards.filter(c => c.status === status).map(c => c.subject).join(", ") || "(empty)"));
     }
   });

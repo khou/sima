@@ -1,5 +1,5 @@
 import { get } from "node:http";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { fixture, redirect } from "./helpers.js";
 import { hash } from "../src/db.js";
 const f = fixture();
@@ -231,7 +231,7 @@ test("DCR limits, secret hashing, consent identity and SDK rate limits", async (
   expect(consent.headers.get("content-security-policy")).toContain(
     "form-action 'self' https://example.com;",
   );
-  expect(await consent.text()).toContain("registered dynamically, unverified");
+  expect(await consent.text()).toContain("It can read and update your board cards.");
   const code = await f.code(c.client_id, h);
   expect(
     (await f.exchange(c.client_id, code, { client_secret: "wrong" })).status,
@@ -278,4 +278,67 @@ test("consent rows are bounded per workspace", async () => {
   expect(rows).toHaveLength(20);
   expect(rows.map(r => r.hash)).not.toContain(hash(first));
   expect(rows.map(r => r.hash)).not.toContain(hash(oldest));
+});
+
+test("Cursor-like DCR consent survives double submit and reload without issuing another code", async () => {
+  const h = await f.human(60);
+  const uri = "https://www.cursor.com/callback?source=mcp";
+  const client = await f.register("Cursor", uri);
+  for (const redirect_uri of [uri + "/", uri.replace("?source=mcp", ""), uri.replace("callback", "callback/")]) {
+    const invalid = await f.authorize(client, h, { redirect_uri });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).toContain("Try connecting again from your bot.");
+  }
+  const open = () => f.authorize(client, h, { redirect_uri: uri });
+  const first = await open();
+  expect(first.status).toBe(200);
+  expect(first.headers.get("content-security-policy")).toContain("form-action 'self' https://www.cursor.com;");
+  const html = await first.text();
+  expect(html).toContain("Connect Cursor to your Sima board?");
+  const id = html.match(/name="id" value="([^"]+)"/)![1];
+  const reloaded = await open();
+  expect(reloaded.status).toBe(200);
+  const reloadId = (await reloaded.text()).match(/name="id" value="([^"]+)"/)![1];
+  const approve = (id: string) => f.form(h, "/consent", { id, decision: "approve" });
+  const responses = await Promise.all([approve(reloadId), approve(reloadId)]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 303]);
+  expect(await responses.find(r => r.status === 200)!.text()).toContain("Connection already approved");
+  const callback = new URL(responses.find(r => r.status === 303)!.headers.get("location")!);
+  expect(callback.origin).toBe("https://www.cursor.com");
+  expect(callback.searchParams.get("source")).toBe("mcp");
+  expect(callback.searchParams.get("state")).toBe("client-state");
+  expect((await approve(reloadId)).status).toBe(200);
+  expect((await f.exchange(client, callback.searchParams.get("code")!, { redirect_uri: uri })).status).toBe(200);
+  expect((await approve(reloadId)).status).toBe(200);
+  expect(id === reloadId).toBe(false);
+  for (const exactUri of ["https://www.cursor.com/callback", "https://www.cursor.com/callback/"]) {
+    const exactClient = await f.register("Cursor", exactUri);
+    const exact = await f.authorize(exactClient, h, { redirect_uri: exactUri });
+    expect(exact.status).toBe(200);
+    const exactId = (await exact.text()).match(/name="id" value="([^"]+)"/)![1];
+    const approved = await approve(exactId);
+    expect(approved.status).toBe(303);
+    const location = new URL(approved.headers.get("location")!);
+    expect(location.pathname).toBe(new URL(exactUri).pathname);
+  }
+});
+
+test("consent failures are friendly and log only safe reason and request id", async () => {
+  const h = await f.human(61);
+  const id = await f.consentId(await f.register(), h);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const response = await f.form(h, "/consent", { id, decision: "invalid-private-value" });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(await response.text()).toContain("Try connecting again from your bot.");
+    expect(log).toHaveBeenCalledTimes(1);
+    const entry = JSON.parse(log.mock.calls[0][0]);
+    expect(entry).toMatchObject({ route: "/consent", status: 400, reason: "bad_decision", request_id: expect.any(String) });
+    for (const secret of [id, h.csrf, h.cookie, "invalid-private-value"])
+      expect(String(log.mock.calls[0][0]).includes(secret)).toBe(false);
+    const forbidden = await f.form(h, "/consent", { id, decision: "approve" }, false);
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.text()).toContain("Try connecting again from your bot.");
+  } finally { log.mockRestore(); }
 });
