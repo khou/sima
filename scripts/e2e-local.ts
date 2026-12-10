@@ -1,0 +1,284 @@
+import { createServer, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { createApp } from "../src/app.js";
+import { migrate } from "../src/db.js";
+
+class CheckError extends Error {}
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new CheckError(message);
+}
+async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
+  try {
+    const result = await run();
+    console.log("PASS " + name);
+    return result;
+  } catch (error) {
+    // SDK errors can include HTTP bodies or authorization URLs. Never log them.
+    console.error("FAIL " + name + (error instanceof CheckError ? ": " + error.message : error instanceof Error ? ": " + error.name : ""));
+    throw new Error("Step failed");
+  }
+}
+async function listen(server: Server) {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "localhost", resolve);
+  });
+  const address = server.address();
+  check(address && typeof address !== "string", "Missing listener");
+  return address.port;
+}
+async function close(server: Server) {
+  if (!server.listening) return;
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+const database = process.env.DATABASE_URL ?? "postgres://sima@localhost:55432/sima_e2e";
+const pool = new pg.Pool({ connectionString: database });
+const appServer = createServer();
+const mock = createServer();
+let client: Client | undefined;
+let transport: StreamableHTTPClientTransport | undefined;
+
+async function main() {
+  await step("Migrate database", () => migrate(pool));
+  const { base, mockBase, port } = await step("Start local app and mock GitHub", async () => {
+    const port = await listen(appServer);
+    const base = "http://localhost:" + port;
+    const mockBase = "http://localhost:" + await listen(mock);
+    let nextCode = 0;
+    mock.on("request", (req, res) => {
+      const url = new URL(req.url ?? "/", mockBase);
+      const state = url.searchParams.get("state");
+      if (url.pathname !== "/login/oauth/authorize" || !state) {
+        res.writeHead(400).end();
+        return;
+      }
+      const callback = new URL(base + "/auth/github/callback");
+      callback.search = new URLSearchParams({ code: String(++nextCode), state }).toString();
+      res.writeHead(302, { location: callback.href }).end();
+    });
+    appServer.on("request", createApp(pool, {
+      DATABASE_URL: database, PUBLIC_URL: base, PORT: port,
+      GITHUB_CLIENT_ID: "local-test", GITHUB_CLIENT_SECRET: "local-test",
+    }, {
+      url: (state) => mockBase + "/login/oauth/authorize?" + new URLSearchParams({ state }),
+      user: async () => ({ id: 4242, login: "e2e-human" }),
+    }));
+    return { base, mockBase, port };
+  });
+
+  const cookies = new Map<string, string>();
+  async function browser(path: string | URL, init: RequestInit = {}) {
+    const url = new URL(path, base);
+    check([base, mockBase].includes(url.origin), "Unexpected browser destination");
+    const headers = new Headers(init.headers);
+    if (url.origin === base && cookies.size) {
+      headers.set("cookie", [...cookies].map(([k, v]) => k + "=" + v).join("; "));
+    }
+    const response = await fetch(url, { ...init, headers, redirect: "manual" });
+    if (url.origin === base) {
+      for (const cookie of response.headers.getSetCookie()) {
+        const pair = cookie.split(";")[0];
+        const eq = pair.indexOf("=");
+        const key = pair.slice(0, eq), value = pair.slice(eq + 1);
+        if (value) cookies.set(key, value);
+        else cookies.delete(key);
+      }
+    }
+    return response;
+  }
+  async function follow(path: string | URL) {
+    let url = new URL(path, base);
+    for (let i = 0; i < 10; i++) {
+      const response = await browser(url);
+      if (response.status < 300 || response.status >= 400) return response;
+      const location = response.headers.get("location");
+      check(location, "Missing redirect");
+      await response.arrayBuffer();
+      url = new URL(location, url);
+    }
+    throw new Error("Too many redirects");
+  }
+  async function board() {
+    const response = await browser("/api/board");
+    check(response.ok, "Board request failed");
+    return await response.json() as {
+      csrf_token: string;
+      cards: { id: string; status: string; subject: string; live_line: string; question_id: string | null; question: string; options: string[]; context: string }[];
+      bots: { name: string }[];
+    };
+  }
+  await step("Unauthenticated MCP and OAuth discovery", async () => {
+    const response = await browser("/mcp");
+    check(response.status === 401, "Expected 401");
+    const metadata = response.headers.get("www-authenticate")?.match(/resource_metadata="([^"]+)"/)?.[1];
+    check(metadata, "Missing resource metadata");
+    const resource = await browser(metadata);
+    check(resource.ok, "Resource discovery failed");
+    const data = await resource.json();
+    check(data.resource === base + "/mcp" && data.authorization_servers?.some((issuer: string) => new URL(issuer).origin === base), "Incorrect resource metadata");
+    const as = await browser(new URL("/.well-known/oauth-authorization-server", data.authorization_servers[0]));
+    check(as.ok, "AS discovery failed");
+    const auth = await as.json();
+    check(new URL(auth.issuer).origin === base && auth.registration_endpoint && auth.code_challenge_methods_supported.includes("S256"), "Incorrect AS metadata");
+  });
+  await step("Human GitHub sign-in", async () => {
+    const response = await follow("/login");
+    check(response.ok && cookies.has("session"), "Missing session");
+    await response.arrayBuffer();
+    check((await board()).csrf_token, "Missing board CSRF");
+  });
+
+  await step("SDK OAuth public DCR, consent, PKCE and MCP connect", async () => {
+    const redirectUrl = "http://127.0.0.1:" + port + "/cb";
+    let information: OAuthClientInformationMixed | undefined;
+    let tokens: OAuthTokens | undefined;
+    let verifier = "";
+    let code: string | null = null;
+    const state = randomUUID();
+    const provider: OAuthClientProvider = {
+      redirectUrl,
+      clientMetadata: {
+        client_name: "SIMA local e2e bot",
+        redirect_uris: [redirectUrl],
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      },
+      state: () => state,
+      clientInformation: () => information,
+      saveClientInformation: (value) => { information = value; },
+      tokens: () => tokens,
+      saveTokens: (value) => { tokens = value; },
+      saveCodeVerifier: (value) => { verifier = value; },
+      codeVerifier: () => verifier,
+      async redirectToAuthorization(url) {
+        check(url.searchParams.get("code_challenge_method") === "S256", "Expected PKCE");
+        const response = await follow(url);
+        check(response.ok, "Consent page failed");
+        const html = await response.text();
+        const action = html.match(/<form method="post" action="([^"]+)"/)?.[1];
+        const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
+        const id = html.match(/name="id" value="([^"]+)"/)?.[1];
+        check(action && csrf && id, "Missing consent form");
+        const approval = await browser(action, {
+          method: "POST",
+          headers: { origin: base, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrf, id, decision: "approve" }),
+        });
+        check(approval.status === 303, "Consent failed");
+        const location = approval.headers.get("location");
+        check(location, "Missing callback");
+        const callback = new URL(location);
+        check(callback.origin + callback.pathname === redirectUrl && callback.searchParams.get("state") === state, "Invalid callback");
+        code = callback.searchParams.get("code");
+        check(code, "Missing authorization code");
+      },
+    };
+    transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), { authProvider: provider });
+    client = new Client({ name: "sima-e2e", version: "1.0.0" });
+    try {
+      await client.connect(transport);
+      throw new Error("Expected authorization redirect");
+    } catch (error) {
+      check(error instanceof UnauthorizedError, "Unexpected connection error");
+    }
+    check(code && information && verifier, "Missing OAuth flow state");
+    await transport.finishAuth(code);
+    check(tokens, "Missing OAuth tokens");
+    // The SDK marks the first transport started even when initialization needs OAuth.
+    await client.close();
+    await transport.close();
+    transport = new StreamableHTTPClientTransport(new URL(base + "/mcp"), { authProvider: provider });
+    client = new Client({ name: "sima-e2e", version: "1.0.0" });
+    await client.connect(transport);
+  });
+  const bot = client!;
+  await step("Server instructions, tools, schema and setup prompt", async () => {
+    const instructions = bot.getInstructions();
+    check(instructions?.includes("check_answers"), "Missing instructions");
+    const names = (await bot.listTools()).tools.map(t => t.name).sort();
+    check(names.join(",") === "add_todo,ask,check_answers,claim_todo,list_todos,set_status,start_thread,update", "Unexpected tools");
+    const schema = await bot.readResource({ uri: "sima://schema" });
+    check(schema.contents.some(c => "text" in c && c.text.includes("Cards:")), "Missing schema");
+    const prompt = await bot.getPrompt({ name: "sima_setup" });
+    check(prompt.messages.some(m => m.content.type === "text" && m.content.text.includes("check_answers")), "Missing setup rules");
+    console.log("Server instructions:\n" + instructions);
+    console.log("Tools: " + names.join(", "));
+  });
+  type ToolData = { result: { id: string } | { id: string }[] | null; unread_answers: { id: string; answer: string }[] };
+  async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolData> {
+    const response = await bot.callTool({ name, arguments: args });
+    check(!response.isError && Array.isArray(response.content), "Tool failed");
+    const first = response.content[0];
+    check(first?.type === "text", "Missing tool response");
+    const data = JSON.parse(first.text) as ToolData;
+    check(Array.isArray(data.unread_answers), "Missing answers");
+    return data;
+  }
+  async function idCall(name: string, args: Record<string, unknown>) {
+    const { result } = await call(name, args);
+    check(result && !Array.isArray(result) && result.id, "Missing result ID");
+    return result.id;
+  }
+  const thread = await step("start_thread", () => idCall("start_thread", { subject: "Local smoke test" }));
+  const line = "Preparing work";
+  await step("update", async () => { check(await idCall("update", { thread_id: thread, line }) === thread, "Wrong card"); });
+  await step("set_status progress", async () => { check(await idCall("set_status", { thread_id: thread, status: "progress" }) === thread, "Wrong card"); });
+  const question = "Proceed?", options = ["Yes", "No"], context = "Local smoke test decision";
+  const questionId = await step("ask", () => idCall("ask", { thread_id: thread, question, options, context }));
+  await step("Human sees Needs your input and answers", async () => {
+    const data = await board();
+    const card = data.cards.find(c => c.id === thread);
+    check(card?.status === "input" && card.question_id === questionId && card.question === question && card.context === context && JSON.stringify(card.options) === JSON.stringify(options) && card.live_line === line, "Wrong question card");
+    const response = await browser("/api/questions/" + questionId + "/answer", {
+      method: "POST",
+      headers: { origin: base, "x-csrf-token": data.csrf_token, "content-type": "application/json" },
+      body: JSON.stringify({ answer: "Yes" }),
+    });
+    check(response.ok && (await response.json()).ok, "Answer failed");
+  });
+  await step("check_answers delivers answer", async () => {
+    const { unread_answers } = await call("check_answers");
+    check(unread_answers.length === 1 && unread_answers[0].id === questionId && unread_answers[0].answer === "Yes", "Wrong answer");
+  });
+  await step("check_answers returns none", async () => {
+    check((await call("check_answers")).unread_answers.length === 0, "Duplicate answer");
+  });
+  const todo = await step("add_todo", () => idCall("add_todo", { subject: "Follow-up smoke test" }));
+  await step("list_todos", async () => {
+    const { result } = await call("list_todos");
+    check(Array.isArray(result) && result.some(c => c.id === todo), "Missing todo");
+  });
+  await step("claim_todo", async () => { check(await idCall("claim_todo", { todo_id: todo }) === todo, "Wrong todo"); });
+  await step("set_status done", async () => { check(await idCall("set_status", { thread_id: thread, status: "done" }) === thread, "Wrong card"); });
+  await step("Final board columns", async () => {
+    const data = await board();
+    const cards = data.cards.filter(c => [thread, todo].includes(c.id));
+    // Filter to this run so repeated runs do not depend on old test cards.
+    console.log("Final columns (this run):");
+    check(cards.find(c => c.id === thread)?.status === "done" && cards.find(c => c.id === todo)?.status === "progress", "Wrong final columns");
+    for (const [status, label] of [["input", "Needs your input"], ["todo", "To do"], ["progress", "In progress"], ["review", "In review"], ["done", "Done"]]) {
+      console.log(label + ": " + (cards.filter(c => c.status === status).map(c => c.subject).join(", ") || "(empty)"));
+    }
+  });
+}
+
+try {
+  await main();
+} catch {
+  process.exitCode = 1;
+} finally {
+  try {
+    await client?.close();
+    await transport?.close();
+  } finally {
+    await Promise.all([close(appServer), close(mock)]);
+    await pool.end();
+  }
+}
