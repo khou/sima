@@ -18,7 +18,7 @@ async function board(pool: pg.Pool, w: string) {
       [w],
     )
   ).rows;
-  return { cards, bots };
+  return { cards: cards.map(c => ({ ...c, kind: c.kind === "thread" ? "workstream" : c.kind })), bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
   app.get("/", async (req, res) => {

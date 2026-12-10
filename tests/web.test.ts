@@ -97,14 +97,14 @@ test("board escapes subjects and sends security headers", async () => {
 test("all mutating API routes and board forms enforce CSRF and origin", async () => {
   const h = await f.human(34),
     b = await f.bot(h);
-  const thread = (await call(b.client, "start_thread", { subject: "Work" }))
+  const workstream = (await call(b.client, "start_workstream", { subject: "Work" }))
     .result.id;
-  const q = (await call(b.client, "ask", question(thread))).result.id;
+  const q = (await call(b.client, "ask", question(workstream))).result.id;
   const before = await f.board(h);
   const routes = [
     ["/todos", { subject: "New" }, "POST"],
     ["/questions/" + q + "/answer", { answer: "yes" }, "POST"],
-    ["/cards/" + thread + "/park", {}, "POST"],
+    ["/cards/" + workstream + "/park", {}, "POST"],
     ["/bots/" + b.id, {}, "POST"],
   ] as const;
   for (const [path, body, method] of routes) {
@@ -146,7 +146,7 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
     (await f.form(h, "/api/questions/" + q + "/answer", { answer: "yes" }))
       .status,
   ).toBe(303);
-  expect((await f.form(h, "/api/cards/" + thread + "/park", {})).status).toBe(
+  expect((await f.form(h, "/api/cards/" + workstream + "/park", {})).status).toBe(
     303,
   );
   expect((await f.form(h, "/api/bots/" + b.id, {})).status).toBe(303);
@@ -154,7 +154,7 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
   expect(after.bots).toEqual([]);
   expect(after.cards).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: thread, status: "todo" }),
+      expect.objectContaining({ id: workstream, status: "todo" }),
       expect.objectContaining({ subject: "New" }),
     ]),
   );

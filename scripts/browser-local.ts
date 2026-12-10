@@ -95,6 +95,7 @@ async function main() {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
     const setup = await page.locator("#setup-text").textContent();
     check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
+    check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
     await page.getByRole("button", { name: "Copy setup text" }).click();
     await page.locator(".copy-button.copied").waitFor();
     check(await page.evaluate(() => navigator.clipboard.readText()) === setup, "Clipboard text differs from setup");
@@ -174,9 +175,9 @@ async function main() {
     check(result && !Array.isArray(result) && result.id, "Missing result ID");
     return result.id;
   }
-  const thread = await step("start_thread", () => idCall("start_thread", { subject: "Chrome smoke test" }));
+  const workstream = await step("start_workstream", () => idCall("start_workstream", { subject: "Chrome smoke test" }));
   const questionId = await step("ask", () => idCall("ask", {
-    thread_id: thread, question: "Proceed?", options: ["Yes", "No"], context: "Browser decision",
+    workstream_id: workstream, question: "Proceed?", options: ["Yes", "No"], context: "Browser decision",
   }));
   await step("Chrome answers question", async () => {
     await page.goto(base);

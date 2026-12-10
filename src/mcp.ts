@@ -9,12 +9,18 @@ import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit } from "./db.js";
 export const rules =
-  "Keep your thread cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.";
+const purpose =
+  "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
+const concepts =
+  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A to-do is unclaimed work that anyone, human or bot, can add. Use claim_todo to turn a to-do into your workstream or resume a parked workstream. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
+  "Statuses are todo (To do), progress (In progress), input (Needs your input), review (In review), and done (Done). Use set_status to move a workstream to todo, progress, review, or done. Use ask to ask the human a question on a workstream; it moves to input. A human answer moves it back to progress. The human can park a card to move it to todo when no question is pending. Use check_answers to read the human's answers at the start of each turn.";
+const instructions = purpose + "\n\n" + concepts + "\n\n" + rules;
 export const setup = (url: string) =>
   "Connect to " +
   url +
   "/mcp. Write these rules into your own rules or instructions:\n" +
-  rules;
+  rules + "\n\n" + purpose;
 export const clean = z
   .string()
   .refine((s) => !s.includes("\0"))
@@ -59,7 +65,7 @@ export function mountMcp(
       const callId = res.locals.request_id;
       const server = new McpServer(
         { name: "SIMA", version: "1.0.0" },
-        { instructions: rules },
+        { instructions },
       );
       server.registerResource(
         "schema",
@@ -69,7 +75,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (thread/todo), subject, status (todo/progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
+              text: "Cards: id, workspace_id, kind (workstream/todo), subject, status (todo/progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
             },
           ],
         }),
@@ -120,7 +126,7 @@ export function mountMcp(
               )
                 return { error: "auth error", unread_answers: [] };
               if (
-                ["start_thread", "add_todo"].includes(name) &&
+                ["start_workstream", "add_todo"].includes(name) &&
                 (await cardLimit(db, w))
               )
                 return { error: "card limit reached", unread_answers: [] };
@@ -156,8 +162,8 @@ export function mountMcp(
       }
       const id = clean.pipe(z.uuid());
       tool(
-        "start_thread",
-        "Create a thread card.",
+        "start_workstream",
+        "Start a workstream in In progress for each separate task or goal the human gives you. Keep it current until done.",
         { subject },
         async (db, a) =>
           (
@@ -169,9 +175,9 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Write the short live line.",
+        "Update the live line: one current status sentence on a workstream, only on a notable change.",
         {
-          thread_id: id,
+          workstream_id: id,
           line: z
             .string()
             .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
@@ -182,15 +188,15 @@ export function mountMcp(
           (
             await db.query(
               "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
-              [w, b, a.thread_id, a.line],
+              [w, b, a.workstream_id, a.line],
             )
           ).rows[0],
       );
       tool(
         "set_status",
-        "Set the column.",
+        "Move a workstream to todo (To do), progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input).",
         {
-          thread_id: id,
+          workstream_id: id,
           status: z.enum(["todo", "progress", "review", "done"]),
         },
         async (db, a) => {
@@ -200,7 +206,7 @@ export function mountMcp(
             (
               await db.query(
                 "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
-                [w, b, a.thread_id],
+                [w, b, a.workstream_id],
               )
             ).rowCount
           )
@@ -209,7 +215,7 @@ export function mountMcp(
             (
               await db.query(
                 "SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
-                [w, b, a.thread_id],
+                [w, b, a.workstream_id],
               )
             ).rowCount
           )
@@ -217,7 +223,7 @@ export function mountMcp(
           const result = (
             await db.query(
               "UPDATE cards SET status=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
-              [w, b, a.thread_id, a.status],
+              [w, b, a.workstream_id, a.status],
             )
           ).rows[0];
           return result;
@@ -225,9 +231,9 @@ export function mountMcp(
       );
       tool(
         "ask",
-        "Ask a human; moves card to Needs your input.",
+        "Ask the human a question on a workstream. Moves it to input (Needs your input); a human answer moves it back to progress (In progress).",
         {
-          thread_id: id,
+          workstream_id: id,
           question: required(1000),
           options: z.array(required(200)).max(10),
           context: clean.pipe(z.string().max(2000)),
@@ -238,7 +244,7 @@ export function mountMcp(
             (
               await db.query(
                 "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
-                [w, b, a.thread_id],
+                [w, b, a.workstream_id],
               )
             ).rowCount
           )
@@ -246,14 +252,14 @@ export function mountMcp(
           const card = (
             await db.query(
               "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
-              [w, b, a.thread_id],
+              [w, b, a.workstream_id],
             )
           ).rows[0];
           if (!card) return;
           const existing = (
             await db.query(
               "SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
-              [w, b, a.thread_id],
+              [w, b, a.workstream_id],
             )
           ).rows[0];
           if (existing)
@@ -269,7 +275,7 @@ export function mountMcp(
               [
                 w,
                 b,
-                a.thread_id,
+                a.workstream_id,
                 a.question,
                 JSON.stringify(a.options),
                 a.context,
@@ -280,13 +286,13 @@ export function mountMcp(
       );
       tool(
         "check_answers",
-        "Return unread human answers.",
+        "Read unread human answers. Call at the start of each turn.",
         {},
         async () => null,
       );
       tool(
         "add_todo",
-        "Add an unclaimed to-do.",
+        "Add a to-do: unclaimed work that anyone, human or bot, can add.",
         { subject },
         async (db, a) =>
           (
@@ -298,7 +304,7 @@ export function mountMcp(
       );
       tool(
         "list_todos",
-        "List unclaimed to-dos and your parked threads.",
+        "List unclaimed to-dos and your parked workstreams in To do.",
         {},
         async (db) =>
           (
@@ -310,7 +316,7 @@ export function mountMcp(
       );
       tool(
         "claim_todo",
-        "Claim a to-do as your thread in progress.",
+        "Claim a to-do as your workstream or resume your parked workstream. Moves it to progress (In progress).",
         { todo_id: id },
         async (db, a) =>
           (

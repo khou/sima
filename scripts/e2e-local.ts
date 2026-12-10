@@ -205,7 +205,7 @@ async function main() {
     const instructions = bot.getInstructions();
     check(instructions?.includes("check_answers"), "Missing instructions");
     const names = (await bot.listTools()).tools.map(t => t.name).sort();
-    check(names.join(",") === "add_todo,ask,check_answers,claim_todo,list_todos,set_status,start_thread,update", "Unexpected tools");
+    check(names.join(",") === "add_todo,ask,check_answers,claim_todo,list_todos,set_status,start_workstream,update", "Unexpected tools");
     const schema = await bot.readResource({ uri: "sima://schema" });
     check(schema.contents.some(c => "text" in c && c.text.includes("Cards:")), "Missing schema");
     const prompt = await bot.getPrompt({ name: "sima_setup" });
@@ -228,15 +228,15 @@ async function main() {
     check(result && !Array.isArray(result) && result.id, "Missing result ID");
     return result.id;
   }
-  const thread = await step("start_thread", () => idCall("start_thread", { subject: "Local smoke test" }));
+  const workstream = await step("start_workstream", () => idCall("start_workstream", { subject: "Local smoke test" }));
   const line = "Preparing work";
-  await step("update", async () => { check(await idCall("update", { thread_id: thread, line }) === thread, "Wrong card"); });
-  await step("set_status progress", async () => { check(await idCall("set_status", { thread_id: thread, status: "progress" }) === thread, "Wrong card"); });
+  await step("update", async () => { check(await idCall("update", { workstream_id: workstream, line }) === workstream, "Wrong card"); });
+  await step("set_status progress", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "progress" }) === workstream, "Wrong card"); });
   const question = "Proceed?", options = ["Yes", "No"], context = "Local smoke test decision";
-  const questionId = await step("ask", () => idCall("ask", { thread_id: thread, question, options, context }));
+  const questionId = await step("ask", () => idCall("ask", { workstream_id: workstream, question, options, context }));
   await step("Human sees Needs your input and answers", async () => {
     const data = await board();
-    const card = data.cards.find(c => c.id === thread);
+    const card = data.cards.find(c => c.id === workstream);
     check(card?.status === "input" && card.question_id === questionId && card.question === question && card.context === context && JSON.stringify(card.options) === JSON.stringify(options) && card.live_line === line, "Wrong question card");
     const response = await browser("/api/questions/" + questionId + "/answer", {
       method: "POST",
@@ -261,13 +261,13 @@ async function main() {
     check(Array.isArray(result) && result.some(c => c.id === todo), "Missing todo");
   });
   await step("claim_todo", async () => { check(await idCall("claim_todo", { todo_id: todo }) === todo, "Wrong todo"); });
-  await step("set_status done", async () => { check(await idCall("set_status", { thread_id: thread, status: "done" }) === thread, "Wrong card"); });
+  await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
   await step("Final board columns", async () => {
     const data = await board();
-    const cards = data.cards.filter(c => [thread, todo].includes(c.id));
+    const cards = data.cards.filter(c => [workstream, todo].includes(c.id));
     // Filter to this run so repeated runs do not depend on old test cards.
     console.log("Final columns (this run):");
-    check(cards.find(c => c.id === thread)?.status === "done" && cards.find(c => c.id === todo)?.status === "progress", "Wrong final columns");
+    check(cards.find(c => c.id === workstream)?.status === "done" && cards.find(c => c.id === todo)?.status === "progress", "Wrong final columns");
     for (const [status, label] of [["input", "Needs your input"], ["todo", "To do"], ["progress", "In progress"], ["review", "In review"], ["done", "Done"]]) {
       console.log(label + ": " + (cards.filter(c => c.status === status).map(c => c.subject).join(", ") || "(empty)"));
     }

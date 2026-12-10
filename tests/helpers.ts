@@ -271,8 +271,8 @@ export async function call(
   expect(response.isError ?? false).toBe(Boolean(data.error));
   return data;
 }
-export const question = (thread_id: string) => ({
-  thread_id,
+export const question = (workstream_id: string) => ({
+  workstream_id,
   question: "Proceed?",
   options: ["yes", "no"],
   context: "Context",

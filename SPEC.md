@@ -66,25 +66,30 @@ So SIMA puts the core rules in the tool descriptions and in every tool response.
 
 ## Rules
 
-Server instructions on initialize:
-- Keep your thread cards current. Update a card only on a notable change.
+Server instructions on initialize explain the concepts and the purpose of the board:
+
+Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.
+
+The core rules are:
+- Keep your workstream cards current. Update a card only on a notable change.
 - Ask the human only through the `ask` tool.
 - At the start of each turn, call `check_answers`.
+- An answer can appear in two consecutive tool responses; handle each answer once.
 
 Schema resource: the server serves the data schema as a readable resource.
 
-Setup prompt `sima_setup`: the prompt tells the bot to write the short rule block into its own rules or instructions.
+Setup prompt `sima_setup`: the prompt tells the bot to write the short rule block into its own rules or instructions, and explains the purpose of the board.
 
 ## MCP tools
 
-- `start_thread(subject)`: create a thread card and return its id.
-- `update(thread_id, line)`: write the short live line.
-- `set_status(thread_id, status)`: set the column (todo, progress, review, done).
-- `ask(thread_id, question, options, context)`: ask the human a question. The card moves to Needs your input.
-- `check_answers()`: return the unread answers for this bot.
+- `start_workstream(subject)`: start a workstream in In progress for a separate task or goal and return its id.
+- `update(workstream_id, line)`: update the current status sentence on a notable change.
+- `set_status(workstream_id, status)`: set the column (todo, progress, review, done).
+- `ask(workstream_id, question, options, context)`: ask the human a question. The card moves to Needs your input.
+- `check_answers()`: read unread human answers at the start of each turn.
 - `add_todo(subject)`: add a to-do card.
-- `list_todos()`: list the to-do cards.
-- `claim_todo(todo_id)`: claim a to-do. The card moves to In progress.
+- `list_todos()`: list unclaimed to-dos and the bot’s parked workstreams.
+- `claim_todo(todo_id)`: claim a to-do as a workstream or resume a parked workstream. The card moves to In progress.
 
 ## Answers back to bots
 
@@ -96,7 +101,7 @@ An answer is returned in the call that first includes it and in the bot’s next
 
 ## Cards
 
-The card is a thread of work. Each connected bot owns its thread cards and keeps them current. A bot can mention its dispatched sessions in the live line.
+A workstream is any task or goal the human gave the bot. A to-do is unclaimed work that either a human or a bot can add. Each connected bot owns its workstream cards and keeps them current. A bot can mention its dispatched sessions in the live line.
 
 Each card shows:
 - Subject: a short phrase.
@@ -108,11 +113,11 @@ Each card shows:
 
 | Column | Rule |
 |---|---|
-| To do | The thread has not started, or the human has parked it. |
-| In progress | The bot works on the thread. |
-| Needs your input | The bot asked the human a question with `ask`. |
-| In review | The bot sets this state. |
-| Done | The bot sets this state. |
+| To do | Unclaimed to-dos and parked workstreams (todo). |
+| In progress | The bot works on the workstream (progress). A human answer moves it here. |
+| Needs your input | The bot asked the human a question with `ask` (input). |
+| In review | The bot sets this state (review). |
+| Done | The bot sets this state (done). |
 
 - Needs your input holds only questions for the human.
 - The card in Needs your input shows the question, the options and short context.
