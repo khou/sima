@@ -80,6 +80,13 @@ async function main() {
   chrome = await step("Launch installed Chrome", () => chromium.launch({ channel: "chrome", executablePath: "/usr/bin/google-chrome", headless: true }));
   const page = await chrome.newPage();
   page.setDefaultTimeout(10000);
+  let boardErrors = 0;
+  page.on("console", msg => {
+    if (msg.type() === "error" && page.url() === base + "/") boardErrors++;
+  });
+  page.on("pageerror", () => {
+    if (page.url() === base + "/") boardErrors++;
+  });
   const posts: { path: string; status: number }[] = [];
   page.on("response", response => {
     if (response.request().method() === "POST") posts.push({
@@ -90,6 +97,10 @@ async function main() {
     await page.goto(base);
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
+    check(await page.locator('header svg[aria-label="SIMA"]').count() === 1, "Missing inline logo");
+    check(await page.locator("header img, link[rel*=icon]").count() === 0, "Unexpected image fetch");
+    const response = await page.request.get(base);
+    console.log("Board CSP: " + response.headers()["content-security-policy"]);
   });
   const hopContext = await chrome.newContext();
   await hopContext.addCookies(await page.context().cookies());
@@ -281,6 +292,18 @@ async function main() {
   }));
   await step("Chrome answers question", async () => {
     await page.goto(base);
+    check(await page.locator(".question").isVisible(), "Missing highlighted question");
+    check(await page.locator(".card-footer .avatar").count() > 0, "Missing card avatar");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Populated board overflow");
+      const row = await page.getByRole("textbox", { name: "Your answer" }).evaluate(input => {
+        const button = input.parentElement!.querySelector("button")!;
+        return Math.abs(input.getBoundingClientRect().top - button.getBoundingClientRect().top) < 2;
+      });
+      check(row, "Answer controls must share a row");
+    }
+    check(boardErrors === 0, "Signed-in board console errors");
     await page.locator('form[action="/api/questions/' + questionId + '/answer"]').getByRole("button", { name: "Yes" }).click();
     await page.waitForURL(base + "/");
     const data = await call("check_answers");

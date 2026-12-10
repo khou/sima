@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { avatarClass } from "../src/board.js";
 import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
@@ -340,4 +342,43 @@ test("login rejects a tampered signed cookie", async () => {
   const tampered = "login_state=" + Buffer.from(JSON.stringify(body)).toString("base64url") + "." + signature;
   const response = await f.req("/auth/github/callback?" + new URLSearchParams({ state, code: "38" }), { headers: { cookie: tampered } });
   expect(response.status).toBe(400);
+});
+
+test.each([
+  "favicon.ico", "apple-touch-icon.png", "apple-touch-icon-precomposed.png",
+  "icon-512.png", "icon-32.png", "favicon-32.png", "favicon-16.png",
+])("public icon %s serves the original bytes and cache policy", async name => {
+  const response = await f.req("/" + name);
+  const ico = name.endsWith(".ico");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe(ico ? "image/x-icon" : "image/png");
+  expect(response.headers.get("cache-control")).toBe("public, max-age=86400");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const signature = ico ? "00000100" : "89504e470d0a1a0a";
+  expect(bytes.subarray(0, signature.length / 2).toString("hex")).toBe(signature);
+  expect(bytes).toEqual(await readFile("assets/" + name.replace("-precomposed", "")));
+});
+
+test("board uses inline branding and intentional empty columns without icon links", async () => {
+  const h = await f.human(43);
+  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const html = await response.text();
+  const header = html.match(/<header>.*?<\/header>/s)?.[0];
+  expect(header).toContain((await readFile("assets/logo.svg", "utf8")).trim());
+  expect(header).toContain('role="img" aria-label="SIMA"');
+  expect(html).not.toMatch(/<img\b|<link[^>]*rel="[^"]*icon/i);
+  expect(await (await f.req("/")).text()).not.toMatch(/<link[^>]*rel="[^"]*icon/i);
+  for (const [key, label] of [
+    ["input", "Cards appear here when a bot asks you something."],
+    ["progress", "No active work"], ["review", "Nothing in review"],
+    ["done", "Nothing finished yet"],
+  ]) expect(html).toContain('class="column-empty empty-' + key + '">' + label);
+  expect(html).toContain("No bots connected yet.");
+  const bot = await f.bot(h, "Codex");
+  await call(bot.client, "start_workstream", { subject: "Visible work" });
+  const populated = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  expect(populated).toContain('class="column-empty empty-input">Nothing needs you');
+  expect(populated).not.toContain("empty-progress");
+  expect(populated).not.toContain("Creator: Codex");
+  expect(populated.match(new RegExp('class="avatar ' + avatarClass("Codex") + '"', "g"))).toHaveLength(2);
 });

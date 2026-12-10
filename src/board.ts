@@ -5,6 +5,32 @@ import { csrf, escape as e, page, session } from "./web.js";
 import { setup, required } from "./mcp.js";
 import { tx } from "./db.js";
 import type { Config } from "./config.js";
+import { icons } from "./assets.js";
+
+export function relativeAge(at: Date, now = Date.now()): string {
+  const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return minutes + "m ago";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "h ago";
+  return Math.floor(minutes / 1440) + "d ago";
+}
+
+export function avatarClass(name: string): string {
+  let hash = 0;
+  for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
+  return "avatar-" + (hash % 8);
+}
+
+function botBadge(name: string | null): string {
+  return '<span class="bot-badge">' +
+    (name ? '<span class="avatar ' + avatarClass(name) + '" aria-hidden="true">' +
+      e(Array.from(name)[0].toUpperCase()) + '</span>' : '') +
+    '<span class="bot-name">' + e(name ?? "Unclaimed") + '</span></span>';
+}
+
+const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="SIMA"><defs><radialGradient id="sima-face" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff9a3c"/><stop offset=".6" stop-color="#f77512"/><stop offset="1" stop-color="#d95b05"/></radialGradient><linearGradient id="sima-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262734"/><stop offset="1" stop-color="#121219"/></linearGradient><linearGradient id="sima-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4d62" stop-opacity=".92"/><stop offset="1" stop-color="#2c2e3d" stop-opacity=".95"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#sima-tile)"/><circle cx="33" cy="25" r="17" fill="url(#sima-face)"/><path d="M26.5 17.5l3.2 8.2" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><path d="M38.2 15.2l3 7.6" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><rect x="8" y="30" width="48" height="26" rx="5" fill="url(#sima-plate)" stroke="#8a8fb0" stroke-opacity=".55" stroke-width=".8" transform="rotate(2 32 43)"/><g transform="rotate(2 32 43)"><rect x="11.5" y="33.5" width="11" height="12" rx="2" fill="#8f9ff0"/><rect x="13" y="48" width="9" height="5" rx="1.6" fill="#6674c7"/><rect x="26.5" y="33.5" width="11" height="6.5" rx="1.8" fill="#7f84c9"/><rect x="26.5" y="42" width="11" height="6" rx="1.8" fill="#e0953f"/><rect x="26.5" y="50" width="6" height="3.5" rx="1.2" fill="#8f86d6"/><rect x="41.5" y="33.5" width="11" height="8" rx="2" fill="#8b9bc9"/><rect x="41.5" y="44" width="11" height="9" rx="2" fill="#6f7bd0"/><path d="M24.5 33v21M39.5 33v21" stroke="#9aa0c4" stroke-opacity=".5" stroke-width=".7"/></g></svg>`;
+
+
 async function board(pool: pg.Pool, w: string) {
   const cards = (
     await pool.query(
@@ -21,6 +47,16 @@ async function board(pool: pg.Pool, w: string) {
   return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
+  for (const [name, bytes] of Object.entries({
+    ...icons,
+    "apple-touch-icon-precomposed.png": icons["apple-touch-icon.png"],
+  })) {
+    app.get("/" + name, (_req, res) =>
+      res.set("Cache-Control", "public, max-age=86400")
+        .type(name.endsWith(".ico") ? "image/x-icon" : "image/png")
+        .send(bytes),
+    );
+  }
   app.get("/", async (req, res) => {
     const s = await session(pool, req, config);
     if (!s) {
@@ -70,54 +106,34 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       body +
       "</form>";
     const columns = [
-      ["input", "Needs your input"],
-      ["progress", "In progress"],
-      ["review", "In review"],
-      ["done", "Done"],
+      ["input", "Needs your input", cards.length ? "Nothing needs you" : "Cards appear here when a bot asks you something."],
+      ["progress", "In progress", "No active work"],
+      ["review", "In review", "Nothing in review"],
+      ["done", "Done", "Nothing finished yet"],
     ];
     res.send(
       page(
-        "<header><h1>SIMA</h1>" +
+        '<header><div class="brand">' + logo + "<h1>SIMA</h1></div>" +
           form("/logout", "<button>Sign out</button>") +
           "</header>" +
           '<main class="board-columns" aria-label="Work board">' +
           columns
             .map(
-              ([key, label]) =>
-                '<section class="board-column column-' + key + '"><h2>' +
+              ([key, label, empty]) => {
+                const stageCards = cards.filter((c) => c.status === key);
+                return '<section class="board-column column-' + key + '"><h2><span class="status-dot" aria-hidden="true"></span>' +
                 label +
-                ' <span class="count">' + cards.filter((c) => c.status === key).length + "</span></h2>" +
-                cards
-                  .filter((c) => c.status === key)
-                  .map(
+                ' <span class="count' + (stageCards.length ? ' count-active' : '') + '">' + stageCards.length + "</span></h2>" +
+                (stageCards.length ? stageCards.map(
                     (c) =>
                       "<article><h3>" +
                       e(c.subject) +
-                      "</h3><small>Bot: " +
-                      e(c.bot_name ?? "Unclaimed") +
-                      " · Creator: " +
-                      e(c.creator_name) +
-                      "</small>" +
-                      (c.live_line
-                        ? "<p>" +
-                          e(c.live_line) +
-                          (c.live_line_at
-                            ? " <small>updated " +
-                              Math.max(
-                                0,
-                                Math.floor(
-                                  (Date.now() - c.live_line_at.getTime()) /
-                                    60000,
-                                ),
-                              ) +
-                              "m ago</small>"
-                            : "") +
-                          "</p>"
-                        : "") +
+                      "</h3>" +
+                      (c.live_line ? '<p class="live-line">' + e(c.live_line) + "</p>" : "") +
                       (c.question_id
-                        ? "<p>" +
+                        ? '<p class="question">' +
                           e(c.question) +
-                          "</p><p>" +
+                          '</p><p class="question-context">' +
                           e(c.context) +
                           "</p>" +
                           form(
@@ -138,17 +154,20 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                             '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
+                      '<div class="card-footer">' + botBadge(c.bot_name) +
+                      '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
+                      (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
                       "</article>",
-                  )
-                  .join("") +
-                "</section>",
+                  ).join("") : '<p class="column-empty empty-' + key + '">' + empty + '</p>') +
+                "</section>";
+              },
             )
             .join("") +
           '</main><div class="board-details"><div class="board-panel"><h2>Connected bots</h2>' +
           (bots.length ? "" : "<p>No bots connected yet.</p>") +
           bots
             .map((b) =>
-              form("/api/bots/" + b.id, e(b.name) + " <button>Remove</button>"),
+              form("/api/bots/" + b.id, botBadge(b.name) + " <button>Remove</button>"),
             )
             .join("") +
           `</div><div class="board-panel"><h2>Bot setup</h2>
@@ -305,10 +324,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
           font-size: 13px;
           text-align: center;
         }
-        .board { padding: 0 clamp(16px, 3vw, 44px) 40px; }
+        .board { padding: 0 clamp(16px, 3vw, 44px) 40px; --muted: #a9afbd; --divider: #666d7b; }
         .board *, .board *::before, .board *::after { box-sizing: border-box; }
-        .board header { padding: 18px 0; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 24px; }
-        .board header h1 { font-size: 18px; font-weight: 750; letter-spacing: -.03em; margin: 0; }
+        .board header { padding: 16px 0; border-bottom: 1px solid #30333b; }
+        .board .brand { display: flex; align-items: center; gap: 8px; }
+        .board header h1 { font-size: 18px; font-weight: 750; letter-spacing: .06em; margin: 0; }
         .board button, .board input {
           font: inherit; margin: 0; min-width: 0; border: 1px solid #858997;
           color: #f4f4f5; background: #17191e; padding: 8px 12px; border-radius: 8px;
@@ -317,28 +337,57 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         .board button:hover { background: #30333d; }
         .board button:focus-visible, .board input:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
         .board header button { border-radius: 999px; }
-        .board input::placeholder { color: #b8bbc4; opacity: 1; }
-        .board .board-columns { grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid #626875; border-radius: 14px; scroll-snap-type: x proximity; }
-        .board .board-column { min-width: 0; min-height: 330px; padding: 12px; background: #101114; border-radius: 0; scroll-snap-align: start; }
-        .board .board-column + .board-column { border-left: 1px solid #626875; }
-        .board .column-input { background: #151823; box-shadow: inset 0 2px #b8c4e7; }
-        .board .board-column h2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 12px; padding: 3px 1px 12px; border-bottom: 1px solid rgba(255,255,255,.14); font-size: 14px; letter-spacing: -.02em; }
-        .board .column-input h2 { color: #e5eaff; }
-        .board .count { font-size: 12px; font-weight: 600; color: #b8bbc4; background: #252832; border-radius: 999px; padding: 1px 8px; }
-        .board article { background: #1c1e24; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 12px; margin: 0 0 10px; font-size: 14px; }
-        .board article h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.015em; margin: 0 0 6px; }
-        .board article small { color: #b8bbc4; font-size: 12px; }
-        .board article p { margin: 10px 0; }
-        .board article form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-        .board article input { width: 100%; font-size: 13px; }
+        .board input::placeholder { color: var(--muted); opacity: 1; }
+        .board .board-columns { min-width: 0; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid var(--divider); border-radius: 16px; scroll-snap-type: x proximity; }
+        .board .board-column { min-width: 0; min-height: 320px; padding: 12px; background: #101114; border-radius: 0; scroll-snap-align: start; }
+        .board .board-column + .board-column { border-left: 1px solid var(--divider); }
+        .board .column-input { --stage: #ff8a2b; }
+        .board .column-progress { --stage: #8f9ff0; }
+        .board .column-review { --stage: #b69cf5; }
+        .board .column-done { --stage: #5fb98a; }
+        .board .board-column h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 4px 0 12px; border-bottom: 1px solid var(--stage); font-size: 13px; font-weight: 650; }
+        .board .status-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--stage); }
+        .board .count { margin-left: auto; font-size: 12px; font-weight: 650; color: var(--muted); background: #252832; border-radius: 999px; padding: 0 8px; }
+        .board .column-input .count-active { background: var(--stage); color: #251408; }
+        .board .column-empty { margin: 0; padding: 24px 12px; border: 1px dashed #3c414b; border-radius: 12px; color: var(--muted); text-align: center; font-size: 13px; }
+        .board article { background: #1b1d23; border: 1px solid #353941; border-left: 3px solid var(--stage); border-radius: 12px; padding: 12px; margin: 0 0 8px; font-size: 14px; }
+        .board article:last-child { margin-bottom: 0; }
+        .board article:hover { background: #242730; }
+        .board article h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.015em; margin: 0; font-weight: 650; }
+        .board article .live-line { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+        .board .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+        .board .bot-badge { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .board .bot-name { min-width: 0; overflow-wrap: anywhere; }
+        .board .card-footer, .board .creator { font-size: 12px; color: var(--muted); }
+        .board .age { font-size: inherit; white-space: nowrap; }
+        .board .creator { display: block; margin-top: 4px; }
+        .board .avatar { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%; color: #fafafa; font-size: 12px; font-weight: 700; }
+        .board .avatar-0 { background: #48577b; }
+        .board .avatar-1 { background: #79506a; }
+        .board .avatar-2 { background: #36665e; }
+        .board .avatar-3 { background: #785238; }
+        .board .avatar-4 { background: #5e527e; }
+        .board .avatar-5 { background: #426778; }
+        .board .avatar-6 { background: #65613d; }
+        .board .avatar-7 { background: #794b4d; }
+        .board article .question { margin: 12px 0 0; padding: 8px; border: 1px solid #a76232; border-radius: 8px; background: #36251b; color: #ffd1a9; font-weight: 600; }
+        .board article .question-context { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+        .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .board article form:has(input:not([type=hidden])) { flex-wrap: nowrap; }
+        .board article input { flex: 1; width: 0; font-size: 13px; padding: 8px; }
         .board article button { max-width: 100%; overflow-wrap: anywhere; }
+        .board article button[name=answer] { border-radius: 999px; }
+        .board article form:has(input:not([type=hidden])) button { background: #ff8a2b; border-color: #ff8a2b; color: #251408; }
+        .board article form:has(input:not([type=hidden])) button:hover { background: #ffab63; }
         .board .board-details { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr); gap: 16px; margin-top: 20px; }
-        .board .board-panel { min-width: 0; padding: 20px; background: #121316; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; overflow-wrap: anywhere; }
-        .board .board-panel h2 { margin: 0 0 10px; font-size: 17px; letter-spacing: -.02em; }
-        .board .board-panel p { color: #b8bbc4; font-size: 14px; margin: 10px 0 0; }
-        .board .board-panel form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+        .board .board-panel { min-width: 0; padding: 20px; background: #121316; border: 1px solid #30333b; border-radius: 16px; overflow-wrap: anywhere; }
+        .board .board-panel h2 { margin: 0 0 12px; font-size: 16px; font-weight: 650; letter-spacing: -.02em; padding-bottom: 12px; border-bottom: 1px solid #30333b; }
+        .board .board-panel p { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+        .board .board-panel form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #30333b; }
+        .board .board-panel form:last-child { border-bottom: 0; }
+        .board .board-panel .avatar { flex-basis: 32px; width: 32px; height: 32px; font-size: 14px; }
         .board .setup-block { position: relative; margin-top: 12px; }
-        .board .setup-block pre { margin: 0; padding: 14px 56px 14px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow-x: auto; }
+        .board .setup-block pre { margin: 0; padding: 12px 48px 12px 12px; border: 1px solid #3c414b; border-radius: 12px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow-x: auto; }
         .board .setup-url { white-space: normal; overflow-wrap: anywhere; }
         .board .copy-button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
         .board .check-icon, .board .copied .copy-icon { display: none; }
