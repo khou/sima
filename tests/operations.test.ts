@@ -66,7 +66,7 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
   expect(
     (await f.pool.query("SELECT name FROM schema_migrations ORDER BY name"))
       .rows,
-  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }, { name: "003_delivery_login.sql" }]);
+  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }, { name: "003_delivery_login.sql" }, { name: "004_bot_name.sql" }]);
   const spy = vi
     .spyOn(f.pool, "query")
     .mockRejectedValueOnce(new Error("unavailable"));

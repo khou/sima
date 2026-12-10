@@ -74,6 +74,7 @@ Sima shows the human every task or goal they gave you as its own card, so they c
 
 The core rules are:
 - Keep your workstream cards current. Update a card only on a notable change.
+- Always pass your own bot name in name.
 - Ask the human a question with options only through the `ask` tool.
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
@@ -99,7 +100,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 ## MCP tools
 
-- `start_workstream(subject)`: start a workstream in In progress for a separate task or goal and return its id.
+- `start_workstream(subject, name?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
 - `update(workstream_id, line)`: update the current status sentence on a notable change.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
@@ -119,7 +120,7 @@ A workstream is any task or goal the human gave the bot. Each connected bot owns
 
 Each card shows:
 - Subject: a short phrase.
-- Bot: the connected bot that owns the card.
+- Bot: the bot name on the card. If the card has no bot name, the board shows the OAuth client name.
 - Creator: the human or the bot that created the card.
 - Live line: optional, one short sentence, with "updated 2m ago".
 

@@ -12,7 +12,7 @@ import { tx, hash, cardLimit } from "./db.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const purpose =
   "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
@@ -98,7 +98,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
             },
           ],
         }),
@@ -186,13 +186,13 @@ export function mountMcp(
       const id = clean.pipe(z.uuid());
       tool(
         "start_workstream",
-        "Start a workstream in In progress for each separate task or goal the human gives you. Keep it current until done.",
-        { subject },
+        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done.",
+        { subject, name: required(100).optional() },
         async (db, a) =>
           (
             await db.query(
-              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) VALUES($1,'thread',$2,'progress',$3,'bot',$4) RETURNING id",
-              [w, a.subject, b, name],
+              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5) RETURNING id",
+              [w, a.subject, b, a.name ?? name, a.name ?? null],
             )
           ).rows[0],
       );

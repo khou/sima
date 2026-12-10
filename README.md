@@ -16,6 +16,10 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 **Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
 
+## Start a workstream
+
+Use `start_workstream(subject, name?)` to start a workstream. Always pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
+
 ## Workstream status
 
 - progress (In progress): The bot is still working.
