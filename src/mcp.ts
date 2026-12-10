@@ -9,14 +9,17 @@ import type { Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit } from "./db.js";
-export const rules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.";
+const statusMeanings =
+  "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
+const coreRules =
+  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human a question only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
+export const rules = statusMeanings + "\n\n" + coreRules;
 const purpose =
   "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
   "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
-  "Statuses are progress (In progress), input (Needs your input), review (In review), and done (Done). Use set_status to move a workstream to progress, review, or done. Use ask to ask the human a question on a workstream; it moves to input. A human answer moves it back to progress. Use check_answers to read the human's answers at the start of each turn.";
-const instructions = purpose + "\n\n" + concepts + "\n\n" + rules;
+  "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" + statusMeanings;
+const instructions = purpose + "\n\n" + concepts + "\n\n" + coreRules;
 export const setup = (url: string) =>
   "Connect to " +
   url +
@@ -95,7 +98,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
             },
           ],
         }),
@@ -212,14 +215,75 @@ export function mountMcp(
             )
           ).rows[0],
       );
+      async function ask(db: pg.PoolClient, a: {
+        workstream_id: string;
+        question: string;
+        options: string[];
+        context: string;
+      }) {
+        if (
+          (await cardLimit(db, w)) &&
+          (
+            await db.query(
+              "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
+              [w, b, a.workstream_id],
+            )
+          ).rowCount
+        )
+          return "card limit reached";
+        const card = (
+          await db.query(
+            "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+            [w, b, a.workstream_id],
+          )
+        ).rows[0];
+        if (!card) return;
+        const existing = (
+          await db.query(
+            "SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
+            [w, b, a.workstream_id],
+          )
+        ).rows[0];
+        if (existing)
+          return (
+            await db.query(
+              "UPDATE questions SET question=$2,options=$3,context=$4 WHERE id=$1 RETURNING *,true AS replaced",
+              [existing.id, a.question, JSON.stringify(a.options), a.context],
+            )
+          ).rows[0];
+        return (
+          await db.query(
+            "INSERT INTO questions(workspace_id,bot_id,card_id,question,options,context) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+            [
+              w,
+              b,
+              a.workstream_id,
+              a.question,
+              JSON.stringify(a.options),
+              a.context,
+            ],
+          )
+        ).rows[0];
+      }
       tool(
         "set_status",
-        "Move a workstream to progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input). Fails with not found for an unavailable workstream, question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
+        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
         {
           workstream_id: id,
-          status: z.enum(["progress", "review", "done"]),
+          status: z.enum(["progress", "review", "input", "done"]),
+          need: required(1000).optional(),
         },
         async (db, a) => {
+          if (a.status === "input") {
+            if (!a.need) return "need required";
+            return ask(db, {
+              workstream_id: a.workstream_id,
+              question: a.need,
+              options: ["Done"],
+              context: "",
+            });
+          }
+          if (a.need !== undefined) return "need only with input";
           if (
             a.status !== "done" &&
             (await cardLimit(db, w)) &&
@@ -251,58 +315,14 @@ export function mountMcp(
       );
       tool(
         "ask",
-        "Ask the human a question on a workstream. Moves it to input (Needs your input); a human answer moves it back to progress (In progress).",
+        "Ask the board owner a question on a workstream. This moves the card to input (Needs your input). A human answer moves the card back to progress (In progress). Use set_status input with a need text when you only need the owner to act.",
         {
           workstream_id: id,
           question: required(1000),
           options: z.array(required(200)).max(10),
           context: clean.pipe(z.string().max(2000)),
         },
-        async (db, a) => {
-          if (
-            (await cardLimit(db, w)) &&
-            (
-              await db.query(
-                "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
-                [w, b, a.workstream_id],
-              )
-            ).rowCount
-          )
-            return "card limit reached";
-          const card = (
-            await db.query(
-              "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
-              [w, b, a.workstream_id],
-            )
-          ).rows[0];
-          if (!card) return;
-          const existing = (
-            await db.query(
-              "SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
-              [w, b, a.workstream_id],
-            )
-          ).rows[0];
-          if (existing)
-            return (
-              await db.query(
-                "UPDATE questions SET question=$2,options=$3,context=$4 WHERE id=$1 RETURNING *,true AS replaced",
-                [existing.id, a.question, JSON.stringify(a.options), a.context],
-              )
-            ).rows[0];
-          return (
-            await db.query(
-              "INSERT INTO questions(workspace_id,bot_id,card_id,question,options,context) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-              [
-                w,
-                b,
-                a.workstream_id,
-                a.question,
-                JSON.stringify(a.options),
-                a.context,
-              ],
-            )
-          ).rows[0];
-        },
+        ask,
       );
       tool(
         "check_answers",

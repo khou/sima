@@ -232,6 +232,7 @@ async function main() {
   const line = "Preparing work";
   await step("update", async () => { check(await idCall("update", { workstream_id: workstream, line }) === workstream, "Wrong card"); });
   await step("set_status progress", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "progress" }) === workstream, "Wrong card"); });
+  await step("set_status input", async () => { const q = await idCall("set_status", { workstream_id: workstream, status: "input", need: "Approve the draft." }); check((await board()).cards.some(c => c.id === workstream && c.status === "input" && c.question_id === q), "Wrong input card"); });
   const question = "Proceed?", options = ["Yes", "No"], context = "Local smoke test decision";
   const questionId = await step("ask", () => idCall("ask", { workstream_id: workstream, question, options, context }));
   await step("Human sees Needs your input and answers", async () => {

@@ -74,9 +74,10 @@ Sima shows the human every task or goal they gave you as its own card, so they c
 
 The core rules are:
 - Keep your workstream cards current. Update a card only on a notable change.
-- Ask the human only through the `ask` tool.
+- Ask the human a question only through the `ask` tool.
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
+- When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.
 
 Schema resource: the server serves the data schema as a readable resource.
 
@@ -100,8 +101,8 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 - `start_workstream(subject)`: start a workstream in In progress for a separate task or goal and return its id.
 - `update(workstream_id, line)`: update the current status sentence on a notable change.
-- `set_status(workstream_id, status)`: set the column (progress, review, done). Fails with `not found` for an unavailable workstream, `question pending` while a question is open, or `card limit reached` when reopening a done card would exceed the open-card limit.
-- `ask(workstream_id, question, options, context)`: ask the human a question. The card moves to Needs your input.
+- `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings.
+- `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
 - `check_answers()`: read unread human answers at the start of each turn.
 
 ## Answers back to bots
@@ -126,12 +127,12 @@ Each card shows:
 
 | Column | Rule |
 |---|---|
-| In progress | The bot works on the workstream (progress). A human answer moves it here. |
-| Needs your input | The bot asked the human a question with `ask` (input). |
-| In review | The bot sets this state (review). |
-| Done | The bot sets this state (done); removing a bot also closes its open cards and marks them "bot removed". |
+| In progress | The bot is still working (progress). A human answer moves the card here. |
+| Needs your input | The bot waits on the board owner (input). Use `set_status` input with a need text or use `ask`. |
+| In review | The bot waits on a reviewer other than the board owner (review). This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that the bot opened. |
+| Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". |
 
-- Needs your input holds only questions for the human.
+- Needs your input holds requests for the board owner.
 - The card in Needs your input shows the question, the options and short context.
 - Give Needs your input priority over every other column. Sort these cards by the oldest open question first.
 - Use no progress bars.

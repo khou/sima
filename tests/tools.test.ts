@@ -4,8 +4,9 @@ const f = fixture();
 const rule = [
   "Keep your workstream cards current.",
   "Update a card only on a notable change.",
-  "Ask the human only through the ask tool.",
+  "Ask the human a question only through the ask tool.",
   "At the start of each turn, call check_answers.",
+  "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
 ];
 
 test("all five tools change or read the expected board state", async () => {
@@ -167,7 +168,7 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
     "update",
   ]);
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
-    "question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
+    "Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
   );
   expect(c.getInstructions()).toContain("Start one workstream for each separate task or goal.");
   expect(c.getInstructions()).not.toMatch(/todo|to-do|parked/i);

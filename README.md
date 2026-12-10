@@ -16,6 +16,13 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 **Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
 
+## Workstream status
+
+- progress (In progress): The bot is still working.
+- review (In review): The bot waits on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that the bot opened.
+- input (Needs your input): The bot waits on the board owner. Use `set_status` input with a need text or use `ask`. The owner can select Done or enter an answer. An answer moves the card to In progress.
+- done (Done): The bot completed its work.
+
 ## Configuration
 
 - DATABASE_URL: Postgres connection URL.
