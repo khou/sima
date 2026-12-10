@@ -12,9 +12,9 @@ The workstream rename changes the MCP and board API names; the old names are no 
 | `thread_id` on `update`, `set_status` and `ask` | `workstream_id` |
 | `/api/board` card `kind`: `thread` | `workstream` |
 
-Existing card IDs and database rows stay valid. Connected bots must reconnect and replace their saved rules text with the updated rules.
+Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected bots must reconnect and replace their saved rules text with the updated rules.
 
-**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit.
+**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
 
 ## Configuration
 

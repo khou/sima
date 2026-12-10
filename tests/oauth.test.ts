@@ -231,7 +231,9 @@ test("DCR limits, secret hashing, consent identity and SDK rate limits", async (
   expect(consent.headers.get("content-security-policy")).toContain(
     "form-action 'self' https://example.com;",
   );
-  expect(await consent.text()).toContain("It can read and update your board cards.");
+  const consentHtml = await consent.text();
+  expect(consentHtml).toContain("It can read and update your board cards.");
+  expect(consentHtml).toContain("Client id: registered dynamically, unverified");
   const code = await f.code(c.client_id, h);
   expect(
     (await f.exchange(c.client_id, code, { client_secret: "wrong" })).status,
@@ -300,9 +302,15 @@ test("Cursor-like DCR consent survives double submit and reload without issuing 
   expect(reloaded.status).toBe(200);
   const reloadId = (await reloaded.text()).match(/name="id" value="([^"]+)"/)![1];
   const approve = (id: string) => f.form(h, "/consent", { id, decision: "approve" });
-  const responses = await Promise.all([approve(reloadId), approve(reloadId)]);
-  expect(responses.map(r => r.status).sort()).toEqual([200, 303]);
-  expect(await responses.find(r => r.status === 200)!.text()).toContain("Connection already approved");
+  const responses = await Promise.all(Array.from({ length: 4 }, () => approve(reloadId)));
+  expect(responses.map(r => r.status).sort()).toEqual([200, 200, 200, 303]);
+  for (const response of responses.filter(r => r.status === 200))
+    expect(await response.text()).toContain("Connection already approved");
+  const codes = await f.pool.query(
+    "SELECT count(*) FROM oauth_codes c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE b.client_id=$1",
+    [client],
+  );
+  expect(codes.rows[0].count).toBe("1");
   const callback = new URL(responses.find(r => r.status === 303)!.headers.get("location")!);
   expect(callback.origin).toBe("https://www.cursor.com");
   expect(callback.searchParams.get("source")).toBe("mcp");

@@ -194,7 +194,13 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         consentPage(
           '<p class="eyebrow">Sima · Bot connection</p><h1>Connect ' +
             escape(name(client)) +
-            ' to your Sima board?</h1><p>It can read and update your board cards.</p><p class="note">Redirect origin: ' +
+            ' to your Sima board?</h1><p>It can read and update your board cards.</p><p class="note">Client id: ' +
+            escape(
+              client.client_id.startsWith("https:")
+                ? new URL(client.client_id).host
+                : "registered dynamically, unverified",
+            ) +
+            '</p><p class="note">Redirect origin: ' +
             escape(new URL(params.redirectUri).origin) +
             '</p><form method="post" action="/consent"><input type="hidden" name="csrf" value="' +
             escape(s.csrf) +
@@ -316,6 +322,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       ? undefined
       : await provider.clientsStore.getClient(initial.client_id);
     const result = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [s.workspace_id]);
       const row = (await db.query(sql + " FOR UPDATE", key)).rows[0];
       if (!row) return { reason: "consent_not_found" };
       if (row.params.approved === true)
