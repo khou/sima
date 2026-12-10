@@ -1,0 +1,136 @@
+# SIMA
+
+## Goal
+
+SIMA is a hosted Kanban board for the work a person's bots do. The bots (Grok Bot, ChatGPT, Claude or any other MCP client) create the cards and keep them current. The person sees one page with the work in progress and the questions that need them, and answers on the board instead of in chat.
+
+Design choices:
+- Bots are the only writers of status. It does not matter whether a bot does the work itself or dispatches agent sessions.
+- Sign-in is GitHub only.
+- Bots connect with the standard MCP authorization, because it works for all three clients.
+
+## Architecture
+
+One Fly.io app serves three things:
+- The SIMA API.
+- The web board.
+- A remote MCP endpoint over Streamable HTTP.
+
+## Sign-in and workspaces
+
+On the OAuth approval page, the person signs in with GitHub, through a GitHub OAuth app. The first sign-in creates the person's workspace automatically.
+
+SIMA limits how many workspaces one GitHub account can create.
+
+## Connect a bot
+
+A bot connects only through the standard MCP authorization: OAuth 2.1, with PKCE.
+
+1. The person adds the SIMA MCP URL as a custom connector in Grok Bot, ChatGPT or Claude.
+2. The bot sends the person to the SIMA OAuth approval page in the browser.
+3. The person signs in with GitHub and approves access.
+4. The bot is connected.
+
+Each connected bot appears on the board by name, with a remove button that revokes its access.
+
+SIMA supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
+
+Every request is limited to one workspace. The server maps the OAuth token to the bot and its workspace.
+
+## Client support
+
+We checked the vendor docs on Dec 9, 2026.
+
+| Client | Remote MCP with OAuth |
+|---|---|
+| Claude custom connectors | Yes. CIMD and DCR. |
+| ChatGPT custom MCP servers | Yes. CIMD and DCR. |
+| Grok Bot custom connectors | Yes. OAuth 2.1 with PKCE, CIMD and DCR. |
+
+- [Claude connector authentication](https://claude.com/docs/connectors/building/authentication.md)
+- [ChatGPT custom MCP servers](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+- [Grok Bot MCP support](https://docs.x.ai/grok-bot/mcp.md)
+
+Plan limits:
+- ChatGPT custom MCP servers are available to Business and Enterprise/Edu plans, per the [ChatGPT help article](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+- Claude custom connectors are available on Free, Pro, Max, Ultra, Team and Enterprise plans.
+
+Rules delivery also differs by client:
+- Grok Bot does not expose MCP prompts to the model. It reads `ui://` resources for MCP Apps, but it does not show general resources to the model.
+- ChatGPT reads server instructions.
+- We did not verify Claude's support for MCP prompts.
+
+So SIMA puts the core rules in the tool descriptions and in every tool response. The server instructions and the setup prompt add the same rules for clients that show them.
+
+## Rules
+
+Server instructions on initialize:
+- Keep your thread cards current. Update a card only on a notable change.
+- Ask the human only through the `ask` tool.
+- At the start of each turn, call `check_answers`.
+
+Schema resource: the server serves the data schema as a readable resource.
+
+Setup prompt `sima_setup`: the prompt tells the bot to write the short rule block into its own rules or instructions.
+
+## MCP tools
+
+- `start_thread(subject)`: create a thread card and return its id.
+- `update(thread_id, line)`: write the short live line.
+- `set_status(thread_id, status)`: set the column (todo, progress, review, done).
+- `ask(thread_id, question, options, context)`: ask the human a question. The card moves to Needs your input.
+- `check_answers()`: return the unread answers for this bot.
+- `add_todo(subject)`: add a to-do card.
+- `list_todos()`: list the to-do cards.
+- `claim_todo(todo_id)`: claim a to-do. The card moves to In progress.
+
+## Answers back to bots
+
+Bots get answers in two ways only:
+- Every SIMA tool response includes the unread answers for that bot.
+- The bot calls `check_answers` at the start of each turn.
+
+## Cards
+
+The card is a thread of work. Each connected bot owns its thread cards and keeps them current. A bot can mention its dispatched sessions in the live line.
+
+Each card shows:
+- Subject: a short phrase.
+- Bot: the connected bot that owns the card.
+- Creator: the human or the bot that created the card.
+- Live line: optional, one short sentence, with "updated 2m ago".
+
+## Columns
+
+| Column | Rule |
+|---|---|
+| To do | The thread has not started, or the human has parked it. |
+| In progress | The bot works on the thread. |
+| Needs your input | The bot asked the human a question with `ask`. |
+| In review | The bot sets this state. |
+| Done | The bot sets this state. |
+
+- Needs your input holds only questions for the human.
+- The card in Needs your input shows the question, the options and short context.
+- Give Needs your input priority over every other column. Sort these cards by the oldest open question first.
+- Use no progress bars.
+
+## Who writes what
+
+Bots create cards and move them between columns. The server stores and shows what bots send.
+
+Bots and the human can add to-dos.
+
+The human writes answers to questions on the board.
+
+## MVP scope
+
+- The Fly app with the API, the board and the remote MCP endpoint.
+- GitHub sign-in, and one workspace per person.
+- OAuth for bots, and the list of connected bots with a remove button.
+- The eight MCP tools, the rules, and answers in tool responses.
+- The five columns and to-dos.
+
+## Storage
+
+Use Fly Managed Postgres, with failover and backups. The app machines keep no data.
