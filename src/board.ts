@@ -2,7 +2,7 @@ import type { Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
-import { setup, subject, required } from "./mcp.js";
+import { setup, required } from "./mcp.js";
 import { tx, cardLimit } from "./db.js";
 import type { Config } from "./config.js";
 async function board(pool: pg.Pool, w: string) {
@@ -81,10 +81,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         "<header><h1>SIMA</h1>" +
           form("/logout", "<button>Sign out</button>") +
           "</header>" +
-          form(
-            "/api/todos",
-            '<input aria-label="New to-do" name="subject" maxlength="200" required placeholder="New to-do"><button>Add</button>',
-          ) +
           '<main class="board-columns" aria-label="Work board">' +
           columns
             .map(
@@ -328,11 +324,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         .board button:hover { background: #30333d; }
         .board button:focus-visible, .board input:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
         .board header button { border-radius: 999px; }
-        .board > form { display: flex; gap: 10px; max-width: 520px; }
-        .board > form input { flex: 1; background: #121316; }
         .board input::placeholder { color: #b8bbc4; opacity: 1; }
-        .board > form button { background: #e5eaff; color: #131725; border-color: #e5eaff; border-radius: 999px; padding: 8px 24px; }
-        .board > form button:hover { background: #fff; }
         .board .board-columns { grid-template-columns: repeat(5, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid #626875; border-radius: 14px; scroll-snap-type: x proximity; }
         .board .board-column { min-width: 0; min-height: 330px; padding: 12px; background: #101114; border-radius: 0; scroll-snap-align: start; }
         .board .board-column + .board-column { border-left: 1px solid #626875; }
@@ -403,30 +395,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       res.redirect(303, "/");
     else res.json({ ok: true });
   };
-  app.post("/api/todos", async (req, res) => {
-    const a = subject.safeParse(req.body?.subject);
-    if (!a.success) {
-      res.sendStatus(400);
-      return;
-    }
-    const s = res.locals.s;
-    const ok = await tx(pool, async (db) => {
-      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
-        s.workspace_id,
-      ]);
-      if (await cardLimit(db, s.workspace_id)) return false;
-      await db.query(
-        "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) VALUES($1,'todo',$2,'todo','human',$3)",
-        [s.workspace_id, a.data, s.login],
-      );
-      return true;
-    });
-    if (!ok) {
-      res.status(400).json({ error: "card limit reached" });
-      return;
-    }
-    finish(req, res, true);
-  });
   app.post("/api/questions/:id/answer", async (req, res) => {
     const a = required(2000).safeParse(req.body?.answer);
     if (!a.success || !z.uuid().safeParse(req.params.id).success) {

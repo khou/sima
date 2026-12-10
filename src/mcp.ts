@@ -13,7 +13,7 @@ export const rules =
 const purpose =
   "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
-  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A to-do is unclaimed work that anyone, human or bot, can add. Use claim_todo to turn a to-do into your workstream or resume a parked workstream. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
+  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A to-do is unclaimed work that only bots can add through MCP. Use claim_todo to turn a to-do into your workstream or resume a parked workstream. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
   "Statuses are todo (To do), progress (In progress), input (Needs your input), review (In review), and done (Done). Use set_status to move a workstream to todo, progress, review, or done. Use ask to ask the human a question on a workstream; it moves to input. A human answer moves it back to progress. The human can park a card to move it to todo when no question is pending. Use check_answers to read the human's answers at the start of each turn.";
 const instructions = purpose + "\n\n" + concepts + "\n\n" + rules;
 export const setup = (url: string) =>
@@ -194,7 +194,7 @@ export function mountMcp(
       );
       tool(
         "set_status",
-        "Move a workstream to todo (To do), progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input).",
+        "Move a workstream to todo (To do), progress (In progress), review (In review), or done (Done). Use ask for input (Needs your input). Fails with question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
         {
           workstream_id: id,
           status: z.enum(["todo", "progress", "review", "done"]),
@@ -292,7 +292,7 @@ export function mountMcp(
       );
       tool(
         "add_todo",
-        "Add a to-do: unclaimed work that anyone, human or bot, can add.",
+        "Add an unclaimed to-do. Only bots add to-dos through MCP.",
         { subject },
         async (db, a) =>
           (
@@ -316,7 +316,7 @@ export function mountMcp(
       );
       tool(
         "claim_todo",
-        "Claim a to-do as your workstream or resume your parked workstream. Moves it to progress (In progress).",
+        "Claim a to-do as your workstream or resume your parked workstream. Moves it to progress (In progress). Returns not found if the card is neither an unclaimed to-do nor your own parked workstream.",
         { todo_id: id },
         async (db, a) =>
           (

@@ -66,13 +66,11 @@ test("all eight tools change or read the expected board state", async () => {
     bot_id: null,
     creator_kind: "bot",
   });
-  expect((await f.api(h, "/todos", { subject: "Human task" })).status).toBe(
-    200,
-  );
+  const followup = (await call(c, "add_todo", { subject: "Follow-up task" })).result.id;
   const before = await f.board(h);
   expect((await call(c, "list_todos")).result).toEqual([
     expect.objectContaining({ id: todo, subject: "Task", creator_kind: "bot" }),
-    expect.objectContaining({ subject: "Human task", creator_kind: "human" }),
+    expect.objectContaining({ id: followup, subject: "Follow-up task", creator_kind: "bot" }),
   ]);
   expect(await f.board(h)).toEqual(before);
   expect((await call(c, "claim_todo", { todo_id: todo })).result.id).toBe(todo);
@@ -83,7 +81,7 @@ test("all eight tools change or read the expected board state", async () => {
     creator_kind: "bot",
   });
   expect((await call(c, "list_todos")).result).toEqual([
-    expect.objectContaining({ subject: "Human task" }),
+    expect.objectContaining({ id: followup, subject: "Follow-up task" }),
   ]);
 });
 
@@ -198,6 +196,12 @@ test("discovery exposes eight tools, instructions, setup prompt and schema", asy
     "start_workstream",
     "update",
   ]);
+  expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
+    "Fails with question pending while a question is open, or card limit reached when reopening a done card would exceed the open-card limit.",
+  );
+  expect(tools.find((tool) => tool.name === "claim_todo")?.description).toContain(
+    "Returns not found if the card is neither an unclaimed to-do nor your own parked workstream.",
+  );
   expect(c.getInstructions()).toContain("Start one workstream for each separate task or goal.");
   expect(c.getInstructions()).toContain("A to-do is unclaimed work");
   expect(c.getInstructions()).toContain("input (Needs your input)");
@@ -319,9 +323,6 @@ test("card cap and all pending answers", async () => {
   expect((await call(c, "add_todo", { subject: "Overflow" })).error).toBe(
     "card limit reached",
   );
-  expect(
-    await (await f.api(h, "/todos", { subject: "Overflow" })).json(),
-  ).toEqual({ error: "card limit reached" });
   await f.pool.query(
     "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'todo','Done','done','human','human' FROM generate_series(1,101)",
     [w],

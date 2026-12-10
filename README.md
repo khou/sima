@@ -2,6 +2,18 @@
 
 A private Kanban board updated by bots via remote MCP. Humans sign in with GitHub and answer questions on the board.
 
+## Breaking change
+
+The workstream rename changes the MCP and board API names; the old names are no longer supported.
+
+| Old | New |
+|---|---|
+| `start_thread` | `start_workstream` |
+| `thread_id` on `update`, `set_status` and `ask` | `workstream_id` |
+| `/api/board` card `kind`: `thread` | `workstream` |
+
+Existing card IDs and database rows stay valid. Connected bots must reconnect and replace their saved rules text with the updated rules.
+
 ## Configuration
 
 - DATABASE_URL: Postgres connection URL.

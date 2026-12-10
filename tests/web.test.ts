@@ -18,6 +18,21 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   );
 });
 
+test("body classes distinguish the board, landing and consent pages", async () => {
+  const landing = await f.req("/");
+  expect(landing.status).toBe(200);
+  expect(await landing.text()).toContain('<body class="landing">');
+
+  const h = await f.human(40);
+  const board = await f.req("/", { headers: { cookie: h.cookie } });
+  expect(board.status).toBe(200);
+  expect(await board.text()).toContain('<body class="board">');
+
+  const consent = await f.authorize(await f.register(), h);
+  expect(consent.status).toBe(200);
+  expect(await consent.text()).toContain("<body>");
+});
+
 test("GitHub callback requires matching, present state", async () => {
   const l = await f.req("/login");
   const state = new URL(l.headers.get("location")!).searchParams.get("state");
@@ -57,7 +72,8 @@ test("login refuses return paths longer than 1500 characters", async () => {
 
 test("login preserves a relative same-site return and reuses workspace", async () => {
   const a = await f.human(32);
-  expect((await f.api(a, "/todos", { subject: "Persisted" })).status).toBe(200);
+  const bot = await f.bot(a);
+  await call(bot.client, "add_todo", { subject: "Persisted" });
   const previous = await f.board(a);
   const response = await f.login(32, "/authorize?tab=board");
   expect(response.headers.get("location")).toBe("/authorize?tab=board");
@@ -75,9 +91,8 @@ test("login preserves a relative same-site return and reuses workspace", async (
 
 test("board escapes subjects and sends security headers", async () => {
   const h = await f.human(33);
-  expect(
-    (await f.api(h, "/todos", { subject: "<script>alert(1)</script>" })).status,
-  ).toBe(200);
+  const b = await f.bot(h);
+  await call(b.client, "add_todo", { subject: "<script>alert(1)</script>" });
   const response = await f.req("/", { headers: { cookie: h.cookie } });
   expect(response.status).toBe(200);
   const html = await response.text();
@@ -94,6 +109,21 @@ test("board escapes subjects and sends security headers", async () => {
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
+test("signed-in humans cannot add to-dos through the board or API", async () => {
+  const h = await f.human(39);
+  const before = await f.board(h);
+  const html = await (
+    await f.req("/", { headers: { cookie: h.cookie } })
+  ).text();
+  expect(html).not.toContain("New to-do");
+  expect(html).not.toContain("<button>Add</button>");
+  expect(html).not.toContain('action="/api/todos"');
+  expect((await f.form(h, "/api/todos", { subject: "Form task" })).status).toBe(404);
+  expect(await f.board(h)).toEqual(before);
+  expect((await f.api(h, "/todos", { subject: "JSON task" })).status).toBe(404);
+  expect(await f.board(h)).toEqual(before);
+});
+
 test("all mutating API routes and board forms enforce CSRF and origin", async () => {
   const h = await f.human(34),
     b = await f.bot(h);
@@ -102,7 +132,6 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
   const q = (await call(b.client, "ask", question(workstream))).result.id;
   const before = await f.board(h);
   const routes = [
-    ["/todos", { subject: "New" }, "POST"],
     ["/questions/" + q + "/answer", { answer: "yes" }, "POST"],
     ["/cards/" + workstream + "/park", {}, "POST"],
     ["/bots/" + b.id, {}, "POST"],
@@ -138,10 +167,9 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
     await f.req("/", { headers: { cookie: h.cookie } })
   ).text();
   const forms = [...html.matchAll(/<form[^>]*>(.*?)<\/form>/gs)];
-  expect(forms.length).toBeGreaterThanOrEqual(5);
+  expect(forms.length).toBeGreaterThanOrEqual(4);
   for (const form of forms)
     expect(form[1]).toContain('name="csrf" value="' + h.csrf + '"');
-  expect((await f.form(h, "/api/todos", { subject: "New" })).status).toBe(303);
   expect(
     (await f.form(h, "/api/questions/" + q + "/answer", { answer: "yes" }))
       .status,
@@ -155,7 +183,6 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
   expect(after.cards).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ id: workstream, status: "todo" }),
-      expect.objectContaining({ subject: "New" }),
     ]),
   );
 });
@@ -178,9 +205,13 @@ test("logout requires POST and CSRF and invalidates the session", async () => {
 
 test("malformed bodies and cookies fail safely; health checks Postgres", async () => {
   const h = await f.human(36);
-  for (const subject of [null, {}, [], "  ", "a\0b"])
-    expect((await f.api(h, "/todos", { subject })).status).toBe(400);
-  expect((await f.api(h, "/todos", null)).status).toBe(400);
+  const b = await f.bot(h);
+  const workstream = (await call(b.client, "start_workstream", { subject: "Work" })).result.id;
+  const q = (await call(b.client, "ask", question(workstream))).result.id;
+  const path = "/questions/" + q + "/answer";
+  for (const answer of [null, {}, [], "  ", "a\0b"])
+    expect((await f.api(h, path, { answer })).status).toBe(400);
+  expect((await f.api(h, path, null)).status).toBe(400);
   expect(
     (await f.req("/api/board", { headers: { cookie: "session=j:%7B%7D" } }))
       .status,
@@ -191,7 +222,7 @@ test("malformed bodies and cookies fail safely; health checks Postgres", async (
   ] as const)
     expect(
       (
-        await f.req("/api/todos", {
+        await f.req("/api" + path, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body,

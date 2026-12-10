@@ -190,17 +190,18 @@ async function main() {
     const before = await page.request.get(base + "/api/board");
     check(before.ok(), "Expected signed-in board");
     const board = await before.json();
+    const parkPath = "/api/cards/" + workstream + "/park";
     const foreignBase = "http://localhost:" + await listen(foreign);
     foreign.on("request", (_req, res) => {
       res.writeHead(200, { "Content-Type": "text/html" }).end(
-        '<form method="post" action="' + base + '/api/todos">' +
-        '<input name="subject" value="Foreign origin test"><button>Submit todo</button></form>' +
+        '<form method="post" action="' + base + parkPath + '">' +
+        '<input type="hidden" name="csrf" value="' + board.csrf_token + '"><button>Submit park</button></form>' +
         '<form method="post" action="' + base + '/consent">' +
         '<input name="decision" value="deny"><button>Submit consent</button></form>',
       );
     });
     for (const [path, button] of [
-      ["/api/todos", "Submit todo"], ["/consent", "Submit consent"],
+      [parkPath, "Submit park"], ["/consent", "Submit consent"],
     ]) {
       await page.goto(foreignBase);
       const [response] = await Promise.all([
@@ -215,14 +216,13 @@ async function main() {
     check(JSON.stringify(await after.json()) === JSON.stringify(board), "Board changed after rejected forms");
     await page.goto(base);
   });
-  await step("Chrome adds todo and signs out", async () => {
-    await page.getByPlaceholder("New to-do").fill("Browser follow-up");
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByText("Browser follow-up", { exact: true }).first().waitFor();
+  await step("Chrome has no add-todo form and signs out", async () => {
+    check(await page.getByPlaceholder("New to-do").count() === 0, "Unexpected new to-do input");
+    check(await page.getByRole("button", { name: "Add", exact: true }).count() === 0, "Unexpected Add button");
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
-    check(posts.length === 6 && posts.filter(p => p.status === 303).length === 4 && posts.filter(p => p.status === 403).length === 2, "Expected four 303 and two 403 form responses");
-    console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id") + " " + p.status).join(", "));
+    check(posts.length === 5 && posts.filter(p => p.status === 303).length === 3 && posts.filter(p => p.status === 403).length === 2, "Expected three 303 and two 403 form responses");
+    console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });
 
 }
