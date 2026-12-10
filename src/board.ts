@@ -36,17 +36,17 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
             <div class="landing-card">
               <span aria-hidden="true">01</span>
               <h2>Agents post status.</h2>
-              <p>See work move forward.</p>
+              <p>Each agent keeps its own work cards current.</p>
             </div>
             <div class="landing-card">
               <span aria-hidden="true">02</span>
               <h2>Agents ask you questions.</h2>
-              <p>Know when a decision is needed.</p>
+              <p>Questions appear in Needs your input.</p>
             </div>
             <div class="landing-card">
               <span aria-hidden="true">03</span>
               <h2>You answer in one place.</h2>
-              <p>Keep your agents moving.</p>
+              <p>Your agent picks up your answer from SIMA.</p>
             </div>
           </div>
         </main>
@@ -276,6 +276,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
           text-align: center;
         }
         @media (min-width: 760px) {
+          .landing .landing-main { gap: 60px; padding: 48px 0; }
+          .landing-hero h1 { max-width: 820px; font-size: clamp(48px, 5vw, 68px); }
           .landing-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
           .landing-card { padding: 26px; }
           .landing-card h2 { margin-top: 24px; font-size: 20px; }
