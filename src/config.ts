@@ -4,7 +4,8 @@ export const configSchema = z.object({
   PUBLIC_URL: z
     .url()
     .refine((v) => {
-      const u = new URL(v);
+      const u = URL.parse(v);
+      if (!u) return false;
       return (
         (u.protocol === "https:" ||
           (u.protocol === "http:" &&
@@ -19,7 +20,14 @@ export const configSchema = z.object({
     .transform((v) => new URL(v).origin),
   GITHUB_CLIENT_ID: z.string().min(1),
   GITHUB_CLIENT_SECRET: z.string().min(1),
-  SIMA_COOKIE_KEY: z.string().min(32),
+  SIMA_COOKIE_KEY: z.string().refine((value) => {
+    const decoded = Buffer.from(value, "base64");
+    return (
+      decoded.toString("base64") === value &&
+      decoded.length >= 32 &&
+      new Set(value).size >= 16
+    );
+  }, "Expected a strong base64 key"),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 });
 export type Config = z.infer<typeof configSchema>;

@@ -48,7 +48,7 @@ export function fixture(publicUrl?: string) {
           PUBLIC_URL: publicUrl ?? base,
           GITHUB_CLIENT_ID: "test",
           GITHUB_CLIENT_SECRET: "test",
-          SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2),
+          SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
           PORT: 8080,
         },
         gh,

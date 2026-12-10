@@ -1,3 +1,5 @@
+# SIMA_COOKIE_KEY is a required secret.
+# Stage it before deploy (see README).
 app = "sima"
 primary_region = "sjc"
 [env]

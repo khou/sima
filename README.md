@@ -7,7 +7,7 @@ A private Kanban board updated by bots via remote MCP. Humans sign in with GitHu
 - DATABASE_URL: Postgres connection URL.
 - PUBLIC_URL: public base URL (OAuth issuer).
 - GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials.
-- SIMA_COOKIE_KEY: required, separate login-state cookie HMAC key (at least 32 characters).
+- SIMA_COOKIE_KEY: Required, separate login-state cookie HMAC key. Use at least 32 decoded bytes and 16 distinct characters in the base64 key.
 - PORT: defaults to 8080.
 - DATABASE_URL_TEST: disposable Postgres database for tests.
 
@@ -23,7 +23,22 @@ Test database names must end in `_test`. Run `npm run e2e` and `npm run test:bro
 
 1. Run `fly apps create sima`.
 2. Run `fly mpg create` and choose the Developer plan. Attach the database to the app or set DATABASE_URL as a Fly secret.
-3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL. Set the separate cookie key with `fly secrets set SIMA_COOKIE_KEY=...`.
-4. Run `fly deploy`.
+3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL.
+
+**Warning:** The new release does not start without `SIMA_COOKIE_KEY`.
+
+Use this deploy order:
+
+1. Generate the key with `openssl rand -base64 48`. Keep it in a password manager.
+2. Run `fly secrets set --stage SIMA_COOKIE_KEY=<key>`. The `--stage` option stores the secret without restarting the live app.
+3. Run `fly deploy`.
+4. Check `fly status`, `fly logs` and `/healthz`.
+5. Sign in once in a browser.
+
+Do not deploy before step 2.
+
+Sessions, MCP tokens and refresh tokens carry over; only a person who is mid-sign-in during the deploy gets a 400 and clicks sign-in again.
+
+Postgres serializes tool transactions, so one or two app machines are both safe. The app runs on one machine, but two machines double the per-machine rate limits.
 
 Add PUBLIC_URL/mcp as a custom connector and approve it on the board.

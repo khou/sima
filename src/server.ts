@@ -31,7 +31,19 @@ export async function startServer(config: Config) {
 }
 
 if (import.meta.main) {
-  const { shutdown } = await startServer(configSchema.parse(process.env));
+  const parsed = configSchema.safeParse(process.env);
+  if (!parsed.success) {
+    const names = [...new Set(parsed.error.issues.map(issue => issue.path[0]))];
+    const messages = [];
+    if (names.includes("SIMA_COOKIE_KEY")) {
+      messages.push("SIMA_COOKIE_KEY is missing or weak. Generate it with: openssl rand -base64 48");
+    }
+    const other = names.filter(name => name !== "SIMA_COOKIE_KEY");
+    if (other.length) messages.push("Invalid configuration: " + other.join(", "));
+    console.error(messages.join("; "));
+    process.exit(1);
+  }
+  const { shutdown } = await startServer(parsed.data);
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }

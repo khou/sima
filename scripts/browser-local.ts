@@ -69,7 +69,7 @@ async function main() {
     appServer.on("request", createApp(pool, {
       DATABASE_URL: database, PUBLIC_URL: base, PORT: port,
       GITHUB_CLIENT_ID: "local-test", GITHUB_CLIENT_SECRET: "local-test",
-      SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2),
+      SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
     }, {
       url: (state) => mockBase + "/login/oauth/authorize?" + new URLSearchParams({ state }),
       user: async () => ({ id: Date.now(), login: "e2e-human" }),

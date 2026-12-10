@@ -116,7 +116,7 @@ test("metadata fetches are deduplicated and failures cached", async () => {
     DATABASE_URL: "",
     GITHUB_CLIENT_ID: "",
     GITHUB_CLIENT_SECRET: "",
-    SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2),
+    SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
     PORT: 8080,
   });
   serve(JSON.stringify(doc));
@@ -136,7 +136,7 @@ test("metadata fetches are deduplicated and failures cached", async () => {
 test("global metadata concurrency cap and client ID length", async () => {
   const provider = oauth(express(), f.pool, {
     PUBLIC_URL: "https://sima.example", DATABASE_URL: "",
-    GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "", SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2), PORT: 8080,
+    GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "", SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"), PORT: 8080,
   });
   let release!: (value: unknown) => void;
   const blocked = new Promise(resolve => { release = resolve; });
