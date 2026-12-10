@@ -6,7 +6,8 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "build": "tsc",
     "start": "node dist/server.js",
-    "migrate": "node dist/migrate.js"
+    "migrate": "node dist/migrate.js",
+    "e2e": "tsc --ignoreConfig --target ES2022 --module NodeNext --strict --esModuleInterop --skipLibCheck --rootDir . --outDir dist/e2e scripts/e2e-local.ts && cp -r migrations dist/e2e/ && node dist/e2e/scripts/e2e-local.js"
   },
   "type": "module",
   "dependencies": {
