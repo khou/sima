@@ -1,5 +1,5 @@
 app = "sima"
-# primary_region = "your-region"
+primary_region = "sjc"
 [env]
   PORT = "8080"
 [http_service]
