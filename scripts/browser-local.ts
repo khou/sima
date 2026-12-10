@@ -91,6 +91,20 @@ async function main() {
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
   });
+  await step("Board copy setup text and responsive layout", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    const setup = await page.locator("#setup-text").textContent();
+    check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
+    await page.getByRole("button", { name: "Copy setup text" }).click();
+    await page.locator(".copy-button.copied").waitFor();
+    check(await page.evaluate(() => navigator.clipboard.readText()) === setup, "Clipboard text differs from setup");
+    check(await page.locator(".setup-block [role=status]").textContent() === "Copied", "Missing copied announcement");
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Page overflow at " + width);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
   await step("SDK OAuth public DCR, consent, PKCE and MCP connect", async () => {
     const redirectUrl = "http://127.0.0.1:" + port + "/cb";
     let information: OAuthClientInformationMixed | undefined;

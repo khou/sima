@@ -55,6 +55,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       return;
     }
     const { cards, bots } = await board(pool, s.workspace_id);
+    const setupUrl = e(config.PUBLIC_URL + "/mcp.");
+    const setupText = e(setup(config.PUBLIC_URL)).replace(
+      setupUrl,
+      () => '<span class="setup-url">' + setupUrl + "</span>",
+    );
     const hidden =
       '<input type="hidden" name="csrf" value="' + e(s.csrf) + '">';
     const form = (action: string, body: string) =>
@@ -78,15 +83,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
           "</header>" +
           form(
             "/api/todos",
-            '<input name="subject" maxlength="200" required placeholder="New to-do"><button>Add</button>',
+            '<input aria-label="New to-do" name="subject" maxlength="200" required placeholder="New to-do"><button>Add</button>',
           ) +
-          "<main>" +
+          '<main class="board-columns" aria-label="Work board">' +
           columns
             .map(
               ([key, label]) =>
-                "<section><h2>" +
+                '<section class="board-column column-' + key + '"><h2>' +
                 label +
-                "</h2>" +
+                ' <span class="count">' + cards.filter((c) => c.status === key).length + "</span></h2>" +
                 cards
                   .filter((c) => c.status === key)
                   .map(
@@ -135,7 +140,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                           ) +
                           form(
                             "/api/questions/" + c.question_id + "/answer",
-                            '<input name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
+                            '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
                       (c.question_id
@@ -150,15 +155,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                 "</section>",
             )
             .join("") +
-          "</main><h2>Connected bots</h2>" +
+          '</main><div class="board-details"><div class="board-panel"><h2>Connected bots</h2>' +
+          (bots.length ? "" : "<p>No bots connected yet.</p>") +
           bots
             .map((b) =>
               form("/api/bots/" + b.id, e(b.name) + " <button>Remove</button>"),
             )
             .join("") +
-          "<h2>Bot setup</h2><pre>" +
-          e(setup(config.PUBLIC_URL)) +
-          '</pre><script src="/refresh.js"></script>',
+          `</div><div class="board-panel"><h2>Bot setup</h2>
+          <p>Paste this into each agent once.</p>
+          <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
+          <button class="copy-button" type="button" aria-label="Copy setup text">
+            <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+            <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
+          </button><span class="sr-only" role="status" aria-live="polite"></span></div>
+          <p>Either the bot adds Sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
+          </div></div><script src="/refresh.js"></script>`,
+        "board",
       ),
     );
   });
@@ -166,7 +179,35 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     res
       .type("js")
       .send(
-        "setInterval(()=>{if(!document.querySelector('input:focus')&&!Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value))location.reload()},15000)",
+        `const copy = document.querySelector('.copy-button');
+        let reset;
+        copy?.addEventListener('click', async () => {
+          const code = document.querySelector('#setup-text');
+          const status = document.querySelector('.setup-block [role=status]');
+          clearTimeout(reset);
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            copy.classList.add('copied');
+            status.textContent = 'Copied';
+            reset = setTimeout(() => {
+              copy.classList.remove('copied');
+              status.textContent = '';
+            }, 1500);
+          } catch {
+            copy.classList.remove('copied');
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            status.textContent = 'Setup text selected. Copy it manually.';
+          }
+        });
+        setInterval(()=>{
+          if(!document.querySelector('input:focus,button:focus-visible,.copy-button.copied') &&
+             !window.getSelection()?.toString() &&
+             !Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value))location.reload()
+        },15000)`,
       ),
   );
   app.get("/style.css", (_req, res) =>
@@ -174,7 +215,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       .type("css")
       .send(
         "body{font:16px system-ui;margin:24px;background:#f5f5f4;color:#222}header{display:flex;align-items:center;justify-content:space-between}main{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:12px;overflow:auto;margin-top:20px}section{background:#e7e7e5;padding:12px;border-radius:8px}section:first-child{background:#fce5b7}article{background:white;padding:12px;margin:8px 0;border-radius:6px;overflow-wrap:anywhere}h3{margin:0 0 8px}button,input{padding:8px;margin:3px}pre{white-space:pre-wrap}" + `
-        .landing {
+        .landing, .board {
           box-sizing: border-box;
           min-height: 100vh;
           margin: 0;
@@ -274,6 +315,54 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
           color: #b8bbc4;
           font-size: 13px;
           text-align: center;
+        }
+        .board { padding: 0 clamp(16px, 3vw, 44px) 40px; }
+        .board *, .board *::before, .board *::after { box-sizing: border-box; }
+        .board header { padding: 18px 0; border-bottom: 1px solid rgba(255,255,255,.08); margin-bottom: 24px; }
+        .board header h1 { font-size: 18px; font-weight: 750; letter-spacing: -.03em; margin: 0; }
+        .board button, .board input {
+          font: inherit; margin: 0; min-width: 0; border: 1px solid #858997;
+          color: #f4f4f5; background: #17191e; padding: 8px 12px; border-radius: 8px;
+        }
+        .board button { cursor: pointer; font-size: 13px; font-weight: 600; }
+        .board button:hover { background: #30333d; }
+        .board button:focus-visible, .board input:focus-visible { outline: 2px solid #e5eaff; outline-offset: 3px; }
+        .board header button { border-radius: 999px; }
+        .board > form { display: flex; gap: 10px; max-width: 520px; }
+        .board > form input { flex: 1; background: #121316; }
+        .board input::placeholder { color: #b8bbc4; opacity: 1; }
+        .board > form button { background: #e5eaff; color: #131725; border-color: #e5eaff; border-radius: 999px; padding: 8px 24px; }
+        .board > form button:hover { background: #fff; }
+        .board .board-columns { grid-template-columns: repeat(5, minmax(230px, 1fr)); gap: 0; margin: 24px 0 0; background: #101114; border: 1px solid #626875; border-radius: 14px; scroll-snap-type: x proximity; }
+        .board .board-column { min-width: 0; min-height: 330px; padding: 12px; background: #101114; border-radius: 0; scroll-snap-align: start; }
+        .board .board-column + .board-column { border-left: 1px solid #626875; }
+        .board .column-input { background: #151823; box-shadow: inset 0 2px #b8c4e7; }
+        .board .board-column h2 { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 12px; padding: 3px 1px 12px; border-bottom: 1px solid rgba(255,255,255,.14); font-size: 14px; letter-spacing: -.02em; }
+        .board .column-input h2 { color: #e5eaff; }
+        .board .count { font-size: 12px; font-weight: 600; color: #b8bbc4; background: #252832; border-radius: 999px; padding: 1px 8px; }
+        .board article { background: #1c1e24; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 12px; margin: 0 0 10px; font-size: 14px; }
+        .board article h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.015em; margin: 0 0 6px; }
+        .board article small { color: #b8bbc4; font-size: 12px; }
+        .board article p { margin: 10px 0; }
+        .board article form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+        .board article input { width: 100%; font-size: 13px; }
+        .board article button { max-width: 100%; overflow-wrap: anywhere; }
+        .board .board-details { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr); gap: 16px; margin-top: 20px; }
+        .board .board-panel { min-width: 0; padding: 20px; background: #121316; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; overflow-wrap: anywhere; }
+        .board .board-panel h2 { margin: 0 0 10px; font-size: 17px; letter-spacing: -.02em; }
+        .board .board-panel p { color: #b8bbc4; font-size: 14px; margin: 10px 0 0; }
+        .board .board-panel form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+        .board .setup-block { position: relative; margin-top: 12px; }
+        .board .setup-block pre { margin: 0; padding: 52px 14px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
+        .board .setup-url { white-space: nowrap; }
+        .board .copy-button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+        .board .check-icon, .board .copied .copy-icon { display: none; }
+        .board .copied .check-icon { display: block; color: #e5eaff; }
+        .board .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        @media (max-width: 759px) {
+          .board .board-columns { grid-template-columns: repeat(5, minmax(252px, 82%)); }
+          .board .board-details { grid-template-columns: minmax(0, 1fr); }
+          .board .board-panel { padding: 16px; }
         }
         @media (min-width: 760px) {
           .landing .landing-main { gap: 60px; padding: 48px 0; }
