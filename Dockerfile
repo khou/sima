@@ -13,4 +13,4 @@ COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 USER node
 EXPOSE 8080
-CMD ["sh","-c","npm run migrate && npm start"]
+CMD ["node","dist/server.js"]

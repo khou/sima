@@ -14,11 +14,17 @@ export const page = (body: string) =>
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SIMA</title><link rel="stylesheet" href="/style.css"><body>' +
   body +
   "</body></html>";
-export async function session(pool: pg.Pool, req: Request) {
+const cookieName = (config: Config, name: string) =>
+  (config.PUBLIC_URL.startsWith("https:") ? "__Host-" : "") + name;
+const cookieValue = (req: Request, config: Config, name: string) => {
+  const value = req.cookies?.[cookieName(config, name)];
+  return typeof value === "string" && !value.includes("\0") ? value : "";
+};
+export async function session(pool: pg.Pool, req: Request, config: Config) {
   return (
     await pool.query(
       "SELECT w.id AS workspace_id,u.login,s.csrf FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN workspaces w ON w.user_id=u.id WHERE s.token_hash=$1 AND s.expires_at>now()",
-      [hash(req.cookies.session ?? "")],
+      [hash(cookieValue(req, config, "session"))],
     )
   ).rows[0];
 }
@@ -37,6 +43,23 @@ export function github(
   base = "https://github.com",
   api = "https://api.github.com",
 ) {
+  async function json(r: globalThis.Response) {
+    if (!r.ok || !r.body) throw new Error("GitHub sign-in failed");
+    const reader = r.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 65536) {
+        await reader.cancel();
+        throw new Error("GitHub response too large");
+      }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString());
+  }
   const callback = config.PUBLIC_URL + "/auth/github/callback";
   return {
     url(state: string) {
@@ -52,6 +75,8 @@ export function github(
     async user(code: string) {
       const r = await fetcher(base + "/login/oauth/access_token", {
         method: "POST",
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
         headers: {
           accept: "application/json",
           "content-type": "application/json",
@@ -63,22 +88,27 @@ export function github(
           redirect_uri: callback,
         }),
       });
-      const data = await r.json();
-      if (!r.ok || !data.access_token) throw new Error("GitHub sign-in failed");
+      const data = await json(r);
+      if (!r.ok || typeof data?.access_token !== "string")
+        throw new Error("GitHub sign-in failed");
       const u = await fetcher(api + "/user", {
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
         headers: {
           authorization: "Bearer " + data.access_token,
           accept: "application/json",
         },
       });
-      const user = await u.json();
+      const user = await json(u);
       if (
         !u.ok ||
-        !Number.isSafeInteger(user.id) ||
-        typeof user.login !== "string"
+        !Number.isSafeInteger(user?.id) ||
+        typeof user.login !== "string" ||
+        !user.login.trim() ||
+        user.login.includes("\0")
       )
         throw new Error("GitHub sign-in failed");
-      return user as { id: number; login: string };
+      return { id: user.id as number, login: user.login.trim() as string };
     },
   };
 }
@@ -90,14 +120,16 @@ export function loginRoutes(
 ) {
   const cookie = {
     httpOnly: true,
+    path: "/",
     secure: config.PUBLIC_URL.startsWith("https:"),
     sameSite: "lax" as const,
   };
   app.get("/login", async (req, res) => {
     const path =
       typeof req.query.return === "string" &&
-      /^\/(?![\/\\])/.test(req.query.return) &&
-      !/[\\\r\n]/.test(req.query.return)
+      (req.query.return === "/" ||
+        req.query.return.startsWith("/authorize?")) &&
+      !/[\\\r\n\0]/.test(req.query.return)
         ? req.query.return
         : "/";
     const state = token();
@@ -105,7 +137,10 @@ export function loginRoutes(
       "INSERT INTO login_states VALUES($1,$2,now()+interval '10 minutes')",
       [hash(state), path],
     );
-    res.cookie("login_state", state, { ...cookie, maxAge: 600000 });
+    res.cookie(cookieName(config, "login_state"), state, {
+      ...cookie,
+      maxAge: 600000,
+    });
     res.redirect(gh.url(state));
   });
   app.get("/auth/github/callback", async (req, res) => {
@@ -113,7 +148,10 @@ export function loginRoutes(
     if (
       typeof state !== "string" ||
       typeof code !== "string" ||
-      state !== req.cookies.login_state
+      !state.trim() ||
+      !code.trim() ||
+      /\0/.test(code) ||
+      state !== cookieValue(req, config, "login_state")
     ) {
       res.sendStatus(400);
       return;
@@ -128,8 +166,12 @@ export function loginRoutes(
       res.sendStatus(400);
       return;
     }
-    const user = await gh.user(code),
-      raw = token();
+    const user = await gh.user(code).catch(() => undefined);
+    if (!user) {
+      res.sendStatus(401);
+      return;
+    }
+    const raw = token();
     await tx(pool, async (db) => {
       const id = (
         await db.query(
@@ -141,25 +183,31 @@ export function loginRoutes(
         "INSERT INTO workspaces(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",
         [id],
       );
+      await db.query("DELETE FROM web_sessions WHERE token_hash=$1", [
+        hash(cookieValue(req, config, "session")),
+      ]);
       await db.query(
         "INSERT INTO web_sessions VALUES($1,$2,$3,now()+interval '7 days')",
         [hash(raw), id, token()],
       );
     });
-    res.clearCookie("login_state", cookie);
-    res.cookie("session", raw, { ...cookie, maxAge: 604800000 });
+    res.clearCookie(cookieName(config, "login_state"), cookie);
+    res.cookie(cookieName(config, "session"), raw, {
+      ...cookie,
+      maxAge: 604800000,
+    });
     res.redirect(row.return_path);
   });
   app.post("/logout", async (req, res) => {
-    const s = await session(pool, req);
+    const s = await session(pool, req, config);
     if (!s || !csrf(req, s, config)) {
       res.sendStatus(403);
       return;
     }
     await pool.query("DELETE FROM web_sessions WHERE token_hash=$1", [
-      hash(req.cookies.session),
+      hash(cookieValue(req, config, "session")),
     ]);
-    res.clearCookie("session", cookie);
+    res.clearCookie(cookieName(config, "session"), cookie);
     res.redirect("/");
   });
 }

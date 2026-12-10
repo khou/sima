@@ -7,23 +7,37 @@ test("bearer challenges and OAuth discovery", async () => {
   const response = await f.req("/mcp");
   expect(response.status).toBe(401);
   const metadata = f.base + "/.well-known/oauth-protected-resource/mcp";
-  expect(response.headers.get("www-authenticate")).toContain('resource_metadata="' + metadata + '"');
-  expect((await f.req("/mcp", { headers: { authorization: "Bearer garbage" } })).status).toBe(401);
+  expect(response.headers.get("www-authenticate")).toContain(
+    'resource_metadata="' + metadata + '"',
+  );
+  expect(
+    (await f.req("/mcp", { headers: { authorization: "Bearer garbage" } }))
+      .status,
+  ).toBe(401);
   const resource = await f.req("/.well-known/oauth-protected-resource/mcp");
   expect(resource.status).toBe(200);
-  expect(await resource.json()).toMatchObject({ resource: f.base + "/mcp", authorization_servers: [f.base + "/"] });
+  expect(await resource.json()).toMatchObject({
+    resource: f.base + "/mcp",
+    authorization_servers: [f.base + "/"],
+  });
   const as = await f.req("/.well-known/oauth-authorization-server");
   expect(as.status).toBe(200);
   expect(await as.json()).toMatchObject({
-    code_challenge_methods_supported: ["S256"], registration_endpoint: f.base + "/register",
-    authorization_endpoint: f.base + "/authorize", token_endpoint: f.base + "/token",
+    code_challenge_methods_supported: ["S256"],
+    registration_endpoint: f.base + "/register",
+    authorization_endpoint: f.base + "/authorize",
+    token_endpoint: f.base + "/token",
     client_id_metadata_document_supported: true,
   });
 });
 
 test("authorization requires S256 and registered redirect", async () => {
-  const h = await f.human(10), id = await f.register();
-  for (const overrides of [{ code_challenge: null }, { code_challenge_method: "plain" }] as Record<string, string | null>[]) {
+  const h = await f.human(10),
+    id = await f.register();
+  for (const overrides of [
+    { code_challenge: null },
+    { code_challenge_method: "plain" },
+  ] as Record<string, string | null>[]) {
     const response = await f.authorize(id, h, overrides);
     if (response.status === 302 || response.status === 303) {
       const location = new URL(response.headers.get("location")!);
@@ -31,11 +45,16 @@ test("authorization requires S256 and registered redirect", async () => {
       expect(location.searchParams.has("code")).toBe(false);
     } else expect(response.status).toBe(400);
   }
-  expect((await f.authorize(id, h, { redirect_uri: "https://example.com/other" })).status).toBe(400);
+  expect(
+    (await f.authorize(id, h, { redirect_uri: "https://example.com/other" }))
+      .status,
+  ).toBe(400);
 });
 
 test("codes are bound to verifier, client and redirect, and are single-use", async () => {
-  const h = await f.human(11), x = await f.register("X"), y = await f.register("Y");
+  const h = await f.human(11),
+    x = await f.register("X"),
+    y = await f.register("Y");
   const code = await f.code(x, h);
   for (const [client, overrides] of [
     [x, { code_verifier: null }],
@@ -67,10 +86,23 @@ test("unauthenticated authorization redirects to login with same-site return", a
 });
 
 test("consent requires CSRF and denial returns access_denied without a code", async () => {
-  const h = await f.human(12), client = await f.register();
+  const h = await f.human(12),
+    client = await f.register();
   const id = await f.consentId(client, h);
-  expect((await f.form(h, "/consent", { id, decision: "approve" }, false)).status).toBe(403);
-  expect((await f.form(h, "/consent", { id, decision: "approve" }, true, "https://evil.example")).status).toBe(403);
+  expect(
+    (await f.form(h, "/consent", { id, decision: "approve" }, false)).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.form(
+        h,
+        "/consent",
+        { id, decision: "approve" },
+        true,
+        "https://evil.example",
+      )
+    ).status,
+  ).toBe(403);
   const denied = await f.form(h, "/consent", { id, decision: "deny" });
   expect(denied.status).toBe(303);
   const url = new URL(denied.headers.get("location")!);
@@ -81,20 +113,143 @@ test("consent requires CSRF and denial returns access_denied without a code", as
 });
 
 test("refresh rotates, expired access is rejected, removal revokes access and refresh", async () => {
-  const h = await f.human(13), bot = await f.bot(h);
-  const access = (token: string) => f.req("/mcp", { headers: { authorization: "Bearer " + token } });
+  const h = await f.human(13),
+    bot = await f.bot(h);
+  const access = (token: string) =>
+    f.req("/mcp", { headers: { authorization: "Bearer " + token } });
   const r = await f.refresh(bot.client_id, bot.tokens.refresh_token);
   expect(r.status).toBe(200);
   const fresh = await r.json();
   expect(fresh.refresh_token).not.toBe(bot.tokens.refresh_token);
   expect(fresh.access_token).not.toBe(bot.tokens.access_token);
-  expect((await f.refresh(bot.client_id, bot.tokens.refresh_token)).status).toBe(400);
   expect((await access(fresh.access_token)).status).not.toBe(401);
   expect((await access(bot.tokens.access_token)).status).not.toBe(401);
-  expect((await f.pool.query("UPDATE oauth_tokens SET expires_at=now()-interval '1 minute' WHERE hash=$1", [hash(bot.tokens.access_token)])).rowCount).toBe(1);
+  expect(
+    (
+      await f.pool.query(
+        "UPDATE oauth_tokens SET expires_at=now()-interval '1 minute' WHERE hash=$1",
+        [hash(bot.tokens.access_token)],
+      )
+    ).rowCount,
+  ).toBe(1);
   expect((await access(bot.tokens.access_token)).status).toBe(401);
+  expect(
+    (await f.refresh(bot.client_id, bot.tokens.refresh_token)).status,
+  ).toBe(400);
+  expect((await access(fresh.access_token)).status).toBe(401);
   expect((await f.api(h, "/bots/" + bot.id, {}, "DELETE")).status).toBe(200);
   expect((await access(fresh.access_token)).status).toBe(401);
-  expect((await f.refresh(bot.client_id, fresh.refresh_token)).status).toBe(400);
+  expect((await f.refresh(bot.client_id, fresh.refresh_token)).status).toBe(
+    400,
+  );
   expect((await f.board(h)).bots).toEqual([]);
+});
+
+test("grant expiry and revocation serialize with rotation", async () => {
+  const h = await f.human(14),
+    b = await f.bot(h);
+  const row = (
+    await f.pool.query(
+      "SELECT grant_id,grant_expires_at FROM oauth_tokens WHERE hash=$1",
+      [hash(b.tokens.refresh_token)],
+    )
+  ).rows[0];
+  expect(row.grant_expires_at.getTime() - Date.now()).toBeGreaterThan(
+    89 * 86400000,
+  );
+  const next = await f.refresh(b.client_id, b.tokens.refresh_token);
+  expect(next.status).toBe(200);
+  const fresh = await next.json();
+  expect(
+    (
+      await f.pool.query(
+        "SELECT used,grant_id FROM oauth_tokens WHERE hash=$1",
+        [hash(b.tokens.refresh_token)],
+      )
+    ).rows[0],
+  ).toMatchObject({ used: true, grant_id: row.grant_id });
+  const revoke = () =>
+    f.req("/revoke", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: b.client_id,
+        token: b.tokens.refresh_token,
+      }),
+    });
+  await Promise.all([revoke(), f.refresh(b.client_id, fresh.refresh_token)]);
+  expect(
+    (
+      await f.pool.query("SELECT * FROM oauth_tokens WHERE grant_id=$1", [
+        row.grant_id,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  const c = await f.code(b.client_id, h);
+  const t = await (await f.exchange(b.client_id, c)).json();
+  await f.pool.query(
+    "UPDATE oauth_tokens SET grant_expires_at=now()-interval '1 second' WHERE bot_id=$1",
+    [b.id],
+  );
+  expect((await f.refresh(b.client_id, t.refresh_token)).status).toBe(400);
+});
+
+test("DCR limits, secret hashing, consent identity and SDK rate limits", async () => {
+  const register = (body: unknown) =>
+    f.req("/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  for (const body of [
+    { redirect_uris: Array(6).fill(redirect) },
+    { redirect_uris: [redirect + "x".repeat(2000)] },
+    { redirect_uris: [redirect], client_name: "x".repeat(101) },
+  ])
+    expect((await register(body)).status).toBe(400);
+  const r = await register({
+    redirect_uris: [redirect],
+    client_name: " Secret bot ",
+    token_endpoint_auth_method: "client_secret_post",
+    logo_uri: "https://example.com/logo",
+  });
+  expect(r.status).toBe(201);
+  expect(r.headers.get("ratelimit-limit")).toBeTruthy();
+  const c = await r.json();
+  const stored = (
+    await f.pool.query(
+      "SELECT metadata FROM oauth_clients WHERE client_id=$1",
+      [c.client_id],
+    )
+  ).rows[0].metadata;
+  expect(stored.client_secret).toBe(hash(c.client_secret));
+  expect(stored.logo_uri).toBeUndefined();
+  const h = await f.human(15);
+  const consent = await f.authorize(c.client_id, h);
+  expect(consent.headers.get("ratelimit-limit")).toBeTruthy();
+  expect(consent.headers.get("content-security-policy")).toContain(
+    "form-action 'self' https://example.com;",
+  );
+  expect(await consent.text()).toContain("registered dynamically, unverified");
+  const code = await f.code(c.client_id, h);
+  expect(
+    (await f.exchange(c.client_id, code, { client_secret: "wrong" })).status,
+  ).toBe(400);
+  const exchanged = await f.exchange(c.client_id, code, {
+    client_secret: c.client_secret,
+  });
+  expect(exchanged.status).toBe(200);
+  expect(exchanged.headers.get("ratelimit-limit")).toBeTruthy();
+  const tokens = await exchanged.json();
+  const revoked = await f.req("/revoke", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: c.client_id,
+      client_secret: c.client_secret,
+      token: tokens.refresh_token,
+    }),
+  });
+  expect(revoked.status).toBe(200);
+  expect(revoked.headers.get("ratelimit-limit")).toBeTruthy();
 });

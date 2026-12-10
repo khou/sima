@@ -1,22 +1,26 @@
 # SIMA
 
-A private Kanban board updated by your bots via remote MCP. Humans sign in with GitHub and answer questions on the board.
+A private Kanban board updated by bots via remote MCP. Humans sign in with GitHub and answer questions on the board.
 
 ## Configuration
 
-Set these environment variables (never commit credentials):
+- DATABASE_URL: Postgres connection URL.
+- PUBLIC_URL: public base URL (OAuth issuer).
+- GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials.
+- PORT: defaults to 8080.
+- DATABASE_URL_TEST: disposable Postgres database for tests.
 
-- DATABASE_URL: Postgres connection URL
-- PUBLIC_URL: public base URL (OAuth issuer)
-- GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials
-- PORT: defaults to 8080
-
-Register the GitHub OAuth callback as PUBLIC_URL + /auth/github/callback.
+Create a GitHub OAuth app with Homepage URL = PUBLIC_URL and callback URL = PUBLIC_URL/auth/github/callback.
 
 ## Local development
 
-Use Node 24 and Postgres. Run `npm ci`, `npm run build`, `npm run migrate`, and `npm start`. Startup also applies migrations. Run `npm test` with DATABASE_URL_TEST pointing at a disposable Postgres database; tests reset its schema.
+Use Node 24 and Postgres. Run `npm ci`, `npm run build`, and `npm start`. Startup applies migrations. Run `npm test` against the disposable test database; tests reset its schema.
 
 ## Fly.io
 
-Provision the SIMA app and a managed Postgres database, configure the environment using Fly secrets, and run `fly deploy` from this directory. Set PUBLIC_URL to the HTTPS app URL and configure the GitHub callback accordingly. Add PUBLIC_URL + /mcp as a custom connector and approve on the board.
+1. Run `fly apps create sima`.
+2. Run `fly mpg create` and choose the Developer plan. Attach the database to the app or set DATABASE_URL as a Fly secret.
+3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL.
+4. Run `fly deploy`.
+
+Add PUBLIC_URL/mcp as a custom connector and approve it on the board.

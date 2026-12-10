@@ -45,3 +45,26 @@ export async function migrate(pool: pg.Pool) {
     }
   });
 }
+export async function cardLimit(db: DB, w: string) {
+  return (
+    Number(
+      (
+        await db.query(
+          "SELECT count(*) FROM cards WHERE workspace_id=$1 AND status<>'done'",
+          [w],
+        )
+      ).rows[0].count,
+    ) >= 2000
+  );
+}
+export async function cleanup(pool: pg.Pool) {
+  for (const sql of [
+    "DELETE FROM web_sessions WHERE expires_at<=now()",
+    "DELETE FROM login_states WHERE expires_at<=now()",
+    "DELETE FROM consents WHERE expires_at<=now()",
+    "DELETE FROM oauth_codes WHERE expires_at<=now()",
+    "DELETE FROM oauth_tokens WHERE grant_expires_at<=now() OR (kind='access' AND expires_at<=now())",
+    "DELETE FROM oauth_clients c WHERE created_at<now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM bots WHERE client_id=c.client_id)",
+  ])
+    await pool.query(sql);
+}

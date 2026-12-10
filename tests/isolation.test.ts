@@ -48,5 +48,10 @@ test("two bots in the same workspace cannot modify each other's threads or recei
   expect((await call(b.client, "check_answers")).unread_answers).toEqual([]);
   expect((await call(b.client, "start_thread", { subject: "Second thread" })).unread_answers).toEqual([]);
   expect((await call(a.client, "check_answers")).unread_answers).toEqual([expect.objectContaining({ id: q, answer: "first only" })]);
+  expect((await f.api(h,"/cards/"+thread+"/park")).status).toBe(200);
+  expect((await call(a.client,"list_todos")).result).toMatchObject([{id:thread}]);
+  expect((await call(b.client,"list_todos")).result).toEqual([]);
+  expect((await call(b.client,"claim_todo",{todo_id:thread})).error).toBe("not found");
+
   expect((await call(b.client, "check_answers")).unread_answers).toEqual([]);
 });

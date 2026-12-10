@@ -4,6 +4,8 @@ import ipaddr from "ipaddr.js";
 import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 export function validRedirect(uri: string) {
   try {
+    if (uri.length > 2000 || /[\0\r\n]/.test(uri) || uri !== uri.trim())
+      return false;
     const u = new URL(uri);
     return (
       !u.hash &&
@@ -20,7 +22,14 @@ export function validRedirect(uri: string) {
 export async function metadata(id: string) {
   try {
     const url = new URL(id);
-    if (url.protocol !== "https:" || url.username || url.password || url.hash)
+    if (
+      url.protocol !== "https:" ||
+      url.port ||
+      url.pathname === "/" ||
+      url.username ||
+      url.password ||
+      url.hash
+    )
       return;
     const signal = AbortSignal.timeout(5000);
     const addresses = await Promise.race([
@@ -50,7 +59,12 @@ export async function metadata(id: string) {
           },
         },
         (res) => {
-          if (res.statusCode !== 200) {
+          if (
+            res.statusCode !== 200 ||
+            !/^application\/json(?:\s*;|$)/i.test(
+              String(res.headers["content-type"]),
+            )
+          ) {
             res.destroy();
             reject(new Error("metadata status"));
             return;
@@ -75,12 +89,21 @@ export async function metadata(id: string) {
     if (
       parsed.client_id !== id ||
       !parsed.redirect_uris.length ||
+      parsed.redirect_uris.length > 5 ||
+      (parsed.client_name !== undefined &&
+        (!parsed.client_name.trim() ||
+          parsed.client_name.length > 100 ||
+          parsed.client_name.includes("\0"))) ||
       !parsed.redirect_uris.every(validRedirect) ||
       (parsed.token_endpoint_auth_method ?? "none") !== "none" ||
       parsed.client_secret !== undefined
     )
       return;
-    return { ...parsed, token_endpoint_auth_method: "none" };
+    return {
+      ...parsed,
+      client_name: parsed.client_name?.trim(),
+      token_endpoint_auth_method: "none",
+    };
   } catch {
     return undefined;
   }

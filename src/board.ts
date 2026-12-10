@@ -2,13 +2,13 @@ import type { Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
-import { setup, subject } from "./mcp.js";
-import { tx } from "./db.js";
+import { setup, subject, required } from "./mcp.js";
+import { tx, cardLimit } from "./db.js";
 import type { Config } from "./config.js";
 async function board(pool: pg.Pool, w: string) {
   const cards = (
     await pool.query(
-      "SELECT c.*,b.name AS bot_name,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 ORDER BY q.asked_at NULLS LAST,c.created_at",
+      "SELECT c.*,b.name AS bot_name,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY q.asked_at NULLS LAST,c.created_at",
       [w],
     )
   ).rows;
@@ -22,7 +22,7 @@ async function board(pool: pg.Pool, w: string) {
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
   app.get("/", async (req, res) => {
-    const s = await session(pool, req);
+    const s = await session(pool, req, config);
     if (!s) {
       res.send(page('<h1>SIMA</h1><a href="/login">Sign in with GitHub</a>'));
       return;
@@ -74,14 +74,18 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                       (c.live_line
                         ? "<p>" +
                           e(c.live_line) +
-                          " <small>updated " +
-                          Math.max(
-                            0,
-                            Math.floor(
-                              (Date.now() - c.updated_at.getTime()) / 60000,
-                            ),
-                          ) +
-                          "m ago</small></p>"
+                          (c.live_line_at
+                            ? " <small>updated " +
+                              Math.max(
+                                0,
+                                Math.floor(
+                                  (Date.now() - c.live_line_at.getTime()) /
+                                    60000,
+                                ),
+                              ) +
+                              "m ago</small>"
+                            : "") +
+                          "</p>"
                         : "") +
                       (c.question_id
                         ? "<p>" +
@@ -107,10 +111,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                             '<input name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
-                      form(
-                        "/api/cards/" + c.id + "/park",
-                        "<button>Park</button>",
-                      ) +
+                      (c.question_id
+                        ? ""
+                        : form(
+                            "/api/cards/" + c.id + "/park",
+                            "<button>Park</button>",
+                          )) +
                       "</article>",
                   )
                   .join("") +
@@ -144,7 +150,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       ),
   );
   app.use("/api", async (req, res, next) => {
-    const s = await session(pool, req);
+    const s = await session(pool, req, config);
     if (!s) {
       res.sendStatus(401);
       return;
@@ -173,26 +179,38 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     else res.json({ ok: true });
   };
   app.post("/api/todos", async (req, res) => {
-    const a = subject.safeParse(req.body.subject);
+    const a = subject.safeParse(req.body?.subject);
     if (!a.success) {
       res.sendStatus(400);
       return;
     }
     const s = res.locals.s;
-    await pool.query(
-      "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) VALUES($1,'todo',$2,'todo','human',$3)",
-      [s.workspace_id, a.data, s.login],
-    );
+    const ok = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [
+        s.workspace_id,
+      ]);
+      if (await cardLimit(db, s.workspace_id)) return false;
+      await db.query(
+        "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) VALUES($1,'todo',$2,'todo','human',$3)",
+        [s.workspace_id, a.data, s.login],
+      );
+      return true;
+    });
+    if (!ok) {
+      res.status(400).json({ error: "card limit reached" });
+      return;
+    }
     finish(req, res, true);
   });
   app.post("/api/questions/:id/answer", async (req, res) => {
-    const a = z.string().min(1).max(2000).safeParse(req.body.answer);
+    const a = required(2000).safeParse(req.body?.answer);
     if (!a.success || !z.uuid().safeParse(req.params.id).success) {
       res.sendStatus(400);
       return;
     }
     const w = res.locals.s.workspace_id;
     const ok = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
       const q = (
         await db.query(
           "UPDATE questions SET answer=$3,answered_at=now() WHERE workspace_id=$1 AND id=$2 AND answered_at IS NULL RETURNING card_id",
@@ -214,10 +232,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       return;
     }
     const w = res.locals.s.workspace_id;
-    const r = await pool.query(
-      "UPDATE cards SET status='todo',updated_at=now() WHERE workspace_id=$1 AND id=$2",
-      [w, req.params.id],
-    );
+    const r = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+      if (
+        (await cardLimit(db, w)) &&
+        (
+          await db.query(
+            "SELECT id FROM cards WHERE workspace_id=$1 AND id=$2 AND status='done'",
+            [w, req.params.id],
+          )
+        ).rowCount
+      )
+        return { rowCount: 0 };
+      return db.query(
+        "UPDATE cards SET status='todo',updated_at=now() WHERE workspace_id=$1 AND id=$2 AND NOT EXISTS (SELECT 1 FROM questions WHERE workspace_id=$1 AND card_id=$2 AND answered_at IS NULL)",
+        [w, req.params.id],
+      );
+    });
     finish(req, res, !!r.rowCount);
   });
   const remove: import("express").RequestHandler = async (req, res) => {
@@ -227,6 +258,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     }
     const w = res.locals.s.workspace_id;
     const ok = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
       const r = await db.query(
         "UPDATE bots SET removed=true WHERE workspace_id=$1 AND id=$2 AND NOT removed",
         [w, req.params.id],
@@ -238,6 +270,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
       );
       await db.query(
         "DELETE FROM oauth_codes WHERE workspace_id=$1 AND bot_id=$2",
+        [w, req.params.id],
+      );
+      await db.query(
+        "DELETE FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NULL",
+        [w, req.params.id],
+      );
+      await db.query(
+        "UPDATE cards SET status='todo',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status='input'",
         [w, req.params.id],
       );
       return true;

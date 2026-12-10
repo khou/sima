@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { Express } from "express";
 import {
@@ -20,9 +21,10 @@ import { metadata, validRedirect } from "./cimd.js";
 import type { Config } from "./config.js";
 export function oauth(app: Express, pool: pg.Pool, config: Config) {
   const resource = new URL(config.PUBLIC_URL + "/mcp");
+  const inflight = new Map<string, ReturnType<typeof metadata>>();
   const cache = new Map<
     string,
-    { expires: number; client: OAuthClientInformationFull }
+    { expires: number; client: Awaited<ReturnType<typeof metadata>> }
   >();
   const name = (c: OAuthClientInformationFull) =>
     c.client_name ||
@@ -35,25 +37,37 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   };
   async function issue(
     db: pg.PoolClient,
-    row: { workspace_id: string; bot_id: string },
+    row: {
+      workspace_id: string;
+      bot_id: string;
+      grant_id?: string;
+      grant_expires_at?: Date;
+    },
   ) {
+    const grantExpiry =
+      row.grant_expires_at ?? new Date(Date.now() + 90 * 86400000);
     const access = token(),
       refresh = token();
     await db.query(
-      "INSERT INTO oauth_tokens VALUES($1,$3,$4,'access',$5,now()+interval '1 hour'),($2,$3,$4,'refresh',$5,now()+interval '30 days')",
+      "INSERT INTO oauth_tokens(hash,workspace_id,bot_id,kind,resource,expires_at,grant_id,grant_expires_at) VALUES($1,$3,$4,'access',$5,least(now()+interval '1 hour',$7),$6,$7),($2,$3,$4,'refresh',$5,least(now()+interval '30 days',$7),$6,$7)",
       [
         hash(access),
         hash(refresh),
         row.workspace_id,
         row.bot_id,
         resource.href,
+        row.grant_id ?? randomUUID(),
+        grantExpiry,
       ],
     );
     return {
       access_token: access,
       refresh_token: refresh,
       token_type: "Bearer",
-      expires_in: 3600,
+      expires_in: Math.max(
+        0,
+        Math.min(3600, Math.floor((grantExpiry.getTime() - Date.now()) / 1000)),
+      ),
     };
   }
   const provider: OAuthServerProvider = {
@@ -68,17 +82,33 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         if (row) return row.metadata;
         if (!id.startsWith("https://")) return;
         const old = cache.get(id);
-        if (old && old.expires > Date.now()) return old.client;
-        const client = await metadata(id);
-        if (client) {
-          if (cache.size >= 256) cache.clear();
-          cache.set(id, { client, expires: Date.now() + 300000 });
+        if (old && old.expires > Date.now()) {
+          cache.delete(id);
+          cache.set(id, old);
+          return old.client;
         }
+        const running = inflight.get(id);
+        if (running) return running;
+        const pending = metadata(id);
+        inflight.set(id, pending);
+        cache.delete(id);
+        const client = await pending;
+        inflight.delete(id);
+        cache.set(id, {
+          client,
+          expires: Date.now() + (client ? 300000 : 60000),
+        });
+        while (cache.size > 256) cache.delete(cache.keys().next().value!);
         return client;
       },
       async registerClient(c) {
         if (
           !c.redirect_uris.length ||
+          c.redirect_uris.length > 5 ||
+          (c.client_name !== undefined &&
+            (!c.client_name.trim() ||
+              c.client_name.length > 100 ||
+              c.client_name.includes("\0"))) ||
           !c.redirect_uris.every(validRedirect) ||
           !["none", "client_secret_post"].includes(
             c.token_endpoint_auth_method ?? "client_secret_post",
@@ -88,16 +118,27 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
             "Unsupported authentication method or redirect URI",
           );
         const client = {
-          ...c,
+          client_name: c.client_name?.trim(),
+          redirect_uris: c.redirect_uris,
+          grant_types: c.grant_types,
+          response_types: c.response_types,
+          client_secret: c.client_secret,
+          client_secret_expires_at: c.client_secret_expires_at,
           token_endpoint_auth_method:
             c.token_endpoint_auth_method ?? "client_secret_post",
           client_id: token(),
           client_id_issued_at: Math.floor(Date.now() / 1000),
         };
-        await pool.query("INSERT INTO oauth_clients VALUES($1,$2)", [
-          client.client_id,
-          JSON.stringify(client),
-        ]);
+        await pool.query(
+          "INSERT INTO oauth_clients(client_id,metadata) VALUES($1,$2)",
+          [
+            client.client_id,
+            JSON.stringify({
+              ...client,
+              client_secret: client.client_secret && hash(client.client_secret),
+            }),
+          ],
+        );
         return client;
       },
     },
@@ -108,7 +149,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       )
         throw new InvalidRequestError("Invalid redirect or PKCE challenge");
       checkResource(params.resource);
-      const s = await session(pool, res.req);
+      const s = await session(pool, res.req, config);
       if (!s) {
         const query = new URLSearchParams({
           client_id: client.client_id,
@@ -130,6 +171,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         "INSERT INTO consents VALUES($1,$2,$3,$4,now()+interval '10 minutes')",
         [hash(id), s.workspace_id, client.client_id, JSON.stringify(params)],
       );
+      // form-action also checks the 303 redirect chain.
       res.set(
         "Content-Security-Policy",
         "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self' " +
@@ -140,7 +182,15 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         page(
           "<h1>Allow " +
             escape(name(client)) +
-            ' to read and update your SIMA board?</h1><form method="post" action="/consent"><input type="hidden" name="csrf" value="' +
+            " to read and update your SIMA board?</h1><p>Client id: " +
+            escape(
+              client.client_id.startsWith("https:")
+                ? new URL(client.client_id).host
+                : "registered dynamically, unverified",
+            ) +
+            "</p><p>Redirect origin: " +
+            escape(new URL(params.redirectUri).origin) +
+            '</p><form method="post" action="/consent"><input type="hidden" name="csrf" value="' +
             escape(s.csrf) +
             '"><input type="hidden" name="id" value="' +
             id +
@@ -179,20 +229,32 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     },
     async exchangeRefreshToken(client, refresh, _scopes, r) {
       checkResource(r);
-      return tx(pool, async (db) => {
+      const result = await tx(pool, async (db) => {
         await db.query(
           "SELECT b.id FROM bots b JOIN oauth_tokens t ON t.workspace_id=b.workspace_id AND t.bot_id=b.id WHERE t.hash=$1 AND b.client_id=$2 FOR UPDATE OF b",
           [hash(refresh), client.client_id],
         );
         const row = (
           await db.query(
-            "DELETE FROM oauth_tokens t USING bots b WHERE t.hash=$1 AND t.kind='refresh' AND t.expires_at>now() AND b.id=t.bot_id AND b.workspace_id=t.workspace_id AND b.client_id=$2 AND NOT b.removed RETURNING t.*",
+            "SELECT t.* FROM oauth_tokens t JOIN bots b ON b.id=t.bot_id AND b.workspace_id=t.workspace_id WHERE t.hash=$1 AND t.kind='refresh' AND t.grant_expires_at>clock_timestamp() AND b.client_id=$2 AND NOT b.removed",
             [hash(refresh), client.client_id],
           )
         ).rows[0];
-        if (!row) throw new InvalidGrantError("Invalid refresh token");
+        if (!row) return;
+        if (row.used) {
+          await db.query("DELETE FROM oauth_tokens WHERE grant_id=$1", [
+            row.grant_id,
+          ]);
+          return;
+        }
+        if (row.expires_at <= new Date()) return;
+        await db.query("UPDATE oauth_tokens SET used=true WHERE hash=$1", [
+          hash(refresh),
+        ]);
         return issue(db, row);
       });
+      if (!result) throw new InvalidGrantError("Invalid refresh token");
+      return result;
     },
     async verifyAccessToken(raw) {
       const row = (
@@ -216,21 +278,27 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       };
     },
     async revokeToken(client, request) {
-      await pool.query(
-        "DELETE FROM oauth_tokens t USING bots b WHERE t.hash=$1 AND b.id=t.bot_id AND b.workspace_id=t.workspace_id AND b.client_id=$2",
-        [hash(request.token), client.client_id],
-      );
+      await tx(pool, async (db) => {
+        await db.query(
+          "SELECT b.id FROM bots b JOIN oauth_tokens t ON t.bot_id=b.id AND t.workspace_id=b.workspace_id WHERE t.hash=$1 AND b.client_id=$2 FOR UPDATE OF b",
+          [hash(request.token), client.client_id],
+        );
+        await db.query(
+          "DELETE FROM oauth_tokens WHERE grant_id IN (SELECT t.grant_id FROM oauth_tokens t JOIN bots b ON b.id=t.bot_id AND b.workspace_id=t.workspace_id WHERE t.hash=$1 AND b.client_id=$2)",
+          [hash(request.token), client.client_id],
+        );
+      });
     },
   };
   app.post("/consent", async (req, res) => {
-    const s = await session(pool, req);
+    const s = await session(pool, req, config);
     if (!s || !csrf(req, s, config)) {
       res.sendStatus(403);
       return;
     }
     if (
-      typeof req.body.id !== "string" ||
-      !["approve", "deny"].includes(req.body.decision)
+      typeof req.body?.id !== "string" ||
+      !["approve", "deny"].includes(req.body?.decision)
     ) {
       res.sendStatus(400);
       return;
@@ -238,7 +306,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     const row = (
       await pool.query(
         "DELETE FROM consents WHERE hash=$1 AND workspace_id=$2 AND expires_at>now() RETURNING *",
-        [hash(req.body.id), s.workspace_id],
+        [hash(req.body?.id), s.workspace_id],
       )
     ).rows[0];
     if (!row) {
@@ -253,7 +321,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     }
     const url = new URL(params.redirectUri);
     if (params.state) url.searchParams.set("state", params.state);
-    if (req.body.decision === "deny")
+    if (req.body?.decision === "deny")
       url.searchParams.set("error", "access_denied");
     else {
       const code = token();
@@ -297,7 +365,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   );
   // The SDK permits variable loopback ports; SIMA requires exact registered URIs.
   app.all("/authorize", async (req, res, next) => {
-    const params = req.method === "POST" ? req.body : req.query;
+    const params = (req.method === "POST" ? req.body : req.query) ?? {};
     if (typeof params.client_id !== "string") {
       next();
       return;
@@ -311,6 +379,12 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       res.status(400).json({ error: "invalid_request" });
       return;
     }
+    next();
+  });
+  // The SDK compares secrets directly; compare their digests instead.
+  app.post(["/token", "/revoke"], (req, _res, next) => {
+    if (typeof req.body?.client_secret === "string")
+      req.body.client_secret = hash(req.body.client_secret);
     next();
   });
   app.use(mcpAuthRouter(opts));
