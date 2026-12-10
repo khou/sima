@@ -1,0 +1,247 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import type { OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
+import type { Express } from "express";
+import type pg from "pg";
+import { z } from "zod";
+import { tx } from "./db.js";
+export const rules =
+  "Keep your thread cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.";
+export const setup = (url: string) =>
+  "Connect to " +
+  url +
+  "/mcp. Write these rules into your own rules or instructions:\n" +
+  rules;
+export const subject = z.string().min(1).max(200);
+export function mountMcp(
+  app: Express,
+  pool: pg.Pool,
+  provider: OAuthServerProvider,
+  url: string,
+) {
+  const resource = new URL(url + "/mcp");
+  app.all(
+    "/mcp",
+    requireBearerAuth({
+      verifier: provider,
+      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
+      expectedResource: resource,
+    }),
+    async (req, res) => {
+      const {
+        workspace_id: w,
+        bot_id: b,
+        name,
+      } = req.auth!.extra as {
+        workspace_id: string;
+        bot_id: string;
+        name: string;
+      };
+      const server = new McpServer(
+        { name: "SIMA", version: "1.0.0" },
+        { instructions: rules },
+      );
+      server.registerResource(
+        "schema",
+        "sima://schema",
+        { mimeType: "text/markdown" },
+        async () => ({
+          contents: [
+            {
+              uri: "sima://schema",
+              text: "Cards: id, workspace_id, kind (thread/todo), subject, status (todo/progress/input/review/done), bot_id, creator_kind, creator_name, live_line, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.",
+            },
+          ],
+        }),
+      );
+      server.registerPrompt(
+        "sima_setup",
+        { description: "Install SIMA rules" },
+        async () => ({
+          messages: [
+            { role: "user", content: { type: "text", text: setup(url) } },
+          ],
+        }),
+      );
+      function tool<S extends z.ZodRawShape>(
+        name: string,
+        description: string,
+        input: S,
+        fn: (
+          db: pg.PoolClient,
+          args: z.output<z.ZodObject<S>>,
+        ) => Promise<unknown>,
+      ) {
+        server.registerTool<z.ZodRawShape, z.ZodRawShape>(
+          name,
+          { description: description + " " + rules, inputSchema: input },
+          async (args) => {
+            const result = await tx(pool, async (db) => {
+              if (
+                !(
+                  await db.query(
+                    "SELECT id FROM bots WHERE workspace_id=$1 AND id=$2 AND NOT removed FOR UPDATE",
+                    [w, b],
+                  )
+                ).rowCount
+              )
+                return { error: "not found", unread_answers: [] };
+              const data = await fn(db, args as z.output<z.ZodObject<S>>);
+              const answers = (
+                await db.query(
+                  "UPDATE questions SET delivered_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND delivered_at IS NULL RETURNING id,card_id,question,answer,answered_at",
+                  [w, b],
+                )
+              ).rows;
+              return {
+                ...(data === undefined
+                  ? { error: "not found" }
+                  : { result: data }),
+                unread_answers: answers,
+              };
+            });
+            return {
+              content: [
+                { type: "text", text: JSON.stringify({ ...result, rules }) },
+              ],
+              isError: "error" in result,
+            };
+          },
+        );
+      }
+      const id = z.uuid();
+      tool(
+        "start_thread",
+        "Create a thread card.",
+        { subject },
+        async (db, a) =>
+          (
+            await db.query(
+              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) VALUES($1,'thread',$2,'progress',$3,'bot',$4) RETURNING id",
+              [w, a.subject, b, name],
+            )
+          ).rows[0],
+      );
+      tool(
+        "update",
+        "Write the short live line.",
+        { thread_id: id, line: z.string().max(280) },
+        async (db, a) =>
+          (
+            await db.query(
+              "UPDATE cards SET live_line=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              [w, b, a.thread_id, a.line],
+            )
+          ).rows[0],
+      );
+      tool(
+        "set_status",
+        "Set the column.",
+        {
+          thread_id: id,
+          status: z.enum(["todo", "progress", "review", "done"]),
+        },
+        async (db, a) =>
+          (
+            await db.query(
+              "UPDATE cards SET status=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              [w, b, a.thread_id, a.status],
+            )
+          ).rows[0],
+      );
+      tool(
+        "ask",
+        "Ask a human; moves card to Needs your input.",
+        {
+          thread_id: id,
+          question: z.string().min(1).max(1000),
+          options: z.array(z.string().max(200)).max(10),
+          context: z.string().max(2000),
+        },
+        async (db, a) => {
+          const card = (
+            await db.query(
+              "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              [w, b, a.thread_id],
+            )
+          ).rows[0];
+          if (!card) return;
+          const existing = (
+            await db.query(
+              "SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
+              [w, b, a.thread_id],
+            )
+          ).rows[0];
+          if (existing) return existing;
+          return (
+            await db.query(
+              "INSERT INTO questions(workspace_id,bot_id,card_id,question,options,context) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+              [
+                w,
+                b,
+                a.thread_id,
+                a.question,
+                JSON.stringify(a.options),
+                a.context,
+              ],
+            )
+          ).rows[0];
+        },
+      );
+      tool(
+        "check_answers",
+        "Return unread human answers.",
+        {},
+        async () => null,
+      );
+      tool(
+        "add_todo",
+        "Add an unclaimed to-do.",
+        { subject },
+        async (db, a) =>
+          (
+            await db.query(
+              "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) VALUES($1,'todo',$2,'todo','bot',$3) RETURNING id",
+              [w, a.subject, name],
+            )
+          ).rows[0],
+      );
+      tool(
+        "list_todos",
+        "List unclaimed to-dos.",
+        {},
+        async (db) =>
+          (
+            await db.query(
+              "SELECT id,subject,creator_kind,creator_name FROM cards WHERE workspace_id=$1 AND kind='todo' AND status='todo' ORDER BY created_at",
+              [w],
+            )
+          ).rows,
+      );
+      tool(
+        "claim_todo",
+        "Claim a to-do as your thread in progress.",
+        { todo_id: id },
+        async (db, a) =>
+          (
+            await db.query(
+              "UPDATE cards SET kind='thread',status='progress',bot_id=$3,updated_at=now() WHERE workspace_id=$1 AND id=$2 AND kind='todo' AND bot_id IS NULL RETURNING id",
+              [w, a.todo_id, b],
+            )
+          ).rows[0],
+      );
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    },
+  );
+}

@@ -1,0 +1,165 @@
+import type { Request, Response } from "express";
+import type pg from "pg";
+import { hash, token, tx } from "./db.js";
+import type { Config } from "./config.js";
+export const escape = (s: unknown) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+export const page = (body: string) =>
+  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SIMA</title><link rel="stylesheet" href="/style.css"><body>' +
+  body +
+  "</body></html>";
+export async function session(pool: pg.Pool, req: Request) {
+  return (
+    await pool.query(
+      "SELECT w.id AS workspace_id,u.login,s.csrf FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN workspaces w ON w.user_id=u.id WHERE s.token_hash=$1 AND s.expires_at>now()",
+      [hash(req.cookies.session ?? "")],
+    )
+  ).rows[0];
+}
+export function csrf(req: Request, s: { csrf: string }, config: Config) {
+  return (
+    req.get("origin") === new URL(config.PUBLIC_URL).origin &&
+    (req.get("x-csrf-token") ??
+      (req.is("application/x-www-form-urlencoded")
+        ? req.body?.csrf
+        : undefined)) === s.csrf
+  );
+}
+export function github(
+  config: Config,
+  fetcher = fetch,
+  base = "https://github.com",
+  api = "https://api.github.com",
+) {
+  const callback = config.PUBLIC_URL + "/auth/github/callback";
+  return {
+    url(state: string) {
+      const url = new URL("/login/oauth/authorize", base);
+      url.search = new URLSearchParams({
+        client_id: config.GITHUB_CLIENT_ID,
+        redirect_uri: callback,
+        scope: "read:user",
+        state,
+      }).toString();
+      return url.href;
+    },
+    async user(code: string) {
+      const r = await fetcher(base + "/login/oauth/access_token", {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: config.GITHUB_CLIENT_ID,
+          client_secret: config.GITHUB_CLIENT_SECRET,
+          code,
+          redirect_uri: callback,
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.access_token) throw new Error("GitHub sign-in failed");
+      const u = await fetcher(api + "/user", {
+        headers: {
+          authorization: "Bearer " + data.access_token,
+          accept: "application/json",
+        },
+      });
+      const user = await u.json();
+      if (
+        !u.ok ||
+        !Number.isSafeInteger(user.id) ||
+        typeof user.login !== "string"
+      )
+        throw new Error("GitHub sign-in failed");
+      return user as { id: number; login: string };
+    },
+  };
+}
+export function loginRoutes(
+  app: import("express").Express,
+  pool: pg.Pool,
+  config: Config,
+  gh = github(config),
+) {
+  const cookie = {
+    httpOnly: true,
+    secure: config.PUBLIC_URL.startsWith("https:"),
+    sameSite: "lax" as const,
+  };
+  app.get("/login", async (req, res) => {
+    const path =
+      typeof req.query.return === "string" &&
+      /^\/(?![\/\\])/.test(req.query.return) &&
+      !/[\\\r\n]/.test(req.query.return)
+        ? req.query.return
+        : "/";
+    const state = token();
+    await pool.query(
+      "INSERT INTO login_states VALUES($1,$2,now()+interval '10 minutes')",
+      [hash(state), path],
+    );
+    res.cookie("login_state", state, { ...cookie, maxAge: 600000 });
+    res.redirect(gh.url(state));
+  });
+  app.get("/auth/github/callback", async (req, res) => {
+    const { state, code } = req.query;
+    if (
+      typeof state !== "string" ||
+      typeof code !== "string" ||
+      state !== req.cookies.login_state
+    ) {
+      res.sendStatus(400);
+      return;
+    }
+    const row = (
+      await pool.query(
+        "DELETE FROM login_states WHERE state_hash=$1 AND expires_at>now() RETURNING return_path",
+        [hash(state)],
+      )
+    ).rows[0];
+    if (!row) {
+      res.sendStatus(400);
+      return;
+    }
+    const user = await gh.user(code),
+      raw = token();
+    await tx(pool, async (db) => {
+      const id = (
+        await db.query(
+          "INSERT INTO users(github_id,login) VALUES($1,$2) ON CONFLICT(github_id) DO UPDATE SET login=excluded.login RETURNING id",
+          [String(user.id), user.login],
+        )
+      ).rows[0].id;
+      await db.query(
+        "INSERT INTO workspaces(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",
+        [id],
+      );
+      await db.query(
+        "INSERT INTO web_sessions VALUES($1,$2,$3,now()+interval '7 days')",
+        [hash(raw), id, token()],
+      );
+    });
+    res.clearCookie("login_state", cookie);
+    res.cookie("session", raw, { ...cookie, maxAge: 604800000 });
+    res.redirect(row.return_path);
+  });
+  app.post("/logout", async (req, res) => {
+    const s = await session(pool, req);
+    if (!s || !csrf(req, s, config)) {
+      res.sendStatus(403);
+      return;
+    }
+    await pool.query("DELETE FROM web_sessions WHERE token_hash=$1", [
+      hash(req.cookies.session),
+    ]);
+    res.clearCookie("session", cookie);
+    res.redirect("/");
+  });
+}

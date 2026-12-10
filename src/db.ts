@@ -1,0 +1,47 @@
+import pg from "pg";
+import { createHash, randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+export const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+export const token = () => randomBytes(32).toString("base64url");
+export type DB = pg.Pool | pg.PoolClient;
+export async function tx<T>(
+  pool: pg.Pool,
+  fn: (db: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const result = await fn(db);
+    await db.query("COMMIT");
+    return result;
+  } catch (e) {
+    await db.query("ROLLBACK");
+    throw e;
+  } finally {
+    db.release();
+  }
+}
+export async function migrate(pool: pg.Pool) {
+  await tx(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock(716228)");
+    await db.query(
+      "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY)",
+    );
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const name of (await readdir(dir))
+      .filter((n) => /^\d+_.*\.sql$/.test(n))
+      .sort()) {
+      if (
+        (
+          await db.query("SELECT name FROM schema_migrations WHERE name=$1", [
+            name,
+          ])
+        ).rowCount
+      )
+        continue;
+      await db.query(await readFile(new URL(name, dir), "utf8"));
+      await db.query("INSERT INTO schema_migrations(name) VALUES($1)", [name]);
+    }
+  });
+}
