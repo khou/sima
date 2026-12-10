@@ -2,6 +2,22 @@ import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
 
+test("signed-out landing explains SIMA and preserves the sign-in link and CSP", async () => {
+  const response = await f.req("/");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  for (const content of [
+    "One board for every agent you run",
+    "Agents post status.",
+    "Agents ask you questions.",
+    "You answer in one place.",
+  ]) expect(html).toContain(content);
+  expect(html).toContain('href="/login">Sign in with GitHub</a>');
+  expect(response.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  );
+});
+
 test("GitHub callback requires matching, present state", async () => {
   const l = await f.req("/login");
   const state = new URL(l.headers.get("location")!).searchParams.get("state");

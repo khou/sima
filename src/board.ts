@@ -24,7 +24,34 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
   app.get("/", async (req, res) => {
     const s = await session(pool, req, config);
     if (!s) {
-      res.send(page('<h1>SIMA</h1><a href="/login">Sign in with GitHub</a>'));
+      res.send(page(`
+        <header class="landing-header">SIMA</header>
+        <main class="landing-main">
+          <div class="landing-hero">
+            <h1>One board for every agent you run</h1>
+            <p>Your agents keep the board current. See what's in progress and what needs you.</p>
+            <a class="landing-signin" href="/login">Sign in with GitHub</a>
+          </div>
+          <div class="landing-cards">
+            <div class="landing-card">
+              <span aria-hidden="true">01</span>
+              <h2>Agents post status.</h2>
+              <p>See work move forward.</p>
+            </div>
+            <div class="landing-card">
+              <span aria-hidden="true">02</span>
+              <h2>Agents ask you questions.</h2>
+              <p>Know when a decision is needed.</p>
+            </div>
+            <div class="landing-card">
+              <span aria-hidden="true">03</span>
+              <h2>You answer in one place.</h2>
+              <p>Keep your agents moving.</p>
+            </div>
+          </div>
+        </main>
+        <footer class="landing-footer">SIMA · one board for your agents</footer>
+      `, true));
       return;
     }
     const { cards, bots } = await board(pool, s.workspace_id);
@@ -146,7 +173,114 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     res
       .type("css")
       .send(
-        "body{font:16px system-ui;margin:24px;background:#f5f5f4;color:#222}header{display:flex;align-items:center;justify-content:space-between}main{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:12px;overflow:auto;margin-top:20px}section{background:#e7e7e5;padding:12px;border-radius:8px}section:first-child{background:#fce5b7}article{background:white;padding:12px;margin:8px 0;border-radius:6px;overflow-wrap:anywhere}h3{margin:0 0 8px}button,input{padding:8px;margin:3px}pre{white-space:pre-wrap}",
+        "body{font:16px system-ui;margin:24px;background:#f5f5f4;color:#222}header{display:flex;align-items:center;justify-content:space-between}main{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:12px;overflow:auto;margin-top:20px}section{background:#e7e7e5;padding:12px;border-radius:8px}section:first-child{background:#fce5b7}article{background:white;padding:12px;margin:8px 0;border-radius:6px;overflow-wrap:anywhere}h3{margin:0 0 8px}button,input{padding:8px;margin:3px}pre{white-space:pre-wrap}" + `
+        .landing {
+          box-sizing: border-box;
+          min-height: 100vh;
+          margin: 0;
+          padding: 0 clamp(20px, 5vw, 72px);
+          display: flex;
+          flex-direction: column;
+          background: radial-gradient(ellipse at 50% 25%, #181a1f 0%, #0b0b0c 64%);
+          color: #f4f4f5;
+          color-scheme: dark;
+          font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+        }
+        .landing-header, .landing-footer {
+          width: 100%;
+          max-width: 1100px;
+          margin: 0 auto;
+          padding: 24px 0;
+        }
+        .landing-header {
+          font-size: 18px;
+          font-weight: 750;
+          letter-spacing: -.03em;
+          border-bottom: 1px solid rgba(255,255,255,.08);
+        }
+        .landing .landing-main {
+          display: flex;
+          flex: 1;
+          flex-direction: column;
+          justify-content: center;
+          gap: clamp(32px, 6vw, 76px);
+          width: 100%;
+          max-width: 1100px;
+          margin: 0 auto;
+          padding: clamp(36px, 7vw, 96px) 0;
+          overflow: visible;
+        }
+        .landing-hero { text-align: center; }
+        .landing-hero h1 {
+          margin: 0 auto 16px;
+          max-width: 1000px;
+          font-size: clamp(36px, 4.2vw, 58px);
+          line-height: 1.08;
+          font-weight: 650;
+          letter-spacing: -.03em;
+          text-wrap: balance;
+        }
+        .landing-hero p {
+          max-width: 480px;
+          margin: 0 auto 28px;
+          color: #b8bbc4;
+          font-size: 16px;
+          text-wrap: pretty;
+        }
+        .landing-signin {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-height: 48px;
+          box-sizing: border-box;
+          padding: 12px 28px;
+          background: #e5eaff;
+          color: #131725;
+          border-radius: 999px;
+          font-weight: 650;
+          text-decoration: none;
+        }
+        .landing-signin:hover { background: #ffffff; }
+        .landing-signin:focus-visible {
+          outline: 3px solid #e5eaff;
+          outline-offset: 5px;
+        }
+        .landing-cards {
+          display: grid;
+          grid-template-columns: 1fr;
+          gap: 10px;
+        }
+        .landing-card {
+          padding: 16px 20px;
+          border: 1px solid rgba(255,255,255,.08);
+          border-radius: 14px;
+          background: #121316;
+        }
+        .landing-card span {
+          color: #b8c4e7;
+          font-size: 12px;
+          font-weight: 650;
+          letter-spacing: .08em;
+        }
+        .landing-card h2 {
+          margin: 6px 0 4px;
+          font-size: 17px;
+          line-height: 1.3;
+          letter-spacing: -.02em;
+        }
+        .landing-card p { margin: 0; color: #b8bbc4; font-size: 14px; }
+        .landing-footer {
+          border-top: 1px solid rgba(255,255,255,.08);
+          color: #b8bbc4;
+          font-size: 13px;
+          text-align: center;
+        }
+        @media (min-width: 760px) {
+          .landing-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+          .landing-card { padding: 26px; }
+          .landing-card h2 { margin-top: 24px; font-size: 20px; }
+        }
+        `,
       ),
   );
   app.use("/api", async (req, res, next) => {

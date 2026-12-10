@@ -12,8 +12,12 @@ export const escape = (s: unknown) =>
         c
       ]!,
   );
-export const page = (body: string) =>
-  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SIMA</title><link rel="stylesheet" href="/style.css"><body>' +
+export const page = (body: string, landing = false) =>
+  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width' +
+  (landing ? ", initial-scale=1" : "") +
+  '"><title>SIMA</title><link rel="stylesheet" href="/style.css"><body' +
+  (landing ? ' class="landing"' : "") +
+  ">" +
   body +
   "</body></html>";
 const cookieName = (config: Config, name: string) =>
