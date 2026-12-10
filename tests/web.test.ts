@@ -365,7 +365,7 @@ test("board uses inline branding and intentional empty columns without icon link
   const html = await response.text();
   const header = html.match(/<header>.*?<\/header>/s)?.[0];
   expect(header).toContain((await readFile("assets/logo.svg", "utf8")).trim());
-  expect(header).toContain('role="img" aria-label="SIMA"');
+  expect(header).toContain('role="img" aria-label="Sima"');
   expect(html).not.toMatch(/<img\b|<link[^>]*rel="[^"]*icon/i);
   expect(await (await f.req("/")).text()).not.toMatch(/<link[^>]*rel="[^"]*icon/i);
   for (const [key, label] of [

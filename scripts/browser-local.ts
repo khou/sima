@@ -97,7 +97,7 @@ async function main() {
     await page.goto(base);
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
-    check(await page.locator('header svg[aria-label="SIMA"]').count() === 1, "Missing inline logo");
+    check(await page.locator('header svg[aria-label="Sima"]').count() === 1, "Missing inline logo");
     check(await page.locator("header img, link[rel*=icon]").count() === 0, "Unexpected image fetch");
     const response = await page.request.get(base);
     console.log("Board CSP: " + response.headers()["content-security-policy"]);

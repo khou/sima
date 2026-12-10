@@ -84,7 +84,7 @@ export function mountMcp(
       }
       const callId = res.locals.request_id;
       const server = new McpServer(
-        { name: "SIMA", version: "1.0.0" },
+        { name: "Sima", version: "1.0.0" },
         { instructions },
       );
       server.registerResource(
@@ -102,7 +102,7 @@ export function mountMcp(
       );
       server.registerPrompt(
         "sima_setup",
-        { description: "Install SIMA rules" },
+        { description: "Install Sima rules" },
         async () => ({
           messages: [
             { role: "user", content: { type: "text", text: setup(url) } },
