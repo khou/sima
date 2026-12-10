@@ -92,7 +92,7 @@ Bots get answers in two ways only:
 - Every successful SIMA tool response includes the unread answers for that bot.
 - The bot calls `check_answers` at the start of each turn.
 
-Error responses do not carry unread answers; the next successful call does.
+An answer is returned in the call that first includes it and in the bot’s next successful call. If two consecutive tool responses are lost, the answer is lost. A bot can see the same answer up to three times (e.g. two tools in one request, then the next call). Error responses do not carry or consume unread answers.
 
 ## Cards
 

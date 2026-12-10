@@ -19,6 +19,7 @@ export const configSchema = z.object({
     .transform((v) => new URL(v).origin),
   GITHUB_CLIENT_ID: z.string().min(1),
   GITHUB_CLIENT_SECRET: z.string().min(1),
+  SIMA_COOKIE_KEY: z.string().min(32),
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 });
 export type Config = z.infer<typeof configSchema>;

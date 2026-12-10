@@ -7,6 +7,7 @@ A private Kanban board updated by bots via remote MCP. Humans sign in with GitHu
 - DATABASE_URL: Postgres connection URL.
 - PUBLIC_URL: public base URL (OAuth issuer).
 - GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials.
+- SIMA_COOKIE_KEY: required, separate login-state cookie HMAC key (at least 32 characters).
 - PORT: defaults to 8080.
 - DATABASE_URL_TEST: disposable Postgres database for tests.
 
@@ -22,7 +23,7 @@ Test database names must end in `_test`. Run `npm run e2e` and `npm run test:bro
 
 1. Run `fly apps create sima`.
 2. Run `fly mpg create` and choose the Developer plan. Attach the database to the app or set DATABASE_URL as a Fly secret.
-3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL.
+3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL. Set the separate cookie key with `fly secrets set SIMA_COOKIE_KEY=...`.
 4. Run `fly deploy`.
 
 Add PUBLIC_URL/mcp as a custom connector and approve it on the board.

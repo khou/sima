@@ -38,11 +38,12 @@ async function close(server: Server) {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
-const database = process.env.DATABASE_URL ?? "postgres://sima@localhost:55432/sima_browser_test";
+const database = process.env.DATABASE_URL ?? process.env.DATABASE_URL_TEST ?? "postgres://sima@localhost:55432/sima_browser_test";
 if (!decodeURIComponent(new URL(database).pathname.slice(1)).endsWith("_test")) throw new Error("Test database name must end in _test");
 const pool = new pg.Pool({ connectionString: database });
 const appServer = createServer();
 const mock = createServer();
+const foreign = createServer();
 let chrome: Browser | undefined;
 let client: Client | undefined;
 let transport: StreamableHTTPClientTransport | undefined;
@@ -68,6 +69,7 @@ async function main() {
     appServer.on("request", createApp(pool, {
       DATABASE_URL: database, PUBLIC_URL: base, PORT: port,
       GITHUB_CLIENT_ID: "local-test", GITHUB_CLIENT_SECRET: "local-test",
+      SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2),
     }, {
       url: (state) => mockBase + "/login/oauth/authorize?" + new URLSearchParams({ state }),
       user: async () => ({ id: Date.now(), login: "e2e-human" }),
@@ -169,13 +171,42 @@ async function main() {
     const data = await call("check_answers");
     check(data.unread_answers.some(a => a.id === questionId && a.answer === "Yes"), "Missing answer");
   });
+  await step("Chrome rejects foreign-origin form submissions", async () => {
+    const before = await page.request.get(base + "/api/board");
+    check(before.ok(), "Expected signed-in board");
+    const board = await before.json();
+    const foreignBase = "http://localhost:" + await listen(foreign);
+    foreign.on("request", (_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html" }).end(
+        '<form method="post" action="' + base + '/api/todos">' +
+        '<input name="subject" value="Foreign origin test"><button>Submit todo</button></form>' +
+        '<form method="post" action="' + base + '/consent">' +
+        '<input name="decision" value="deny"><button>Submit consent</button></form>',
+      );
+    });
+    for (const [path, button] of [
+      ["/api/todos", "Submit todo"], ["/consent", "Submit consent"],
+    ]) {
+      await page.goto(foreignBase);
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === base + path && r.request().method() === "POST"),
+        page.getByRole("button", { name: button }).click(),
+      ]);
+      check(await response.request().headerValue("origin") === foreignBase, "Expected browser-generated foreign Origin");
+      check(response.status() === 403, "Expected foreign-origin POST to be forbidden");
+    }
+    const after = await page.request.get(base + "/api/board");
+    check(after.ok(), "Expected signed-in board after rejected forms");
+    check(JSON.stringify(await after.json()) === JSON.stringify(board), "Board changed after rejected forms");
+    await page.goto(base);
+  });
   await step("Chrome adds todo and signs out", async () => {
     await page.getByPlaceholder("New to-do").fill("Browser follow-up");
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByText("Browser follow-up", { exact: true }).first().waitFor();
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
-    check(posts.length === 4 && posts.every(p => p.status === 303), "Expected four 303 form responses");
+    check(posts.length === 6 && posts.filter(p => p.status === 303).length === 4 && posts.filter(p => p.status === 403).length === 2, "Expected four 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id") + " " + p.status).join(", "));
   });
 
@@ -191,7 +222,7 @@ try {
     await client?.close();
     await transport?.close();
   } finally {
-    await Promise.all([close(appServer), close(mock)]);
+    await Promise.all([close(appServer), close(mock), close(foreign)]);
     await pool.end();
   }
 }

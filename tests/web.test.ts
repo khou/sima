@@ -33,6 +33,12 @@ test.each(["//evil.com", "https://evil.com", "/\\evil.com"])(
   },
 );
 
+test("login refuses return paths longer than 1500 characters", async () => {
+  const path = "/authorize?".padEnd(1500, "x");
+  expect((await f.login(31, path)).headers.get("location")).toBe(path);
+  expect((await f.login(31, path + "x")).headers.get("location")).toBe("/");
+});
+
 test("login preserves a relative same-site return and reuses workspace", async () => {
   const a = await f.human(32);
   expect((await f.api(a, "/todos", { subject: "Persisted" })).status).toBe(200);
@@ -190,12 +196,20 @@ test("successful login replaces the presented session", async () => {
 });
 
 import { github } from "../src/web.js";
+import { configSchema } from "../src/config.js";
+test("cookie key is required and at least 32 characters", () => {
+  const env = { DATABASE_URL: "test", PUBLIC_URL: "http://localhost", GITHUB_CLIENT_ID: "test", GITHUB_CLIENT_SECRET: "test" };
+  expect(configSchema.safeParse(env).success).toBe(false);
+  expect(configSchema.safeParse({ ...env, SIMA_COOKIE_KEY: "x".repeat(31) }).success).toBe(false);
+  expect(configSchema.safeParse({ ...env, SIMA_COOKIE_KEY: "x".repeat(32) }).success).toBe(true);
+});
 test("GitHub HTTP requests have timeout, deny redirects and limit response size", async () => {
   const config = {
     PUBLIC_URL: "https://sima.example",
     DATABASE_URL: "",
     GITHUB_CLIENT_ID: "test",
     GITHUB_CLIENT_SECRET: "test",
+    SIMA_COOKIE_KEY: "test-only-cookie-key".repeat(2),
     PORT: 8080,
   };
   const requests: RequestInit[] = [];

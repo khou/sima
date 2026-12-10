@@ -126,10 +126,11 @@ export function loginRoutes(
     secure: config.PUBLIC_URL.startsWith("https:"),
     sameSite: "lax" as const,
   };
-  const sign = (payload: string) => createHmac("sha256", config.GITHUB_CLIENT_SECRET).update(payload).digest();
+  const sign = (payload: string) => createHmac("sha256", config.SIMA_COOKIE_KEY).update(payload).digest();
   app.get("/login", (req, res) => {
     const path =
       typeof req.query.return === "string" &&
+      req.query.return.length <= 1500 &&
       (req.query.return === "/" ||
         req.query.return.startsWith("/authorize?")) &&
       !/[\\\r\n\0]/.test(req.query.return)
