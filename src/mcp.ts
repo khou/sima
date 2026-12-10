@@ -12,7 +12,7 @@ import { tx, hash, cardLimit } from "./db.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human a question only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const purpose =
   "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
@@ -267,7 +267,7 @@ export function mountMcp(
       }
       tool(
         "set_status",
-        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
+        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question.",
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]),

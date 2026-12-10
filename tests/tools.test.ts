@@ -4,7 +4,7 @@ const f = fixture();
 const rule = [
   "Keep your workstream cards current.",
   "Update a card only on a notable change.",
-  "Ask the human a question only through the ask tool.",
+  "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
 ];
