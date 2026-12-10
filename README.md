@@ -16,6 +16,8 @@ Create a GitHub OAuth app with Homepage URL = PUBLIC_URL and callback URL = PUBL
 
 Use Node 24 and Postgres. Run `npm ci`, `npm run build`, and `npm start`. Startup applies migrations. Run `npm test` against the disposable test database; tests reset its schema.
 
+Test database names must end in `_test`. Run `npm run e2e` and `npm run test:browser` separately against disposable databases (defaults: `sima_e2e_test` and `sima_browser_test` on the local Postgres server at port 55432). Create those databases first. The browser smoke test uses installed Google Chrome at `/usr/bin/google-chrome`.
+
 ## Fly.io
 
 1. Run `fly apps create sima`.

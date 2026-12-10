@@ -84,7 +84,6 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
     ["/questions/" + q + "/answer", { answer: "yes" }, "POST"],
     ["/cards/" + thread + "/park", {}, "POST"],
     ["/bots/" + b.id, {}, "POST"],
-    ["/bots/" + b.id, {}, "DELETE"],
   ] as const;
   for (const [path, body, method] of routes) {
     expect((await f.api(h, path, body, method, false)).status).toBe(403);
@@ -149,7 +148,7 @@ test("logout requires POST and CSRF and invalidates the session", async () => {
     (await f.form(h, "/logout", {}, true, "https://evil.example")).status,
   ).toBe(403);
   await f.board(h);
-  expect((await f.form(h, "/logout", {})).status).toBe(302);
+  expect((await f.form(h, "/logout", {})).status).toBe(303);
   expect(
     (await f.req("/api/board", { headers: { cookie: h.cookie } })).status,
   ).toBe(401);
@@ -216,4 +215,16 @@ test("GitHub HTTP requests have timeout, deny redirects and limit response size"
   }
   const large = github(config, async () => new Response("x".repeat(65537)));
   await expect(large.user("code")).rejects.toThrow("GitHub response too large");
+});
+
+test("login rejects a tampered signed cookie", async () => {
+  const l = await f.req("/login");
+  const state = new URL(l.headers.get("location")!).searchParams.get("state")!;
+  const raw = l.headers.get("set-cookie")!.split(";")[0];
+  const [payload, signature] = raw.slice("login_state=".length).split(".");
+  const body = JSON.parse(Buffer.from(payload, "base64url").toString());
+  body.return_path = "/authorize?changed";
+  const tampered = "login_state=" + Buffer.from(JSON.stringify(body)).toString("base64url") + "." + signature;
+  const response = await f.req("/auth/github/callback?" + new URLSearchParams({ state, code: "38" }), { headers: { cookie: tampered } });
+  expect(response.status).toBe(400);
 });

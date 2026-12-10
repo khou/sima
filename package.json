@@ -7,13 +7,15 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "migrate": "node dist/migrate.js",
-    "e2e": "tsc --ignoreConfig --target ES2022 --module NodeNext --strict --esModuleInterop --skipLibCheck --rootDir . --outDir dist/e2e scripts/e2e-local.ts && cp -r migrations dist/e2e/ && node dist/e2e/scripts/e2e-local.js"
+    "e2e": "tsc --ignoreConfig --target ES2022 --module NodeNext --strict --esModuleInterop --skipLibCheck --rootDir . --outDir dist/e2e scripts/e2e-local.ts && cp -r migrations dist/e2e/ && node dist/e2e/scripts/e2e-local.js",
+    "test:browser": "tsc --ignoreConfig --target ES2022 --module NodeNext --strict --esModuleInterop --skipLibCheck --rootDir . --outDir dist/browser scripts/browser-local.ts && cp -r migrations dist/browser/ && node dist/browser/scripts/browser-local.js"
   },
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
     "ipaddr.js": "^2.5.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
@@ -23,6 +25,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
+    "playwright": "^1.65.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },

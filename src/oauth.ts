@@ -19,6 +19,7 @@ import { hash, token, tx } from "./db.js";
 import { csrf, escape, page, session } from "./web.js";
 import { metadata, validRedirect } from "./cimd.js";
 import type { Config } from "./config.js";
+let activeMetadata = 0;
 export function oauth(app: Express, pool: pg.Pool, config: Config) {
   const resource = new URL(config.PUBLIC_URL + "/mcp");
   const inflight = new Map<string, ReturnType<typeof metadata>>();
@@ -73,6 +74,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
   const provider: OAuthServerProvider = {
     clientsStore: {
       async getClient(id) {
+        if (id.length > 512) return;
         const row = (
           await pool.query(
             "SELECT metadata FROM oauth_clients WHERE client_id=$1",
@@ -89,11 +91,15 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         }
         const running = inflight.get(id);
         if (running) return running;
+        if (activeMetadata >= 16) return;
+        activeMetadata++;
         const pending = metadata(id);
         inflight.set(id, pending);
         cache.delete(id);
-        const client = await pending;
-        inflight.delete(id);
+        const client = await pending.finally(() => {
+          activeMetadata--;
+          inflight.delete(id);
+        });
         cache.set(id, {
           client,
           expires: Date.now() + (client ? 300000 : 60000),
@@ -167,10 +173,15 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         return;
       }
       const id = token();
-      await pool.query(
-        "INSERT INTO consents VALUES($1,$2,$3,$4,now()+interval '10 minutes')",
-        [hash(id), s.workspace_id, client.client_id, JSON.stringify(params)],
-      );
+      await tx(pool, async (db) => {
+        await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [s.workspace_id]);
+        await db.query("DELETE FROM consents WHERE workspace_id=$1 AND expires_at<=now()", [s.workspace_id]);
+        await db.query("DELETE FROM consents WHERE workspace_id=$1 AND hash IN (SELECT hash FROM consents WHERE workspace_id=$1 ORDER BY expires_at DESC,hash DESC OFFSET 19)", [s.workspace_id]);
+        await db.query(
+          "INSERT INTO consents VALUES($1,$2,$3,$4,now()+interval '10 minutes')",
+          [hash(id), s.workspace_id, client.client_id, JSON.stringify(params)],
+        );
+      });
       // form-action also checks the 303 redirect chain.
       res.set(
         "Content-Security-Policy",

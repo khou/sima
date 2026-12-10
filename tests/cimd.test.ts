@@ -131,3 +131,24 @@ test("metadata fetches are deduplicated and failures cached", async () => {
   await provider.clientsStore.getClient(bad);
   expect(mocks.get).toHaveBeenCalledTimes(2);
 });
+
+test("global metadata concurrency cap and client ID length", async () => {
+  const provider = oauth(express(), f.pool, {
+    PUBLIC_URL: "https://sima.example", DATABASE_URL: "",
+    GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "", PORT: 8080,
+  });
+  let release!: (value: unknown) => void;
+  const blocked = new Promise(resolve => { release = resolve; });
+  mocks.lookup.mockReturnValue(blocked);
+  const pending = Array.from({ length: 16 }, (_, i) =>
+    provider.clientsStore.getClient("https://client.example/cap" + i));
+  try {
+    await vi.waitFor(() => expect(mocks.lookup).toHaveBeenCalledTimes(16));
+    expect(await provider.clientsStore.getClient("https://client.example/overflow")).toBeUndefined();
+    expect(await provider.clientsStore.getClient("https://client.example/" + "x".repeat(512))).toBeUndefined();
+    expect(mocks.lookup).toHaveBeenCalledTimes(16);
+  } finally {
+    release([{ address: "127.0.0.1", family: 4 }]);
+    await Promise.all(pending);
+  }
+});

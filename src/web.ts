@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { logFailure } from "./log.js";
 import type { Request, Response } from "express";
 import type pg from "pg";
 import { hash, token, tx } from "./db.js";
@@ -124,7 +126,8 @@ export function loginRoutes(
     secure: config.PUBLIC_URL.startsWith("https:"),
     sameSite: "lax" as const,
   };
-  app.get("/login", async (req, res) => {
+  const sign = (payload: string) => createHmac("sha256", config.GITHUB_CLIENT_SECRET).update(payload).digest();
+  app.get("/login", (req, res) => {
     const path =
       typeof req.query.return === "string" &&
       (req.query.return === "/" ||
@@ -133,11 +136,8 @@ export function loginRoutes(
         ? req.query.return
         : "/";
     const state = token();
-    await pool.query(
-      "INSERT INTO login_states VALUES($1,$2,now()+interval '10 minutes')",
-      [hash(state), path],
-    );
-    res.cookie(cookieName(config, "login_state"), state, {
+    const payload = Buffer.from(JSON.stringify({ state, return_path: path, expires: Date.now() + 600000 })).toString("base64url");
+    res.cookie(cookieName(config, "login_state"), payload + "." + sign(payload).toString("base64url"), {
       ...cookie,
       maxAge: 600000,
     });
@@ -150,23 +150,29 @@ export function loginRoutes(
       typeof code !== "string" ||
       !state.trim() ||
       !code.trim() ||
-      /\0/.test(code) ||
-      state !== cookieValue(req, config, "login_state")
+      /\0/.test(code)
     ) {
       res.sendStatus(400);
       return;
     }
-    const row = (
-      await pool.query(
-        "DELETE FROM login_states WHERE state_hash=$1 AND expires_at>now() RETURNING return_path",
-        [hash(state)],
-      )
-    ).rows[0];
-    if (!row) {
+    const [payload, signature, extra] = cookieValue(req, config, "login_state").split(".");
+    let row: { state: string; return_path: string; expires: number } | undefined;
+    if (payload && signature && extra === undefined) {
+      const actual = Buffer.from(signature, "base64url");
+      const expected = sign(payload);
+      if (actual.length === expected.length && timingSafeEqual(actual, expected)) {
+        try { row = JSON.parse(Buffer.from(payload, "base64url").toString()); } catch {}
+      }
+    }
+    if (!row || row.state !== state || row.expires <= Date.now()) {
       res.sendStatus(400);
       return;
     }
-    const user = await gh.user(code).catch(() => undefined);
+    res.clearCookie(cookieName(config, "login_state"), cookie);
+    const user = await gh.user(code).catch((err: unknown) => {
+      logFailure(err, 401, req, res);
+      return undefined;
+    });
     if (!user) {
       res.sendStatus(401);
       return;
@@ -191,7 +197,6 @@ export function loginRoutes(
         [hash(raw), id, token()],
       );
     });
-    res.clearCookie(cookieName(config, "login_state"), cookie);
     res.cookie(cookieName(config, "session"), raw, {
       ...cookie,
       maxAge: 604800000,
@@ -208,6 +213,6 @@ export function loginRoutes(
       hash(cookieValue(req, config, "session")),
     ]);
     res.clearCookie(cookieName(config, "session"), cookie);
-    res.redirect("/");
+    res.redirect(303, "/");
   });
 }

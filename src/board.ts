@@ -284,6 +284,5 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     });
     finish(req, res, ok);
   };
-  app.delete("/api/bots/:id", remove);
   app.post("/api/bots/:id", remove);
 }

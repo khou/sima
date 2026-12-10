@@ -37,7 +37,8 @@ async function close(server: Server) {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
-const database = process.env.DATABASE_URL ?? "postgres://sima@localhost:55432/sima_e2e";
+const database = process.env.DATABASE_URL ?? process.env.DATABASE_URL_TEST ?? "postgres://sima@localhost:55432/sima_e2e_test";
+if (!decodeURIComponent(new URL(database).pathname.slice(1)).endsWith("_test")) throw new Error("Test database name must end in _test");
 const pool = new pg.Pool({ connectionString: database });
 const appServer = createServer();
 const mock = createServer();
@@ -246,6 +247,9 @@ async function main() {
   await step("check_answers delivers answer", async () => {
     const { unread_answers } = await call("check_answers");
     check(unread_answers.length === 1 && unread_answers[0].id === questionId && unread_answers[0].answer === "Yes", "Wrong answer");
+  });
+  await step("check_answers repeats the answer", async () => {
+    check((await call("check_answers")).unread_answers[0]?.id === questionId, "Missing repeated answer");
   });
   await step("check_answers returns none", async () => {
     check((await call("check_answers")).unread_answers.length === 0, "Duplicate answer");

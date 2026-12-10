@@ -1,3 +1,4 @@
+import { get } from "node:http";
 import { expect, test } from "vitest";
 import { fixture, redirect } from "./helpers.js";
 import { hash } from "../src/db.js";
@@ -137,7 +138,7 @@ test("refresh rotates, expired access is rejected, removal revokes access and re
     (await f.refresh(bot.client_id, bot.tokens.refresh_token)).status,
   ).toBe(400);
   expect((await access(fresh.access_token)).status).toBe(401);
-  expect((await f.api(h, "/bots/" + bot.id, {}, "DELETE")).status).toBe(200);
+  expect((await f.api(h, "/bots/" + bot.id, {}, "POST")).status).toBe(200);
   expect((await access(fresh.access_token)).status).toBe(401);
   expect((await f.refresh(bot.client_id, fresh.refresh_token)).status).toBe(
     400,
@@ -252,4 +253,29 @@ test("DCR limits, secret hashing, consent identity and SDK rate limits", async (
   });
   expect(revoked.status).toBe(200);
   expect(revoked.headers.get("ratelimit-limit")).toBeTruthy();
+});
+
+test("MCP rejects foreign origins and hosts before authentication", async () => {
+  expect((await f.req("/mcp", { headers: { origin: "https://other.example" } })).status).toBe(403);
+  const hostStatus = await new Promise<number | undefined>((resolve, reject) => {
+    get(f.base + "/mcp", { headers: { host: "other.example" } }, r => {
+      r.resume(); resolve(r.statusCode);
+    }).on("error", reject);
+  });
+  expect(hostStatus).toBe(403);
+  expect((await f.req("/mcp", { headers: { origin: f.base } })).status).toBe(401);
+});
+
+test("consent rows are bounded per workspace", async () => {
+  const h = await f.human(16);
+  const client = await f.register();
+  const first = await f.consentId(client, h);
+  const w = (await f.pool.query("SELECT workspace_id FROM consents WHERE hash=$1", [hash(first)])).rows[0].workspace_id;
+  await f.pool.query("UPDATE consents SET expires_at=now()-interval '1 second' WHERE hash=$1", [hash(first)]);
+  const oldest = await f.consentId(client, h);
+  for (let i = 0; i < 20; i++) await f.consentId(client, h);
+  const rows = (await f.pool.query("SELECT hash FROM consents WHERE workspace_id=$1", [w])).rows;
+  expect(rows).toHaveLength(20);
+  expect(rows.map(r => r.hash)).not.toContain(hash(first));
+  expect(rows.map(r => r.hash)).not.toContain(hash(oldest));
 });

@@ -1,3 +1,4 @@
+import { logFailure } from "./log.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
@@ -8,7 +9,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit } from "./db.js";
 export const rules =
-  "Keep your thread cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.";
+  "Keep your thread cards current. Update a card only on a notable change.\nAsk the human only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.";
 export const setup = (url: string) =>
   "Connect to " +
   url +
@@ -27,8 +28,19 @@ export function mountMcp(
   url: string,
 ) {
   const resource = new URL(url + "/mcp");
+  const pending = new Map<string, Promise<void>>();
   app.all(
     "/mcp",
+    (req, res, next) => {
+      if (
+        req.get("host") !== resource.host ||
+        (req.get("origin") !== undefined && req.get("origin") !== resource.origin)
+      ) {
+        res.sendStatus(403);
+        return;
+      }
+      next();
+    },
     requireBearerAuth({
       verifier: provider,
       resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
@@ -44,6 +56,7 @@ export function mountMcp(
         bot_id: string;
         name: string;
       };
+      const callId = res.locals.request_id;
       const server = new McpServer(
         { name: "SIMA", version: "1.0.0" },
         { instructions: rules },
@@ -114,19 +127,23 @@ export function mountMcp(
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [] };
-              const answers = (
-                await db.query(
-                  "WITH picked AS (SELECT id FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND delivered_at IS NULL ORDER BY answered_at,id LIMIT 50), delivered AS (UPDATE questions SET delivered_at=now() WHERE id IN (SELECT id FROM picked) RETURNING id,card_id,question,answer,answered_at) SELECT * FROM delivered ORDER BY answered_at,id",
-                  [w, b],
-                )
-              ).rows;
+              // Include prior-call answers before marking them acknowledged. A
+              // second tool in this HTTP request sees the same delivery set.
+              const answers = (await db.query(
+                "SELECT id,id AS question_id,card_id,question,answer,answered_at FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND (delivered_at IS NULL OR sent_call=$3) ORDER BY answered_at,id",
+                [w, b, callId],
+              )).rows;
+              await db.query(
+                "UPDATE questions SET delivered_at=CASE WHEN sent_call IS NOT NULL AND sent_call<>$3 THEN now() ELSE delivered_at END,sent_call=$3 WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND delivered_at IS NULL",
+                [w, b, callId],
+              );
               return {
                 result: data,
                 unread_answers: answers,
               };
             }).catch((err: unknown) => {
-              console.error(err instanceof Error ? err.name : "unknown");
-              return { error: "internal error", unread_answers: [] };
+              const request_id = logFailure(err, 500, req, res, "/mcp");
+              return { error: "internal error", request_id, unread_answers: [] };
             });
             return {
               content: [
@@ -307,12 +324,29 @@ export function mountMcp(
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
       });
-      res.on("close", () => {
+      if (req.method !== "POST") res.on("close", () => {
         void transport.close();
         void server.close();
       });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      // Serialize POSTs for this bot, including all tools in a batch. GET
+      // event streams must never hold the queue.
+      const previous = req.method === "POST" ? pending.get(b) : undefined;
+      let release!: () => void;
+      const own = new Promise<void>(resolve => { release = resolve; });
+      if (req.method === "POST") pending.set(b, own);
+      await previous;
+      try {
+        await server.connect(transport);
+        await transport.handleRequest(req, res, req.body);
+      } finally {
+        try {
+          await transport.close();
+          await server.close();
+        } finally {
+          release();
+          if (pending.get(b) === own) pending.delete(b);
+        }
+      }
     },
   );
 }

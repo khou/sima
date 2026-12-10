@@ -60,7 +60,6 @@ export async function cardLimit(db: DB, w: string) {
 export async function cleanup(pool: pg.Pool) {
   for (const sql of [
     "DELETE FROM web_sessions WHERE expires_at<=now()",
-    "DELETE FROM login_states WHERE expires_at<=now()",
     "DELETE FROM consents WHERE expires_at<=now()",
     "DELETE FROM oauth_codes WHERE expires_at<=now()",
     "DELETE FROM oauth_tokens WHERE grant_expires_at<=now() OR (kind='access' AND expires_at<=now())",

@@ -34,9 +34,6 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
     "UPDATE oauth_clients SET created_at=now()-interval '31 days' WHERE client_id=ANY($1)",
     [[unused, retained]],
   );
-  await f.pool.query(
-    "UPDATE login_states SET expires_at=now()-interval '1 second'",
-  );
   const bot = (
     await f.pool.query("SELECT id FROM bots WHERE client_id=$1", [retained])
   ).rows[0].id;
@@ -58,7 +55,7 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
   ]);
   expect((await f.pool.query("SELECT * FROM consents")).rowCount).toBe(0);
   expect((await f.pool.query("SELECT * FROM oauth_codes")).rowCount).toBe(0);
-  expect((await f.pool.query("SELECT * FROM login_states")).rowCount).toBe(0);
+  expect((await f.pool.query("SELECT to_regclass('login_states') AS relation")).rows[0].relation).toBeNull();
   expect(
     (await f.pool.query("SELECT client_id FROM oauth_clients")).rows,
   ).toEqual([{ client_id: retained }]);
@@ -69,7 +66,7 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
   expect(
     (await f.pool.query("SELECT name FROM schema_migrations ORDER BY name"))
       .rows,
-  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }]);
+  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }, { name: "003_delivery_login.sql" }]);
   const spy = vi
     .spyOn(f.pool, "query")
     .mockRejectedValueOnce(new Error("unavailable"));

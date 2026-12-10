@@ -52,6 +52,8 @@ test("all eight tools change or read the expected board state", async () => {
   expect((await call(c, "check_answers")).unread_answers).toEqual([
     expect.objectContaining({ id: q, answer: "yes", card_id: thread }),
   ]);
+  expect((await call(c, "check_answers")).unread_answers).toMatchObject([{ question_id: q, answer: "yes" }]);
+  expect((await call(c, "check_answers")).unread_answers).toEqual([]);
   expect(
     (await f.pool.query("SELECT delivered_at FROM questions WHERE id=$1", [q]))
       .rows[0].delivered_at,
@@ -85,7 +87,7 @@ test("all eight tools change or read the expected board state", async () => {
   ]);
 });
 
-test("every tool delivers pending answers and rules exactly once", async () => {
+test("every tool delivers pending answers twice with rules", async () => {
   const h = await f.human(21),
     { client: c } = await f.bot(h);
   const thread = (await call(c, "start_thread", { subject: "Work" })).result.id;
@@ -111,6 +113,7 @@ test("every tool delivers pending answers and rules exactly once", async () => {
       expect.objectContaining({ id: q, answer: name }),
     ]);
     for (const line of rule) expect(data.rules).toContain(line);
+    expect((await call(c, "check_answers")).unread_answers).toEqual(data.unread_answers);
     expect((await call(c, "check_answers")).unread_answers).toEqual([]);
   }
 });
@@ -281,14 +284,14 @@ test("replaces open questions, prevents parking/status changes, and resumes park
   expect((await call(c, "list_todos")).result).toMatchObject([{ id }]);
   expect((await call(c, "claim_todo", { todo_id: id })).result.id).toBe(id);
   await call(c, "ask", question(id));
-  await f.api(h, "/bots/" + b.id, {}, "DELETE");
+  await f.api(h, "/bots/" + b.id, {}, "POST");
   expect((await f.board(h)).cards[0]).toMatchObject({
     status: "todo",
     question_id: null,
   });
 });
 
-test("card and answer caps", async () => {
+test("card cap and all pending answers", async () => {
   const h = await f.human(26),
     b = await f.bot(h),
     c = b.client;
@@ -322,11 +325,12 @@ test("card and answer caps", async () => {
     [w, b.id, id],
   );
   const answers = (await call(c, "check_answers")).unread_answers;
-  expect(answers).toHaveLength(50);
+  expect(answers).toHaveLength(51);
   expect(answers.map((a: { answered_at: string }) => a.answered_at)).toEqual(
     answers.map((a: { answered_at: string }) => a.answered_at).sort(),
   );
-  expect((await call(c, "check_answers")).unread_answers).toHaveLength(1);
+  expect((await call(c, "check_answers")).unread_answers).toHaveLength(51);
+  expect((await call(c, "check_answers")).unread_answers).toHaveLength(0);
 });
 
 test("tool rechecks access after waiting for transaction lock and hides errors", async () => {
@@ -396,4 +400,40 @@ test("tool rechecks access after waiting for transaction lock and hides errors",
     await lock.query("ROLLBACK");
     lock.release();
   }
+});
+
+test("a lost response can be retried after business errors; concurrent calls share no delivery", async () => {
+  const h = await f.human(28);
+  const { client: c } = await f.bot(h);
+  const thread = (await call(c, "start_thread", { subject: "Retry" })).result.id;
+  const q = (await call(c, "ask", question(thread))).result.id;
+  await f.api(h, "/questions/" + q + "/answer", { answer: "yes" });
+  // Discard the first response, as if the connection dropped after commit.
+  await call(c, "check_answers");
+  expect((await call(c, "update", {
+    thread_id: "00000000-0000-4000-8000-000000000000", line: "No card",
+  })).unread_answers).toEqual([]);
+  const simultaneous = await Promise.all([call(c, "check_answers"), call(c, "check_answers")]);
+  expect(simultaneous.flatMap(x => x.unread_answers)).toMatchObject([{ question_id: q, answer: "yes" }]);
+  expect((await call(c, "check_answers")).unread_answers).toEqual([]);
+});
+
+
+test("batched tools share one HTTP delivery call", async () => {
+  const h = await f.human(29);
+  const { client: c, tokens } = await f.bot(h);
+  const thread = (await call(c, "start_thread", { subject: "Batch" })).result.id;
+  const q = (await call(c, "ask", question(thread))).result.id;
+  await f.api(h, "/questions/" + q + "/answer", { answer: "yes" });
+  const r = await f.req("/mcp", {
+    method: "POST",
+    headers: { authorization: "Bearer " + tokens.access_token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify([1, 2].map(id => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "check_answers", arguments: {} } }))),
+  });
+  expect(r.status).toBe(200);
+  const results = await r.json();
+  expect(results).toHaveLength(2);
+  for (const result of results) expect(JSON.parse(result.result.content[0].text).unread_answers).toMatchObject([{ question_id: q, answer: "yes" }]);
+  expect((await call(c, "check_answers")).unread_answers).toMatchObject([{ question_id: q }]);
+  expect((await call(c, "check_answers")).unread_answers).toEqual([]);
 });

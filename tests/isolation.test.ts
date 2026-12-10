@@ -21,7 +21,7 @@ test("workspace boundaries protect cards, questions, bots and answers", async ()
   expect((await f.board(b)).cards.map((x: {id: string}) => x.id)).toEqual([ownTodo]);
   expect((await f.api(b, "/questions/" + q + "/answer", { answer: "foreign" })).status).toBe(404);
   expect((await f.api(b, "/cards/" + thread + "/park")).status).toBe(404);
-  expect((await f.api(b, "/bots/" + botA.id, {}, "DELETE")).status).toBe(404);
+  expect((await f.api(b, "/bots/" + botA.id, {}, "POST")).status).toBe(404);
   expect((await f.api(b, "/bots/" + botA.id)).status).toBe(404);
   expect(await f.board(a)).toEqual(before);
   expect((await f.api(a, "/questions/" + q + "/answer", { answer: "private answer" })).status).toBe(200);

@@ -31,6 +31,8 @@ A bot connects only through the standard MCP authorization: OAuth 2.1, with PKCE
 3. The person signs in with GitHub and approves access.
 4. The bot is connected.
 
+There is one bot per (workspace, OAuth client).
+
 Each connected bot appears on the board by name, with a remove button that revokes its access.
 
 SIMA supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
@@ -87,8 +89,10 @@ Setup prompt `sima_setup`: the prompt tells the bot to write the short rule bloc
 ## Answers back to bots
 
 Bots get answers in two ways only:
-- Every SIMA tool response includes the unread answers for that bot.
+- Every successful SIMA tool response includes the unread answers for that bot.
 - The bot calls `check_answers` at the start of each turn.
+
+Error responses do not carry unread answers; the next successful call does.
 
 ## Cards
 

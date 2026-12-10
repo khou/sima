@@ -1,3 +1,4 @@
+import { logFailure } from "./log.js";
 import pg from "pg";
 import { configSchema, type Config } from "./config.js";
 import { migrate, cleanup } from "./db.js";
@@ -10,11 +11,11 @@ export async function startServer(config: Config) {
     connectionTimeoutMillis: 5000,
     options: "-c statement_timeout=10000",
   });
-  pool.on("error", (err) => console.error(err.name));
+  pool.on("error", (err) => logFailure(err, 500, undefined, undefined, "pool"));
   await migrate(pool);
   const timer = setInterval(() => {
     void cleanup(pool).catch((err: unknown) =>
-      console.error(err instanceof Error ? err.name : "unknown"),
+      logFailure(err, 500, undefined, undefined, "cleanup"),
     );
   }, 3600000).unref();
   const server = createApp(pool, config).listen(config.PORT, "0.0.0.0");
