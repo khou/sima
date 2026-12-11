@@ -11,10 +11,11 @@ import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
+import { STALE_AFTER_MS } from "./stale.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -192,7 +193,17 @@ export function mountMcp(
                 `SELECT c.id AS workstream_id,c.subject FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND c.kind='thread' AND c.context_requested_at IS NOT NULL AND ${cardOwnerScope(3)} ORDER BY c.context_requested_at,c.id LIMIT 50`,
                 [w, b, callerName ?? null],
               )).rows;
+              const staleCards = name === "check_answers" && callerName !== undefined ? (
+                await db.query(
+                  "SELECT c.id AS workstream_id,c.subject,c.updated_at AS last_update_at FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND NOT b.removed AND COALESCE(c.bot_name,b.name)=$3 AND c.status='progress' AND c.updated_at<=now()-$4*interval '1 millisecond' ORDER BY c.updated_at,c.id",
+                  [w, b, callerName, STALE_AFTER_MS],
+                )
+              ).rows : undefined;
               return {
+                ...(staleCards ? { stale_cards: staleCards } : {}),
+                ...(staleCards?.length ? {
+                  stale_hint: "Update each stale card, or set its status. Use review when it waits on a reviewer or a teammate. Use input when it waits on the owner. Use done when it is complete.",
+                } : {}),
                 ...(answersNeedName ? {
                   answers_need_name: true,
                   answers_hint: "Pass your own bot name in name to get the answers for your cards.",
@@ -385,7 +396,7 @@ export function mountMcp(
       );
       tool(
         "check_answers",
-        "Read unread human answers only for cards owned by the supplied name. Without a name, only answers on unnamed cards are returned. Call at the start of each turn with your name.",
+        "Read unread human answers only for cards owned by the supplied name. With your name, also returns your stale cards. Without a name, only answers on unnamed cards are returned. Call at the start of each turn with your name.",
         { name: required(100).optional().describe("Your own bot name. sima returns only answers for cards owned by this name and tells you when your bot icon is missing. Without a name, it returns only answers on unnamed cards.") },
         async () => null,
       );

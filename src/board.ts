@@ -13,6 +13,7 @@ import { icons } from "./assets.js";
 import { interFont, interFontUrl, interLicense } from "./font.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
+import { STALE_AFTER_MS } from "./stale.js";
 
 export function relativeAge(at: Date, now = Date.now()): string {
   const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60000));
@@ -198,12 +199,13 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       ["review", "In review / Blocked", "Nothing in review or blocked"],
       ["done", "Done", "Nothing finished yet"],
     ];
+    const now = Date.now();
     res.send(
       page(
         '<header><div class="brand">' + logo + "<h1>sima</h1></div>" +
           '<div class="header-actions">' + settingsButtonHtml + form("/logout", "<button>Sign out</button>") + "</div>" +
           "</header>" +
-          '<main class="board-columns" aria-label="Work board">' +
+          '<main class="board-columns" aria-label="Work board" data-now="' + e(String(now)) + '">' +
           columns
             .map(
               ([key, label, empty]) => {
@@ -255,7 +257,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                       (c.context_text !== null
                         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
                         : '') +
-                      '<div class="card-footer">' + botBadge(c.bot_name, c.avatar_hash) +
+                      (c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS
+                        ? '<small class="stale-mark" title="Time since last update">Stale · ' + e(relativeAge(c.updated_at, now).replace(" ago", "")) + '</small>' : '') +
+                      '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
                       '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
                       (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
                       "</article>";
@@ -317,6 +321,29 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]') ||
           window.getSelection()?.toString() ||
           Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value);
+        let clockOffset = Number(document.querySelector('main.board-columns').dataset.now) - Date.now();
+        const updateStaleMarks = () => {
+          const now = Date.now() + clockOffset;
+          document.querySelectorAll('.card-footer[data-updated]').forEach(footer => {
+            const elapsed = now - Number(footer.dataset.updated);
+            let mark = footer.parentElement.querySelector('.stale-mark');
+            if (elapsed < ${STALE_AFTER_MS}) {
+              mark?.remove();
+              return;
+            }
+            if (!mark) {
+              mark = document.createElement('small');
+              mark.className = 'stale-mark';
+              mark.title = 'Time since last update';
+              footer.before(mark);
+            }
+            const minutes = Math.floor(elapsed / 60000);
+            const age = minutes < 60 ? minutes + 'm' : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
+            mark.textContent = 'Stale · ' + age;
+          });
+        };
+        updateStaleMarks();
+        setInterval(updateStaleMarks, 30000);
         let pending = false;
         let running = false;
         const refresh = async () => {
@@ -343,6 +370,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               location.reload();
               return;
             }
+            const nextOffset = Number(columns.dataset.now) - Date.now();
             const colors = document.querySelector('link[href^="/avatar-colors.css"]');
             if (colors) await new Promise(resolve => {
               const done = () => {
@@ -365,6 +393,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
             main.replaceChildren(...columns.childNodes);
+            main.dataset.now = columns.dataset.now;
+            clockOffset = nextOffset;
+            updateStaleMarks();
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);
             document.querySelector('.board-details summary').textContent = summary.textContent;
             main.querySelectorAll('.column-cards').forEach(column => {

@@ -70,6 +70,8 @@ main.board-columns { display: grid; flex: 1 1 auto; min-height: 0; min-width: 0;
 .board .card-project { margin: 0 0 4px; color: var(--text-muted); font-size: calc(12px * var(--font-scale, 1)); }
 .board article h3 { font-size: calc(14px * var(--font-scale, 1)); line-height: 1.4; margin: 0; font-weight: 650; }
 .live-line { margin: 4px 0 0; color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
+.stale-mark { display: inline-block; margin-top: 8px; padding: 2px 7px; border: 1px solid var(--status-input);
+  border-radius: 999px; background: var(--question-bg); color: var(--question-text); font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; }
 .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .bot-badge { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bot-name { min-width: 0; overflow-wrap: anywhere; }
@@ -131,7 +133,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
   .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: calc(16px * var(--font-scale, 1)); }
-  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested) { font-size: calc(14px * var(--font-scale, 1)); }
+  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark) { font-size: calc(14px * var(--font-scale, 1)); }
   .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
     min-width: 44px; min-height: 44px;
   }

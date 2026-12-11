@@ -591,6 +591,55 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 720 });
     check(cspViolations === 0 && boardErrors === 0, "Context board errors or CSP violations");
   });
+  await step("Stale marks in every theme and live updates", async () => {
+    const staleId = await idCall("start_workstream", { subject: "Stale fixture" });
+    const freshId = await idCall("start_workstream", { subject: "Fresh fixture" });
+    await pool.query("UPDATE cards SET updated_at=now()-interval '45 minutes' WHERE id=$1", [staleId]);
+    await page.goto(base);
+    const stale = page.locator("article").filter({ hasText: "Stale fixture" }).locator(".stale-mark");
+    const fresh = page.locator("article").filter({ hasText: "Fresh fixture" });
+    for (const theme of ["light", "dark", "glass"]) {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.locator(`[data-theme-value="${theme}"]`).click();
+      await page.getByRole("button", { name: "Close settings" }).click();
+      for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await page.locator(".column-progress").scrollIntoViewIfNeeded();
+        check(await stale.isVisible() && (await stale.textContent())?.startsWith("Stale · "), "Missing stale mark: " + theme + " at " + width);
+        check(await fresh.isVisible() && await fresh.locator(".stale-mark").count() === 0, "Fresh card marked stale: " + theme + " at " + width);
+        check(await stale.evaluate(el => {
+          const mark = el.getBoundingClientRect(), card = el.closest("article")!.getBoundingClientRect();
+          return mark.left >= card.left && mark.right <= card.right && mark.left >= 0 && mark.right <= innerWidth;
+        }), "Stale mark overflow: " + theme + " at " + width);
+      }
+    }
+    await call("update", { workstream_id: staleId, line: "Working again" });
+    await stale.waitFor({ state: "detached" });
+    await page.getByText("Working again", { exact: true }).waitFor();
+
+    await pool.query("UPDATE cards SET updated_at=now()-interval '29 minutes 30 seconds' WHERE id=$1", [freshId]);
+    const timerPage = await chrome!.newPage({ storageState: await page.context().storageState() });
+    try {
+      await timerPage.clock.install({ time: new Date(Date.now() + 2 * 60 * 60 * 1000) });
+      await timerPage.goto(base);
+      await timerPage.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const mark = timerPage.locator("article").filter({ hasText: "Fresh fixture" }).locator(".stale-mark");
+      check(await mark.count() === 0, "Client clock skew marked a fresh card stale");
+      let boardRequests = 0;
+      timerPage.on("request", request => {
+        if (request.url() === base + "/" && request.method() === "GET") boardRequests++;
+      });
+      await timerPage.clock.fastForward(61000);
+      check(await mark.isVisible() && await mark.textContent() === "Stale · 30m", "Client timer did not mark a stale card");
+      check(boardRequests === 0, "Stale timer fetched the board");
+      await call("update", { workstream_id: freshId, line: "Working again" });
+      await mark.waitFor({ state: "detached" });
+    } finally {
+      await timerPage.close();
+    }
+    check(boardErrors === 0 && cspViolations === 0, "Stale mark console or CSP errors");
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
   await step("Fixed-height board scrolls cards independently", async () => {
     // The answered workstream is already in progress; add 29 local fixture cards.
     await pool.query(
