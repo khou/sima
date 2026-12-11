@@ -193,8 +193,8 @@ test("updating another bot's named card preserves its owner and both answer deli
   const update = await call(client, "update", { workstream_id: card.workstream, name: "BotB", line: "Working" });
   expect(update.result).toEqual({ id: card.workstream });
   expect(update.unread_answers).toEqual([]);
-  expect((await f.pool.query("SELECT bot_name,live_line FROM cards WHERE id=$1", [card.workstream])).rows[0])
-    .toEqual({ bot_name: "BotA", live_line: "Working" });
+  expect((await f.pool.query("SELECT bot_name,creator_name,live_line FROM cards WHERE id=$1", [card.workstream])).rows[0])
+    .toEqual({ bot_name: "BotA", creator_name: "BotA", live_line: "Working" });
   expect(await delivery(card.id)).toEqual(undelivered);
 
   const first = await call(client, "check_answers", { name: "BotA" });

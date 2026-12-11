@@ -240,7 +240,7 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' AND bot_name IS NULL THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null],
             )
           ).rows[0],
