@@ -193,6 +193,7 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
   expect(content.type).toBe("text");
   if (content.type === "text") {
     expect(content.text).toContain(f.base + "/mcp");
+    expect(content.text).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client's saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
     expect(content.text).toContain("Start one workstream for each separate task or goal.");
     for (const line of rule) expect(content.text).toContain(line);
   }

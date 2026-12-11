@@ -43,6 +43,9 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   const setup = html.match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
   expect(setup).toBeTruthy();
   expect(setup).toBe(setup?.trim());
+  expect(setup).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client&#39;s saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
+  expect(html).toContain("Paste this to your bot(s).");
+  expect(html).not.toContain("Paste this into each agent once.");
 });
 
 test("GitHub callback requires matching, present state", async () => {

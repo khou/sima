@@ -82,7 +82,7 @@ The core rules are:
 
 Schema resource: the server serves the data schema as a readable resource.
 
-Setup prompt `sima_setup`: the prompt tells the bot to write the short rule block into its own rules or instructions, and explains the purpose of the board.
+Setup prompt `sima_setup`: the prompt tells the bot to save the rules where they load on every turn, before it calls a sima tool. The prompt also gives the purpose of the board.
 
 ## Breaking change
 

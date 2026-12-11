@@ -171,7 +171,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
             )
             .join("") +
           `</div><div class="board-panel"><h2>Bot setup</h2>
-          <p>Paste this into each agent once.</p>
+          <p>Paste this to your bot(s).</p>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
           <button class="copy-button" type="button" aria-label="Copy setup text">
             <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
