@@ -1,6 +1,8 @@
 import { request } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+import pg from "pg";
 import { describe, expect, test, vi } from "vitest";
-import { fixture } from "./helpers.js";
+import { fixture, database } from "./helpers.js";
 
 const ping = JSON.stringify({ jsonrpc: "2.0", method: "ping", id: 1 });
 const headers = (token: string) => ({
@@ -106,4 +108,41 @@ describe("MCP in-flight limits", () => {
       second.req.destroy();
     }
   });
+});
+
+describe("MCP queue after an abort", () => {
+  const f = fixture(undefined, { mcpInflightPerBot: 5 });
+
+  test("does not run queued requests that the client aborted", async () => {
+    const token = await accessToken(f, 906);
+    const w = (await f.pool.query("SELECT workspace_id FROM bots LIMIT 1")).rows[0].workspace_id;
+    const lock = new pg.Client({ connectionString: database });
+    await lock.connect();
+    await lock.query("BEGIN");
+    await lock.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+    const body = (subject: string) => JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "start_workstream", arguments: { subject } },
+    });
+    const send = (subject: string) => {
+      const ac = new AbortController();
+      const done = fetch(f.base + "/mcp", { method: "POST", headers: headers(token), body: body(subject), signal: ac.signal })
+        .then(r => r.status, () => "aborted");
+      return { ac, done };
+    };
+    const first = send("R1");
+    await sleep(300);
+    for (let i = 0; i < 12; i++) {
+      const r = send("X" + i);
+      await sleep(120);
+      r.ac.abort();
+      expect(await r.done).toBe("aborted");
+    }
+    await lock.query("COMMIT");
+    await lock.end();
+    expect(await first.done).toBe(200);
+    await expect.poll(async () =>
+      (await f.pool.query("SELECT count(*)::int AS n FROM cards")).rows[0].n, { timeout: 10000 }).toBe(1);
+    await sleep(1000);
+    expect((await f.pool.query("SELECT subject FROM cards")).rows).toEqual([{ subject: "R1" }]);
+  }, 30000);
 });
