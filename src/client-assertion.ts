@@ -1,15 +1,14 @@
 import { constants, createPublicKey, verify, type JsonWebKey } from "node:crypto";
 import type pg from "pg";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { guardedJson, validJwks } from "./cimd.js";
-import { hash, tx } from "./db.js";
+import { boundedFetchCache, guardedJson, privateJwkMembers, validJwks } from "./cimd.js";
+import { hash } from "./db.js";
 
 export const assertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 export const signingAlgorithms = ["RS256", "PS256", "ES256", "EdDSA"] as const;
 type Algorithm = typeof signingAlgorithms[number];
 const skew = 30;
-const ttl = 300_000;
-let activeJwks = 0;
+const activeJwks = { count: 0 };
 
 export class AssertionError extends Error {}
 function requireAssertion(condition: unknown, reason: string): asserts condition {
@@ -28,48 +27,27 @@ function decode(part: string) {
   throw new AssertionError("assertion_json");
 }
 
-function matches(key: unknown, alg: Algorithm): key is JsonWebKey & Record<string, unknown> {
-  if (!object(key)) return false;
+export function matches(key: unknown, alg: Algorithm): key is JsonWebKey & Record<string, unknown> {
+  if (!object(key) || privateJwkMembers.some(member => Object.hasOwn(key, member))) return false;
   return (key.alg === undefined || key.alg === alg) &&
     (key.use === undefined || key.use === "sig") &&
     (key.key_ops === undefined || (Array.isArray(key.key_ops) && key.key_ops.includes("verify"))) &&
     (alg === "ES256" ? key.kty === "EC" && key.crv === "P-256" :
       alg === "EdDSA" ? key.kty === "OKP" && key.crv === "Ed25519" :
-      key.kty === "RSA");
+      alg === "RS256" || alg === "PS256" ? key.kty === "RSA" : false);
 }
 
 export function clientAssertions(pool: pg.Pool) {
-  type Entry = { uri: string; keys?: unknown[]; expires: number; fetched: number };
-  const cache = new Map<string, Entry>();
-  const inflight = new Map<string, Promise<Entry>>();
-  async function fetchKeys(id: string, uri: string): Promise<Entry> {
-    const running = inflight.get(id);
-    if (running) {
-      const entry = await running;
-      requireAssertion(entry.uri === uri, "assertion_jwks_changed");
-      return entry;
-    }
-    requireAssertion(activeJwks < 16, "assertion_jwks_busy");
-    activeJwks++;
-    const pending = (async () => {
+  const { cache, fetch } = boundedFetchCache<{ uri: string; keys?: unknown[] }>(value => !!value.keys, activeJwks);
+  async function fetchKeys(id: string, uri: string) {
+    const pending = fetch(id, async () => {
       const value = await guardedJson(uri, true);
-      const fetched = Date.now();
-      const entry: Entry = {
-        uri, fetched, expires: fetched + (validJwks(value) ? ttl : 60_000),
-        keys: validJwks(value) ? value.keys : undefined,
-      };
-      cache.delete(id);
-      cache.set(id, entry);
-      while (cache.size > 256) cache.delete(cache.keys().next().value!);
-      return entry;
-    })();
-    inflight.set(id, pending);
-    try {
-      return await pending;
-    } finally {
-      activeJwks--;
-      inflight.delete(id);
-    }
+      return { uri, keys: validJwks(value) ? value.keys : undefined };
+    }, (old, value) => old.uri === value.uri && !!old.keys);
+    requireAssertion(pending, "assertion_jwks_busy");
+    const entry = await pending;
+    requireAssertion(entry.uri === uri, "assertion_jwks_changed");
+    return entry;
   }
 
   async function selectKey(client: OAuthClientInformationFull, alg: Algorithm, kid: unknown) {
@@ -124,7 +102,7 @@ export function clientAssertions(pool: pg.Pool) {
     const alg = header.alg as Algorithm;
     requireAssertion(signingAlgorithms.includes(alg), "assertion_algorithm");
     requireAssertion(header.crit === undefined, "assertion_crit");
-    requireAssertion(header.typ === undefined || (typeof header.typ === "string" && header.typ.toLowerCase() === "jwt"), "assertion_typ");
+    requireAssertion(header.typ === undefined || (typeof header.typ === "string" && ["jwt", "client-authentication+jwt"].includes(header.typ.toLowerCase())), "assertion_typ");
     requireAssertion(header.kid === undefined || typeof header.kid === "string", "assertion_kid");
     requireAssertion(typeof claims.sub === "string" && claims.sub.length > 0 && claims.sub.length <= 512 && !claims.sub.includes("\0"), "assertion_sub");
     requireAssertion(body.client_id === undefined || body.client_id === claims.sub, "assertion_sub");
@@ -160,11 +138,8 @@ export function clientAssertions(pool: pg.Pool) {
     requireAssertion(valid, "assertion_signature");
     requireAssertion(exp > Date.now() / 1000 - skew, "assertion_expired");
     const jtiHash = hash(claims.jti);
-    const inserted = await tx(pool, async db => {
-      await db.query("DELETE FROM client_assertions WHERE ctid IN (SELECT ctid FROM client_assertions WHERE expires_at<now() LIMIT 100 FOR UPDATE SKIP LOCKED)");
-      return db.query("INSERT INTO client_assertions(client_id,jti_hash,expires_at) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-        [client.client_id, jtiHash, new Date((exp + skew) * 1000)]);
-    });
+    const inserted = await pool.query("INSERT INTO client_assertions(client_id,jti_hash,expires_at) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+      [client.client_id, jtiHash, new Date((exp + skew) * 1000)]);
     requireAssertion(inserted.rowCount === 1, "assertion_replay");
     body.client_id = client.client_id;
     delete body.client_assertion;

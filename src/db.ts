@@ -65,6 +65,7 @@ export async function cleanup(pool: pg.Pool) {
     "DELETE FROM web_sessions WHERE expires_at<=now()",
     "DELETE FROM consents WHERE expires_at<=now()",
     "DELETE FROM oauth_codes WHERE expires_at<=now()",
+    "DELETE FROM client_assertions WHERE expires_at<=now()",
     "DELETE FROM oauth_tokens WHERE grant_expires_at<=now() OR (kind='access' AND expires_at<=now())",
     "DELETE FROM oauth_clients c WHERE created_at<now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM bots WHERE client_id=c.client_id)",
   ])

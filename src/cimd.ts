@@ -32,10 +32,38 @@ function guardedUrl(id: string, jwks = false) {
   return url;
 }
 
+export const privateJwkMembers = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
 export function validJwks(value: unknown): value is { keys: unknown[] } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const keys = (value as { keys?: unknown }).keys;
-  return Array.isArray(keys) && keys.length > 0 && keys.length <= 10;
+  return Array.isArray(keys) && keys.length > 0 && keys.length <= 10 &&
+    !keys.some(key => key && typeof key === "object" && privateJwkMembers.some(member => Object.hasOwn(key, member)));
+}
+
+export function boundedFetchCache<T extends object>(valid: (value: T) => boolean, active: { count: number }) {
+  type Entry = T & { expires: number; fetched: number };
+  const cache = new Map<string, Entry>();
+  const inflight = new Map<string, Promise<Entry>>();
+  return {
+    cache,
+    fetch(id: string, load: () => Promise<T>, keep?: (old: T, value: T) => boolean) {
+      if (inflight.has(id)) return inflight.get(id);
+      if (active.count >= 16) return;
+      active.count++;
+      const old = cache.get(id);
+      if (!keep) cache.delete(id);
+      const pending = Promise.resolve().then(load).then(value => {
+        const fetched = Date.now(), ok = valid(value);
+        const entry = old && old.expires > fetched && !ok && keep?.(old, value)
+          ? { ...old, fetched }
+          : { ...value, fetched, expires: fetched + (ok ? 300_000 : 60_000) };
+        cache.delete(id); cache.set(id, entry);
+        while (cache.size > 256) cache.delete(cache.keys().next().value!);
+        return entry;
+      }).finally(() => { active.count--; inflight.delete(id); });
+      inflight.set(id, pending); return pending;
+    },
+  };
 }
 
 export async function guardedJson(id: string, jwks = false): Promise<unknown> {

@@ -21,11 +21,11 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { hash, token, tx, notifyBoard } from "./db.js";
 import { csrf, escape, session } from "./web.js";
-import { metadata, validRedirect } from "./cimd.js";
+import { boundedFetchCache, metadata, validRedirect } from "./cimd.js";
 import { AssertionError, clientAssertions, signingAlgorithms } from "./client-assertion.js";
 import { consentPage } from "./consent-page.js";
 import type { Config } from "./config.js";
-let activeMetadata = 0;
+const activeMetadata = { count: 0 };
 const tokenContext = new AsyncLocalStorage<{ req: Request; res: Response }>();
 export function oauth(app: Express, pool: pg.Pool, config: Config) {
   const issued = (grant_type: string, client_id: string, bot_id: string) => {
@@ -37,11 +37,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     if (ctx) ctx.res.locals.token_reason = value;
   };
   const resource = new URL(config.PUBLIC_URL + "/mcp");
-  const inflight = new Map<string, ReturnType<typeof metadata>>();
-  const cache = new Map<
-    string,
-    { expires: number; client: Awaited<ReturnType<typeof metadata>> }
-  >();
+  const { cache, fetch } = boundedFetchCache<{ client: Awaited<ReturnType<typeof metadata>> }>(value => !!value.client, activeMetadata);
   const name = (c: OAuthClientInformationFull) =>
     c.client_name ||
     (c.client_id.startsWith("https:")
@@ -111,23 +107,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           cache.set(id, old);
           return old.client;
         }
-        const running = inflight.get(id);
-        if (running) return running;
-        if (activeMetadata >= 16) return;
-        activeMetadata++;
-        const pending = metadata(id);
-        inflight.set(id, pending);
-        cache.delete(id);
-        const client = await pending.finally(() => {
-          activeMetadata--;
-          inflight.delete(id);
-        });
-        cache.set(id, {
-          client,
-          expires: Date.now() + (client ? 300000 : 60000),
-        });
-        while (cache.size > 256) cache.delete(cache.keys().next().value!);
-        return client;
+        return (await fetch(id, async () => ({ client: await metadata(id) })))?.client;
       },
       async registerClient(c) {
         if (
