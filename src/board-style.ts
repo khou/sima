@@ -68,6 +68,12 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .question { margin: 12px 0 0; padding: 8px; border: 1px solid var(--status-input);
   border-radius: var(--radius-card); background: var(--question-bg); color: var(--question-text); font-weight: 600; }
 .question-context { margin: 8px 0 0; color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
+:is(.live-line, .question, .question-context) { overflow-wrap: anywhere; }
+:is(.live-line, .question, .question-context) :is(p, ul, ol) { margin: 0; }
+:is(.live-line, .question, .question-context) :is(p, ul, ol) + :is(p, ul, ol) { margin-top: 6px; }
+:is(.live-line, .question, .question-context) :is(ul, ol) { padding-inline-start: 1.5em; }
+:is(.live-line, .question, .question-context) a { color: inherit; text-decoration: underline; }
+:is(.live-line, .question, .question-context) code { background: var(--question-bg); border-radius: 3px; padding: 0 0.2em; font-size: 0.95em; }
 .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .board article form:has(input:not([type=hidden])) { flex-wrap: nowrap; }
 .board article input { flex: 1; width: 0; font-size: calc(13px * var(--font-scale, 1)); padding: 8px; }

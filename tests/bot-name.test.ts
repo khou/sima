@@ -110,7 +110,7 @@ test("update sets the name and live line on an existing owned workstream", async
   const card = await cardHtml();
   expect(card).toContain('<span class="bot-name">&lt;b&gt;&amp;&quot;x</span>');
   expect(card).toContain('aria-hidden="true">&lt;</span>');
-  expect(card).toContain('<p class="live-line">New line</p>');
+  expect(card).toContain('<div class="live-line">New line</div>');
   expect(card).not.toContain('<b>&"x');
   expect(card).not.toContain("Creator:");
   const updated = await stored();

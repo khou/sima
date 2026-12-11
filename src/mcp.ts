@@ -233,6 +233,8 @@ export function mountMcp(
         );
       }
       const id = clean.pipe(z.uuid());
+      const markdown = "You can use Markdown links, bullet and numbered lists, line breaks, bold, italic, and inline code.";
+      const markdownSte = "Use ASD-STE100. " + markdown;
       tool(
         "start_workstream",
         "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project.",
@@ -247,17 +249,17 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project.",
+        "Update the live line with the current status of a workstream you own, only on a notable change. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project. " + markdown,
         {
           workstream_id: id,
           name: required(100).optional(),
           project: required(40).optional().describe("Optional short project name, so cards show their project."),
           line: z
             .string()
-            .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
-            .transform((s) => s.trim())
+            .refine((s) => !/[\0\u2028\u2029]/.test(s))
+            .transform((s) => s.replace(/\r\n?/g, "\n").trim())
             .pipe(z.string().min(1).max(280))
-            .describe("Use ASD-STE100."),
+            .describe(markdownSte),
         },
         async (db, a) =>
           (
@@ -319,11 +321,11 @@ export function mountMcp(
       }
       tool(
         "set_status",
-        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question.",
+        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question. " + markdown,
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]).describe(statusMeanings),
-          need: required(1000).optional().describe("Use ASD-STE100."),
+          need: required(1000).optional().describe(markdownSte),
         },
         async (db, a) => {
           if (a.status === "input") {
@@ -367,12 +369,12 @@ export function mountMcp(
       );
       tool(
         "ask",
-        "Ask the board owner a question on a workstream. This moves the card to input (Needs your input). A human answer moves the card back to progress (In progress). Use set_status input with a need text when you only need the owner to act.",
+        "Ask the board owner a question on a workstream. This moves the card to input (Needs your input). A human answer moves the card back to progress (In progress). Use set_status input with a need text when you only need the owner to act. " + markdown,
         {
           workstream_id: id,
-          question: required(1000).describe("Use ASD-STE100."),
+          question: required(1000).describe(markdownSte),
           options: z.array(required(200)).max(10),
-          context: clean.pipe(z.string().max(2000)),
+          context: clean.pipe(z.string().max(2000)).describe(markdown),
         },
         ask,
       );

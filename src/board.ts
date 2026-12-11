@@ -7,6 +7,7 @@ import type { BoardEvents } from "./events.js";
 import { tx, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
+import { renderMarkdown } from "./markdown.js";
 import { boardCss } from "./board-style.js";
 import { boardThemeCss, boardThemeSettings, boardThemeVersion, readBoardTheme } from "./board-theme.js";
 import { icons } from "./assets.js";
@@ -213,13 +214,13 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                           '<button class="context-button" aria-label="Request context" title="Request context">' + contextIcon + '</button>')) +
                       '</div>' +
                       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
-                      (c.live_line ? '<p class="live-line">' + e(c.live_line) + "</p>" : "") +
+                      (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
                       (c.question_id
-                        ? '<p class="question">' +
-                          e(c.question) +
-                          '</p><p class="question-context">' +
-                          e(c.context) +
-                          "</p>" +
+                        ? '<div class="question">' +
+                          renderMarkdown(c.question) +
+                          '</div><div class="question-context">' +
+                          renderMarkdown(c.context ?? "") +
+                          "</div>" +
                           form(
                             "/api/questions/" + c.question_id + "/answer",
                             c.options

@@ -148,6 +148,34 @@ test("invalid status and oversized tool arguments are rejected without changing 
   });
 });
 
+test("stores multiline updates and renders Markdown in card subtext", async () => {
+  const h = await f.human(58);
+  const { client: c } = await f.bot(h);
+  const { result: { id } } = await call(c, "start_workstream", { subject: "Rich card" });
+  const line = "[Build](https://example.com/build)\n- Built\n- Tested";
+  const asked = {
+    ...question(id),
+    question: "[Review](https://example.com/review)\n1. Read\n2. Reply",
+    context: "Read **the notes**.\n\n- Check the logs",
+  };
+  expect((await call(c, "update", {
+    workstream_id: id,
+    line: line.replace("\n", "\r\n").replace("\n- Tested", "\r- Tested"),
+  })).result.id).toBe(id);
+  expect((await f.pool.query("SELECT live_line FROM cards WHERE id=$1", [id])).rows[0].live_line).toBe(line);
+  for (const invalid of ["a\u2028b", "a\u2029b", "a\0b"]) {
+    expect((await c.callTool({ name: "update", arguments: { workstream_id: id, line: invalid } })).isError).toBe(true);
+  }
+  await call(c, "ask", asked);
+  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  expect(html).toContain('<div class="live-line"><a href="https://example.com/build" target="_blank" rel="noopener noreferrer">Build</a><ul><li>Built</li><li>Tested</li></ul></div>');
+  expect(html).toContain('<div class="question"><a href="https://example.com/review" target="_blank" rel="noopener noreferrer">Review</a><ol><li>Read</li><li>Reply</li></ol></div>');
+  expect(html).toContain('<div class="question-context"><p>Read <strong>the notes</strong>.</p><ul><li>Check the logs</li></ul></div>');
+  expect((await f.board(h)).cards.find((card: { id: string }) => card.id === id)).toMatchObject({
+    live_line: line, question: asked.question, context: asked.context,
+  });
+});
+
 test("board lists newest activity first", async () => {
   const h = await f.human(23),
     { client: c } = await f.bot(h);
@@ -261,9 +289,19 @@ test("STE rule reaches the rules, the setup text and the update tool description
   expect(setup).toContain(steRule);
   const { tools } = await c.listTools();
   expect(tools.find((tool) => tool.name === "update")?.description).toContain(steRule);
+  const markdown = "You can use Markdown links, bullet and numbered lists, line breaks, bold, italic, and inline code.";
+  for (const [name, fields] of [["update", ["line"]], ["set_status", ["need"]], ["ask", ["question", "context"]]] as const) {
+    const tool = tools.find((entry) => entry.name === name);
+    expect(tool?.description).toContain(markdown);
+    for (const field of fields) {
+      expect(tool?.inputSchema.properties?.[field]).toMatchObject({
+        description: field === "context" ? markdown : "Use ASD-STE100. " + markdown,
+      });
+    }
+  }
   const described = tools.flatMap((tool) =>
     Object.entries(tool.inputSchema.properties ?? {})
-      .filter(([, schema]) => (schema as { description?: string }).description === "Use ASD-STE100.")
+      .filter(([, schema]) => (schema as { description?: string }).description?.startsWith("Use ASD-STE100."))
       .map(([parameter]) => `${tool.name}.${parameter}`),
   );
   expect(described.sort()).toEqual([
@@ -325,7 +363,7 @@ test("replaces open questions, prevents status changes, and closes removed bot c
     (
       await c.callTool({
         name: "update",
-        arguments: { workstream_id: id, line: "a\nb" },
+        arguments: { workstream_id: id, line: "a\u2028b" },
       })
     ).isError,
   ).toBe(true);
