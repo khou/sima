@@ -203,15 +203,15 @@ test("only the owner bot sees requests and can add context", async () => {
 test("context requests are scoped by card owner name on a shared connection", async () => {
   const h = await f.human(212);
   const { client } = await f.bot(h, "Shared connection");
-  const scout = (await call(client, "start_workstream", { subject: "Scout work", name: "Scout" })).result.id;
-  const engineering = (await call(client, "start_workstream", { subject: "Engineering work", name: "FD Engineering" })).result.id;
-  for (const id of [scout, engineering]) {
+  const sales = (await call(client, "start_workstream", { subject: "Sales work", name: "Sales" })).result.id;
+  const engineering = (await call(client, "start_workstream", { subject: "Engineering work", name: "Engineer" })).result.id;
+  for (const id of [sales, engineering]) {
     expect((await f.api(h, requestPath(id))).status).toBe(200);
   }
-  expect(await call(client, "check_answers", { name: "Scout" })).toMatchObject({
-    context_requests: [{ workstream_id: scout, subject: "Scout work" }], hint,
+  expect(await call(client, "check_answers", { name: "Sales" })).toMatchObject({
+    context_requests: [{ workstream_id: sales, subject: "Sales work" }], hint,
   });
-  expect(await call(client, "check_answers", { name: "FD Engineering" })).toMatchObject({
+  expect(await call(client, "check_answers", { name: "Engineer" })).toMatchObject({
     context_requests: [{ workstream_id: engineering, subject: "Engineering work" }], hint,
   });
   const noName = await call(client, "check_answers");
@@ -225,25 +225,25 @@ test("context requests are scoped by card owner name on a shared connection", as
       context_requests: [{ workstream_id: unnamed, subject: "Unnamed work" }], hint,
     });
   }
-  expect((await call(client, "check_answers", { name: "Scout" })).context_requests).toEqual([
-    { workstream_id: scout, subject: "Scout work" },
+  expect((await call(client, "check_answers", { name: "Sales" })).context_requests).toEqual([
+    { workstream_id: sales, subject: "Sales work" },
   ]);
 });
 
 test("add_context preserves the named owner and its answers on a shared connection", async () => {
   const h = await f.human(213);
   const { client } = await f.bot(h, "Shared connection");
-  const workstream_id = (await call(client, "start_workstream", { subject: "Work", name: "Scout" })).result.id;
+  const workstream_id = (await call(client, "start_workstream", { subject: "Work", name: "Sales" })).result.id;
   const id = (await call(client, "ask", question(workstream_id))).result.id;
-  expect((await f.api(h, "/questions/" + id + "/answer", { answer: "Scout answer" })).status).toBe(200);
+  expect((await f.api(h, "/questions/" + id + "/answer", { answer: "Sales answer" })).status).toBe(200);
 
-  expect(await call(client, "add_context", { workstream_id, name: "FD Engineering", text: "Explanation" })).toMatchObject({
+  expect(await call(client, "add_context", { workstream_id, name: "Engineer", text: "Explanation" })).toMatchObject({
     result: { id: workstream_id }, unread_answers: [],
   });
-  expect(await stored(workstream_id)).toMatchObject({ bot_name: "Scout", creator_name: "Scout" });
-  expect((await call(client, "check_answers", { name: "FD Engineering" })).unread_answers).toEqual([]);
-  expect((await call(client, "check_answers", { name: "Scout" })).unread_answers).toEqual([
-    expect.objectContaining({ id, card_id: workstream_id, answer: "Scout answer" }),
+  expect(await stored(workstream_id)).toMatchObject({ bot_name: "Sales", creator_name: "Sales" });
+  expect((await call(client, "check_answers", { name: "Engineer" })).unread_answers).toEqual([]);
+  expect((await call(client, "check_answers", { name: "Sales" })).unread_answers).toEqual([
+    expect.objectContaining({ id, card_id: workstream_id, answer: "Sales answer" }),
   ]);
 });
 

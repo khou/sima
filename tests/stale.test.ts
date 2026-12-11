@@ -31,16 +31,16 @@ function cardHtml(html: string, subject: string) {
 
 test("only progress cards at least 30 minutes old are stale", async () => {
   const h = await f.human(920);
-  const { client } = await f.bot(h, "Scout");
-  const fresh = await start(client, "Fresh", "Scout");
-  const edge = await start(client, "At threshold", "Scout");
-  const old = await start(client, "Old", "Scout");
+  const { client } = await f.bot(h, "Sales");
+  const fresh = await start(client, "Fresh", "Sales");
+  const edge = await start(client, "At threshold", "Sales");
+  const old = await start(client, "Old", "Sales");
   await age(fresh, "29 minutes 50 seconds");
   const threshold = await age(edge, "30 minutes");
   const stale = await age(old, "31 minutes");
 
   for (const status of ["input", "review", "done", "todo"]) {
-    const id = await start(client, status, "Scout");
+    const id = await start(client, status, "Sales");
     await f.pool.query("UPDATE cards SET status=$2 WHERE id=$1", [id, status]);
     await age(id, "45 minutes");
   }
@@ -56,7 +56,7 @@ test("only progress cards at least 30 minutes old are stale", async () => {
   }
   expect(html).not.toContain("<h3>todo</h3>");
 
-  const data = await call(client, "check_answers", { name: "Scout" });
+  const data = await call(client, "check_answers", { name: "Sales" });
   expect(data.stale_cards).toEqual([stale, threshold]);
   expect(data.stale_hint).toBe(hint);
   expect(data.rules).toContain(rule);
@@ -67,18 +67,18 @@ test("only progress cards at least 30 minutes old are stale", async () => {
 
 test("updates, status changes and human answers reset staleness", async () => {
   const h = await f.human(921);
-  const { client } = await f.bot(h, "Scout");
-  const id = await start(client, "Work", "Scout");
+  const { client } = await f.bot(h, "Sales");
+  const id = await start(client, "Work", "Sales");
   async function checkStale(expected: boolean) {
     expect(cardHtml(await boardHtml(h), "Work").includes("stale-mark")).toBe(expected);
-    const data = await call(client, "check_answers", { name: "Scout" });
+    const data = await call(client, "check_answers", { name: "Sales" });
     expect(data.stale_cards).toHaveLength(expected ? 1 : 0);
     if (!expected) expect(data).not.toHaveProperty("stale_hint");
   }
 
   await age(id, "45 minutes");
   await checkStale(true);
-  await call(client, "update", { workstream_id: id, name: "Scout", line: "Working" });
+  await call(client, "update", { workstream_id: id, name: "Sales", line: "Working" });
   await checkStale(false);
   await f.pool.query("UPDATE cards SET updated_at=now()-interval '45 minutes',live_line_at=now()-interval '45 minutes' WHERE id=$1", [id]);
   await checkStale(true);
@@ -98,19 +98,19 @@ test("updates, status changes and human answers reset staleness", async () => {
 test("named stale cards are isolated by owner, connection and workspace", async () => {
   const h = await f.human(922);
   const { client } = await f.bot(h, "Shared connection");
-  const scout = await age(await start(client, "Scout work", "Scout"), "45 minutes");
-  const engineering = await age(await start(client, "Engineering work", "FD Engineering"), "32 minutes");
+  const sales = await age(await start(client, "Sales work", "Sales"), "45 minutes");
+  const engineering = await age(await start(client, "Engineering work", "Engineer"), "32 minutes");
   const legacy = await age(await start(client, "Legacy work"), "45 minutes");
   const other = await f.bot(h, "Other connection");
   const foreign = await f.bot(await f.human(923), "Shared connection");
 
   for (const [bot, name, cards] of [
-    [client, "Scout", [scout]],
-    [client, "FD Engineering", [engineering]],
+    [client, "Sales", [sales]],
+    [client, "Engineer", [engineering]],
     [client, "Shared connection", [legacy]],
-    [client, "scout", []],
-    [other.client, "Scout", []],
-    [foreign.client, "Scout", []],
+    [client, "sales", []],
+    [other.client, "Sales", []],
+    [foreign.client, "Sales", []],
   ] as const) {
     const data = await call(bot, "check_answers", { name });
     expect(data.stale_cards).toEqual(cards);
@@ -121,13 +121,13 @@ test("named stale cards are isolated by owner, connection and workspace", async 
   expect(unnamed).not.toHaveProperty("stale_cards");
   expect(unnamed).not.toHaveProperty("stale_hint");
 
-  const work = await start(client, "New work", "Scout");
+  const work = await start(client, "New work", "Sales");
   for (const [tool, args] of [
-    ["start_workstream", { subject: "More work", name: "Scout" }],
-    ["update", { workstream_id: work, name: "Scout", line: "Working" }],
+    ["start_workstream", { subject: "More work", name: "Sales" }],
+    ["update", { workstream_id: work, name: "Sales", line: "Working" }],
     ["set_status", { workstream_id: work, status: "review" }],
     ["ask", question(work)],
-    ["set_avatar", { name: "Scout", image_base64: testPng().toString("base64") }],
+    ["set_avatar", { name: "Sales", image_base64: testPng().toString("base64") }],
   ] as const) {
     const data = await call(client, tool, args);
     expect(data.error).toBeUndefined();

@@ -20,17 +20,17 @@ test("a named workstream shows the bot name instead of the client name", async (
   const { client } = await f.bot(h, "Cursor");
   const { result } = await call(client, "start_workstream", {
     subject: "Named work",
-    name: "Director of Engineering",
+    name: "Engineer",
   });
   const html = await boardHtml(h);
   const card = html.match(/<article><div class="card-heading"><h3>Named work<\/h3>.*?<\/article>/s)?.[0];
-  expect(card).toContain('<span class="bot-name">Director of Engineering</span>');
-  expect(card).toContain('aria-hidden="true">D</span>');
+  expect(card).toContain('<span class="bot-name">Engineer</span>');
+  expect(card).toContain('aria-hidden="true">E</span>');
   expect(card).not.toContain("Cursor");
   expect(card).not.toContain("Creator:");
   expect(html).toContain('<span class="bot-name">Cursor</span>');
   expect((await f.pool.query("SELECT bot_name FROM cards WHERE id=$1", [result.id])).rows[0])
-    .toEqual({ bot_name: "Director of Engineering" });
+    .toEqual({ bot_name: "Engineer" });
 });
 
 test("the board escapes the bot name and avatar letter", async () => {
