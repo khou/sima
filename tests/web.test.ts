@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { avatarClass } from "../src/board.js";
 import { expect, test } from "vitest";
@@ -30,11 +30,12 @@ test("landing demo uses versioned media, immutable caching and byte ranges", asy
   expect(markup).not.toMatch(/\sautoplay\b|\scontrols\b/);
   expect(landing.headers.get("content-security-policy")).toContain("media-src 'self'");
 
-  for (const [file, extension, type, attribute, length] of [
-    ["sima-demo.mp4", ".mp4", "video/mp4", "src", 1050670],
-    ["poster.jpg", ".jpg", "image/jpeg", "poster", 19495],
+  for (const [file, extension, type, attribute] of [
+    ["sima-demo.mp4", ".mp4", "video/mp4", "src"],
+    ["poster.jpg", ".jpg", "image/jpeg", "poster"],
   ] as const) {
     const bytes = await readFile("assets/" + file);
+    const length = bytes.length;
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
     const path = "/media/sima-demo-" + hash + extension;
     expect(markup).toContain(attribute + '="' + path + '"');
@@ -62,6 +63,22 @@ test("landing demo uses versioned media, immutable caching and byte ranges", asy
   }
   expect((await f.req("/media/unknown.mp4")).status).toBe(404);
   expect((await f.req("/media/sima-demo.mp4")).status).toBe(404);
+});
+
+test("landing demo does not cache a 500 when the video file goes missing", async () => {
+  const hash = createHash("sha256").update(await readFile("assets/sima-demo.mp4")).digest("hex").slice(0, 8);
+  const path = "/media/sima-demo-" + hash + ".mp4";
+  await rename("assets/sima-demo.mp4", "assets/sima-demo.mp4.hidden");
+  try {
+    const missing = await f.req(path);
+    expect(missing.status).toBe(500);
+    expect(missing.headers.get("cache-control")).toBe("no-store");
+  } finally {
+    await rename("assets/sima-demo.mp4.hidden", "assets/sima-demo.mp4");
+  }
+  const restored = await f.req(path);
+  expect(restored.status).toBe(200);
+  expect(restored.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 });
 
 test("landing preview shows five distinct bots and four stages without interactive controls", async () => {

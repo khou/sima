@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import type { Express, NextFunction, Request, Response } from "express";
 
 function media(file: string, type: string) {
-  const path = ["../assets/", "../../../assets/"].map(dir => fileURLToPath(new URL(dir + file, import.meta.url))).find(existsSync)!;
+  // ../assets/ is the production layout (dist/); ../../../assets/ is the e2e and browser test layout (dist/e2e/src, dist/browser/src).
+  const path = ["../assets/", "../../../assets/"].map(dir => fileURLToPath(new URL(dir + file, import.meta.url))).find(existsSync);
+  if (!path) throw new Error("Missing asset " + file + " (Dockerfile COPY?)");
   const hash = createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 8);
   return { path, url: "/media/sima-demo-" + hash + extname(file), type };
 }
@@ -34,15 +36,16 @@ const demoVideoJs = `(() => {
 
 export function mountDemoVideo(app: Express) {
   for (const asset of [demoVideo, demoPoster]) {
-    app.get(asset.url, (_req, res) =>
-      res.set("Cache-Control", "public, max-age=31536000, immutable")
-        .type(asset.type).sendFile(asset.path),
-    );
+    app.get(asset.url, (_req, res) => {
+      // The global no-store would stop send from setting this, and setting it here would also cache errors.
+      res.removeHeader("Cache-Control");
+      res.type(asset.type).sendFile(asset.path, { maxAge: "1y", immutable: true });
+    });
   }
   app.use([demoVideo.url, demoPoster.url],
     (err: { status?: number }, _req: Request, res: Response, next: NextFunction) => {
-      if (err.status === 416 || err.status === 412)
-        res.set("Cache-Control", "no-store").status(err.status).end();
+      res.set("Cache-Control", "no-store");
+      if (err.status === 416 || err.status === 412) res.status(err.status).end();
       else next(err);
     });
   app.get("/demo-video.js", (_req, res) => res.type("js").send(demoVideoJs));
