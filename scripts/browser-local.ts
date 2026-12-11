@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
+import { testPng } from "../tests/png-fixture.js";
 
 class CheckError extends Error {}
 function check(condition: unknown, message: string): asserts condition {
@@ -365,6 +366,22 @@ async function main() {
     await page.waitForURL(base + "/");
     const data = await call("check_answers");
     check(data.unread_answers.some(a => a.id === questionId && a.answer === "Yes"), "Missing answer");
+  });
+  await step("Chrome refreshes bot icon and card border without CSP errors", async () => {
+    await page.reload();
+    const card = page.locator("article").filter({ hasText: "Chrome smoke test" });
+    const before = await card.evaluate(el => getComputedStyle(el).borderLeftColor);
+    await call("set_avatar", { name: "SIMA local e2e bot", image_base64: testPng().toString("base64") });
+    // The board's 15-second refresh reloads the external no-store stylesheet.
+    await page.waitForFunction(() => {
+      const image = document.querySelector<HTMLImageElement>(".card-footer .avatar-img");
+      const connected = document.querySelector<HTMLImageElement>(".board-panel .avatar-img");
+      return image && image.naturalWidth > 0 && connected && connected.naturalWidth > 0;
+    }, undefined, { timeout: 25000 });
+    check(await card.evaluate(el => getComputedStyle(el).borderLeftColor) === "rgb(32, 80, 144)", "Missing bot border color");
+    check(before !== "rgb(32, 80, 144)", "Expected a changed border color");
+    check(await page.locator(".board-panel .avatar-img").evaluate((img: HTMLImageElement) => img.naturalWidth > 0), "Connected bot image not loaded");
+    check(boardErrors === 0, "Signed-in board console or CSP errors");
   });
   await step("Chrome rejects foreign-origin form submissions", async () => {
     const before = await page.request.get(base + "/api/board");

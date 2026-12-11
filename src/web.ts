@@ -15,7 +15,9 @@ export const escape = (s: unknown) =>
 export const page = (body: string, landing: boolean | "board" = false) =>
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width' +
   (landing ? ", initial-scale=1" : "") +
-  '"><title>sima</title><link rel="stylesheet" href="/style.css"><body' +
+  '"><title>sima</title><link rel="stylesheet" href="/style.css">' +
+  (landing === "board" ? '<link rel="stylesheet" href="/avatar-colors.css">' : "") +
+  "<body" +
   (landing === "board" ? ' class="board"' : landing ? ' class="landing"' : "") +
   ">" +
   body +

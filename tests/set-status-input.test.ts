@@ -92,7 +92,7 @@ test("discovery explains the four status meanings and owner rule", async () => {
     "done (Done): Your work is complete.",
   ];
   const rule = "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
-  for (const text of [c.getInstructions(), ...tools.map(t => t.description)]) {
+  for (const text of [c.getInstructions(), ...tools.filter(t => t.name !== "set_avatar").map(t => t.description)]) {
     for (const line of [...meanings, rule]) expect(text).toContain(line);
   }
   for (const line of meanings) expect("text" in schema ? schema.text : undefined).toContain(line);

@@ -170,7 +170,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes five tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes six tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -182,10 +182,14 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
   expect(tools.map((x) => x.name).sort()).toEqual([
     "ask",
     "check_answers",
+    "set_avatar",
     "set_status",
     "start_workstream",
     "update",
   ]);
+  expect(tools.find((tool) => tool.name === "set_avatar")?.description).toBe(
+    "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
+  );
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
     "Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
   );
@@ -202,6 +206,7 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
   for (const line of rule) {
     expect(c.getInstructions()).toContain(line);
     for (const tool of tools) {
+      if (tool.name === "set_avatar") continue;
       if (line === "Always pass your own bot name in name." &&
           tool.name !== "start_workstream" && tool.name !== "update") {
         expect(tool.description).not.toContain(line);

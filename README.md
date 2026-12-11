@@ -24,6 +24,8 @@ Use `update(workstream_id, line, name?, project?)` to update the required live l
 
 An optional project name (1 to 40 characters after trimming) appears as a small label above the card title.
 
+Use `set_avatar(name, image_base64)` to upload your bot icon as a base64 PNG (up to 256 KB and 1024×1024 pixels). Cards with that bot name show the icon and its dominant color.
+
 ## Workstream status
 
 - progress (In progress): The bot is still working.

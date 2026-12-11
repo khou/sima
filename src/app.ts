@@ -21,7 +21,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
       res.set("Strict-Transport-Security", "max-age=31536000");
     res.set({
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "X-Frame-Options": "DENY",
       "Cache-Control": "no-store",
       "Referrer-Policy": "same-origin",
@@ -52,9 +52,11 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
   });
   app.get("/consent.css", (_req, res) => res.type("css").send(consentCss));
   app.post("/token", tokenLogging);
+  const json = express.json({ limit: "64kb" });
+  const mcpJson = express.json({ limit: "512kb" });
   app.use(
     cookieParser(),
-    express.json({ limit: "64kb" }),
+    (req, res, next) => (req.path === "/mcp" ? mcpJson : json)(req, res, next),
     express.urlencoded({ extended: false, limit: "64kb" }),
   );
   app.use((req, res, next) => {

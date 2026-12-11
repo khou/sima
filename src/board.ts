@@ -6,6 +6,7 @@ import { setup, required } from "./mcp.js";
 import type { BoardEvents } from "./events.js";
 import { tx, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
+import { avatarHash, avatarColor } from "./avatar.js";
 import { icons } from "./assets.js";
 import { logFailure } from "./log.js";
 
@@ -23,9 +24,9 @@ export function avatarClass(name: string): string {
   return "avatar-" + (hash % 8);
 }
 
-function botBadge(name: string | null): string {
+function botBadge(name: string | null, hash?: string | null): string {
   return '<span class="bot-badge">' +
-    (name ? '<span class="avatar ' + avatarClass(name) + '" aria-hidden="true">' +
+    (name && hash && avatarHash.test(hash) ? '<img class="avatar-img" src="/avatars/' + hash + '.png" alt="' + e(name) + '">' : name ? '<span class="avatar ' + avatarClass(name) + '" aria-hidden="true">' +
       e(Array.from(name)[0].toUpperCase()) + '</span>' : '') +
     '<span class="bot-name">' + e(name ?? "Unclaimed") + '</span></span>';
 }
@@ -36,13 +37,13 @@ const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width=
 async function board(pool: pg.Pool, w: string) {
   const cards = (
     await pool.query(
-      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
+      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,a.sha256 AS avatar_hash,a.color AS avatar_color,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
       [w],
     )
   ).rows;
   const bots = (
     await pool.query(
-      "SELECT id,name FROM bots WHERE workspace_id=$1 AND NOT removed ORDER BY name",
+      "SELECT b.id,b.name,a.sha256 AS avatar_hash,a.color AS avatar_color FROM bots b LEFT JOIN bot_avatars a ON a.workspace_id=b.workspace_id AND a.bot_name=b.name WHERE b.workspace_id=$1 AND NOT b.removed ORDER BY b.name",
       [w],
     )
   ).rows;
@@ -59,6 +60,29 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         .send(bytes),
     );
   }
+  app.get("/avatars/:hash.png", async (req, res) => {
+    if (!avatarHash.test(req.params.hash)) { res.sendStatus(404); return; }
+    const s = await session(pool, req, config);
+    if (!s) { res.sendStatus(401); return; }
+    const row = (await pool.query(
+      "SELECT png FROM bot_avatars WHERE workspace_id=$1 AND sha256=$2 LIMIT 1",
+      [s.workspace_id, req.params.hash],
+    )).rows[0];
+    if (!row) { res.sendStatus(404); return; }
+    res.set("Cache-Control", "private, max-age=31536000, immutable").type("png").send(row.png);
+  });
+  app.get("/avatar-colors.css", async (req, res) => {
+    const s = await session(pool, req, config);
+    if (!s) { res.sendStatus(401); return; }
+    const { rows } = await pool.query(
+      "SELECT DISTINCT color FROM bot_avatars WHERE workspace_id=$1 ORDER BY color",
+      [s.workspace_id],
+    );
+    // Global no-store makes the stylesheet refresh with the board’s page reload.
+    res.type("css").send(rows.filter(r => avatarColor.test(r.color)).map(r =>
+      ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + "}"
+    ).join("\n"));
+  });
   app.get("/", async (req, res) => {
     const s = await session(pool, req, config);
     if (!s) {
@@ -128,7 +152,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                 ' <span class="count' + (stageCards.length ? ' count-active' : '') + '">' + stageCards.length + "</span></h2>" +
                 (stageCards.length ? stageCards.map(
                     (c) =>
-                      "<article>" +
+                      (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
                       (c.project ? '<p class="card-project">' + e(c.project) + "</p>" : "") +
                       "<h3>" +
                       e(c.subject) +
@@ -158,7 +182,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                             '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
-                      '<div class="card-footer">' + botBadge(c.bot_name) +
+                      '<div class="card-footer">' + botBadge(c.bot_name, c.avatar_hash) +
                       '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
                       (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
                       "</article>",
@@ -171,7 +195,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           (bots.length ? "" : "<p>No apps connected yet.</p>") +
           bots
             .map((b) =>
-              form("/api/bots/" + b.id, botBadge(b.name) + " <button>Remove</button>"),
+              form("/api/bots/" + b.id, botBadge(b.name, b.avatar_hash) + " <button>Remove</button>"),
             )
             .join("") +
           `</div><div class="board-panel"><h2>Bot setup</h2>
@@ -394,7 +418,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         .board .count { margin-left: auto; font-size: 12px; font-weight: 650; color: var(--muted); background: #252832; border-radius: 999px; padding: 0 8px; }
         .board .column-input .count-active { background: var(--stage); color: #251408; }
         .board .column-empty { margin: 0; padding: 24px 12px; border: 1px dashed #3c414b; border-radius: 12px; color: var(--muted); text-align: center; font-size: 13px; }
-        .board article { background: #1b1d23; border: 1px solid #353941; border-left: 3px solid var(--stage); border-radius: 12px; padding: 12px; margin: 0 0 8px; font-size: 14px; }
+        .board :where(article) { background: #1b1d23; border: 1px solid #353941; border-left: 3px solid var(--stage); border-radius: 12px; padding: 12px; margin: 0 0 8px; font-size: 14px; }
         .board article:last-child { margin-bottom: 0; }
         .board article:hover { background: #242730; }
         .board .card-project { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
@@ -407,6 +431,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         .board .age { font-size: inherit; white-space: nowrap; }
         .board .creator { display: block; margin-top: 4px; }
         .board .avatar { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%; color: #fafafa; font-size: 12px; font-weight: 700; }
+        .board .avatar-img { flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
         .board .avatar-0 { background: #48577b; }
         .board .avatar-1 { background: #79506a; }
         .board .avatar-2 { background: #36665e; }
@@ -430,7 +455,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         .board .board-panel p { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
         .board .board-panel form { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #30333b; }
         .board .board-panel form:last-child { border-bottom: 0; }
-        .board .board-panel .avatar { flex-basis: 32px; width: 32px; height: 32px; font-size: 14px; }
+        .board .board-panel :is(.avatar, .avatar-img) { flex-basis: 32px; width: 32px; height: 32px; font-size: 14px; }
         .board .setup-block { position: relative; margin-top: 12px; }
         .board .setup-block pre { margin: 0; padding: 12px 48px 12px 12px; border: 1px solid #3c414b; border-radius: 12px; background: #0b0b0c; font: 13px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; overflow-x: auto; }
         .board .setup-url { white-space: normal; overflow-wrap: anywhere; }

@@ -9,6 +9,7 @@ import type { Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
+import { parseAvatar } from "./avatar.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
@@ -125,7 +126,7 @@ export function mountMcp(
       ) {
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
-          { description: description + " " + (name === "start_workstream" || name === "update" ? rules : rulesWithoutName), inputSchema: input },
+          { description: name === "set_avatar" ? description : description + " " + (name === "start_workstream" || name === "update" ? rules : rulesWithoutName), inputSchema: input },
           async (args) => {
             const result = await tx(pool, async (db) => {
               await db.query(
@@ -169,7 +170,18 @@ export function mountMcp(
                 "UPDATE questions SET delivered_at=CASE WHEN sent_call IS NOT NULL AND sent_call<>$3 THEN now() ELSE delivered_at END,sent_call=$3 WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND delivered_at IS NULL",
                 [w, b, callId],
               );
+              const callerName = name === "check_answers" ? args.name : undefined;
+              const avatarMissing = callerName !== undefined && !(
+                await db.query(
+                  "SELECT 1 FROM bot_avatars WHERE workspace_id=$1 AND bot_name=$2",
+                  [w, callerName],
+                )
+              ).rowCount;
               return {
+                ...(avatarMissing ? {
+                  avatar_missing: true,
+                  avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image.",
+                } : {}),
                 result: data,
                 unread_answers: answers,
               };
@@ -331,9 +343,27 @@ export function mountMcp(
         ask,
       );
       tool(
+        "set_avatar",
+        "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
+        { name: required(100), image_base64: z.string() },
+        async (db, a) => {
+          const avatar = parseAvatar(a.image_base64);
+          if (typeof avatar === "string") return avatar;
+          const same = await db.query(
+            "UPDATE bot_avatars SET updated_at=now() WHERE workspace_id=$1 AND bot_name=$2 AND sha256=$3",
+            [w, a.name, avatar.sha256],
+          );
+          if (!same.rowCount) await db.query(
+            "INSERT INTO bot_avatars(workspace_id,bot_name,png,sha256,color) VALUES($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,bot_name) DO UPDATE SET png=excluded.png,sha256=excluded.sha256,color=excluded.color,updated_at=now()",
+            [w, a.name, avatar.png, avatar.sha256, avatar.color],
+          );
+          return { message: "Avatar saved" };
+        },
+      );
+      tool(
         "check_answers",
         "Read unread human answers. Call at the start of each turn.",
-        {},
+        { name: required(100).optional() },
         async () => null,
       );
       const transport = new StreamableHTTPServerTransport({
