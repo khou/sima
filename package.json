@@ -30,6 +30,7 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
+  "license": "MIT",
   "private": true,
   "engines": {
     "node": "24.x"

@@ -108,4 +108,4 @@ The UI embeds the Inter variable font (SIL OFL 1.1, license in `assets/inter-OFL
 
 ## License
 
-Not chosen yet.
+MIT. See [LICENSE](LICENSE). The bundled Inter font is under the SIL OFL 1.1 (`assets/inter-OFL.txt`).
