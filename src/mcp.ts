@@ -6,6 +6,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import express, { type Express } from "express";
+import { rateLimit } from "express-rate-limit";
 import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
@@ -50,6 +51,8 @@ export function mountMcp(
 ) {
   const resource = new URL(url + "/mcp");
   const pending = new Map<string, Promise<void>>();
+  const inflightByBot = new Map<string, number>();
+  let inflightTotal = 0;
   app.all(
     "/mcp",
     (req, res, next) => {
@@ -78,6 +81,33 @@ export function mountMcp(
       resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
       expectedResource: resource,
     })(req, res, next),
+    rateLimit({
+      windowMs: 60_000,
+      limit: limits.mcpRequestsPerBotPerMinute,
+      keyGenerator: (req) => req.auth!.extra!.bot_id as string,
+      standardHeaders: true,
+      legacyHeaders: false,
+      handler: (_req, res) => res.sendStatus(429),
+    }),
+    (req, res, next) => {
+      if (req.method !== "POST") return next();
+      if (res.destroyed) return;
+      const bot = req.auth!.extra!.bot_id as string;
+      const count = inflightByBot.get(bot) ?? 0;
+      if (count >= limits.mcpInflightPerBot || inflightTotal >= limits.mcpInflightTotal) {
+        res.set("Retry-After", "1").sendStatus(429);
+        return;
+      }
+      inflightByBot.set(bot, count + 1);
+      inflightTotal++;
+      res.on("close", () => {
+        const remaining = inflightByBot.get(bot)! - 1;
+        if (remaining === 0) inflightByBot.delete(bot);
+        else inflightByBot.set(bot, remaining);
+        inflightTotal--;
+      });
+      next();
+    },
     express.json({ limit: "512kb" }),
     async (req, res) => {
       const {
@@ -397,10 +427,18 @@ export function mountMcp(
             "UPDATE bot_avatars SET updated_at=now() WHERE workspace_id=$1 AND bot_name=$2 AND sha256=$3",
             [w, a.name, avatar.sha256],
           );
-          if (!same.rowCount) await db.query(
-            "INSERT INTO bot_avatars(workspace_id,bot_name,png,sha256,color) VALUES($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,bot_name) DO UPDATE SET png=excluded.png,sha256=excluded.sha256,color=excluded.color,updated_at=now()",
-            [w, a.name, avatar.png, avatar.sha256, avatar.color],
-          );
+          if (!same.rowCount) {
+            const { rows: [capacity] } = await db.query(
+              "SELECT count(*)::int AS count, bool_or(bot_name=$2) AS existing FROM bot_avatars WHERE workspace_id=$1",
+              [w, a.name],
+            );
+            if (!capacity.existing && capacity.count >= limits.avatarsPerWorkspace)
+              return `Avatar limit reached (${limits.avatarsPerWorkspace} per workspace)`;
+            await db.query(
+              "INSERT INTO bot_avatars(workspace_id,bot_name,png,sha256,color) VALUES($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,bot_name) DO UPDATE SET png=excluded.png,sha256=excluded.sha256,color=excluded.color,updated_at=now()",
+              [w, a.name, avatar.png, avatar.sha256, avatar.color],
+            );
+          }
           return { message: "Avatar saved" };
         },
       );
@@ -458,9 +496,24 @@ export function mountMcp(
       const previous = req.method === "POST" ? pending.get(b) : undefined;
       let release!: () => void;
       const own = new Promise<void>(resolve => { release = resolve; });
-      if (req.method === "POST") pending.set(b, own);
-      await previous;
+      // An aborted waiter can exit immediately, but its successor still waits
+      // for the running request.
+      const tail = previous ? previous.then(() => own) : own;
+      if (req.method === "POST") {
+        pending.set(b, tail);
+        void tail.then(() => {
+          if (pending.get(b) === tail) pending.delete(b);
+        });
+      }
       try {
+        if (previous && !res.destroyed) {
+          let onClose!: () => void;
+          const closed = new Promise<void>(resolve => { onClose = resolve; });
+          res.on("close", onClose);
+          await Promise.race([previous, closed]);
+          res.off("close", onClose);
+        }
+        if (res.destroyed) return;
         await server.connect(transport);
         await transport.handleRequest(req, res, req.body);
       } finally {
@@ -469,7 +522,6 @@ export function mountMcp(
           await server.close();
         } finally {
           release();
-          if (pending.get(b) === own) pending.delete(b);
         }
       }
     },

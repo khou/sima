@@ -69,6 +69,28 @@ test("rejects non-zlib IDAT data", () => {
   expect(parseAvatar(encode(testPng(0, 0, 0, { idat: Buffer.from("not zlib") })))).toBe("Invalid PNG data");
 });
 
+describe("workspace avatar limit", () => {
+  const f = fixture(undefined, { avatarsPerWorkspace: 2 });
+
+  test("refuses new names at the cap and still refreshes and replaces existing avatars", async () => {
+    const { client } = await f.bot(await f.human(811));
+    const png = testPng();
+    const upload = (name: string, image = png) =>
+      call(client, "set_avatar", { name, image_base64: encode(image) });
+
+    for (const name of ["First", "Second"])
+      expect((await upload(name)).result).toEqual({ message: "Avatar saved" });
+    expect((await upload("Third")).error).toBe("Avatar limit reached (2 per workspace)");
+    expect((await upload("First")).result).toEqual({ message: "Avatar saved" });
+    const replacement = testPng(160, 48, 80);
+    expect((await upload("First", replacement)).result).toEqual({ message: "Avatar saved" });
+    expect((await f.pool.query("SELECT bot_name,sha256 FROM bot_avatars ORDER BY bot_name")).rows).toEqual([
+      { bot_name: "First", sha256: digest(replacement) },
+      { bot_name: "Second", sha256: digest(png) },
+    ]);
+  });
+});
+
 describe("workspace avatars", () => {
   const f = fixture();
   test("check_answers name describes answer ownership and the avatar reminder", async () => {

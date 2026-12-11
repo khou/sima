@@ -1,0 +1,109 @@
+import { request } from "node:http";
+import { describe, expect, test, vi } from "vitest";
+import { fixture } from "./helpers.js";
+
+const ping = JSON.stringify({ jsonrpc: "2.0", method: "ping", id: 1 });
+const headers = (token: string) => ({
+  authorization: "Bearer " + token,
+  accept: "application/json, text/event-stream",
+  "content-type": "application/json",
+});
+
+async function accessToken(f: ReturnType<typeof fixture>, humanId: number) {
+  const human = await f.human(humanId);
+  const client = await f.register();
+  const response = await f.exchange(client, await f.code(client, human));
+  expect(response.status).toBe(200);
+  return (await response.json()).access_token as string;
+}
+
+function holdPost(base: string, token: string) {
+  const req = request(base + "/mcp", {
+    method: "POST",
+    headers: { ...headers(token), "content-length": Buffer.byteLength(ping) },
+  });
+  const status = new Promise<number | undefined>((resolve, reject) => {
+    req.on("response", res => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+  });
+  // Cleanup may destroy a request before the test awaits its response.
+  void status.catch(() => {});
+  req.flushHeaders();
+  return { req, status };
+}
+
+describe("MCP rate limit", () => {
+  const f = fixture(undefined, { mcpRequestsPerBotPerMinute: 5 });
+
+  test("counts all authenticated methods in a per-bot window", async () => {
+    const a = await accessToken(f, 901);
+    const b = await accessToken(f, 902);
+    expect((await f.req("/mcp", { method: "DELETE" })).status).toBe(401);
+    for (let i = 0; i < 5; i++) {
+      const response = i === 0
+        ? await f.req("/mcp", { method: "DELETE", headers: headers(a) })
+        : await f.req("/mcp", { method: "POST", headers: headers(a), body: ping });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("ratelimit-remaining")).toBe(String(4 - i));
+      expect(response.headers.has("x-ratelimit-limit")).toBe(false);
+      await response.text();
+    }
+    const limited = await f.req("/mcp", { method: "POST", headers: headers(a), body: "{" });
+    expect(limited.status).toBe(429);
+    expect(await limited.text()).toBe("Too Many Requests");
+    expect((await f.req("/mcp", { method: "POST", headers: headers(b), body: ping })).status).toBe(200);
+  });
+});
+
+describe("MCP in-flight limits", () => {
+  const f = fixture(undefined, { mcpInflightPerBot: 2, mcpInflightTotal: 3 });
+
+  test("caps POSTs per bot and across bots and releases finished and closed requests", async () => {
+    const a = await accessToken(f, 903);
+    const b = await accessToken(f, 904);
+    const c = await accessToken(f, 905);
+    const post = (token: string) => f.req("/mcp", { method: "POST", headers: headers(token), body: ping });
+    const expectStatus = async (token: string, status: number) => {
+      const response = await post(token);
+      await response.text();
+      expect(response.status).toBe(status);
+      if (status === 429) expect(response.headers.get("retry-after")).toBe("1");
+    };
+    const first = holdPost(f.base, a);
+    const second = holdPost(f.base, a);
+    try {
+      await vi.waitFor(() => expectStatus(a, 429));
+      await expectStatus(c, 200);
+      const third = holdPost(f.base, b);
+      try {
+        await vi.waitFor(() => expectStatus(c, 429));
+        const deletion = await f.req("/mcp", { method: "DELETE", headers: headers(c) });
+        expect(deletion.status).toBe(200);
+        await deletion.text();
+
+        first.req.end(ping);
+        expect(await first.status).toBe(200);
+        await expectStatus(a, 200);
+        await expectStatus(c, 200);
+
+        const replacement = holdPost(f.base, a);
+        try {
+          await vi.waitFor(() => expectStatus(c, 429));
+          second.req.destroy();
+          await vi.waitFor(() => expectStatus(c, 200));
+        } finally {
+          replacement.req.destroy();
+        }
+      } finally {
+        third.req.destroy();
+      }
+    } finally {
+      first.req.destroy();
+      second.req.destroy();
+    }
+  });
+});
