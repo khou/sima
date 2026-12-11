@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { avatarClass } from "../src/board.js";
 import { expect, test } from "vitest";
-import { fixture, call, question } from "./helpers.js";
+import { fixture, call, question, expectedCsp } from "./helpers.js";
 const f = fixture();
-const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 test("signed-out landing explains SIMA and preserves the sign-in link and CSP", async () => {
   const response = await f.req("/");
@@ -18,7 +17,7 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   ]) expect(html).toContain(content);
   expect(html).toContain('href="/login">Sign in with GitHub</a>');
   expect(response.headers.get("content-security-policy")).toBe(
-    csp,
+    expectedCsp,
   );
 });
 
@@ -98,7 +97,6 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   expect(dialog).toContain('role="status"');
   expect(html.split("<dialog")[0]).not.toContain("Bot setup");
   expect(html.split("<dialog")[0]).toContain("Connected apps");
-  expect(await (await f.req("/refresh.js")).text()).toContain("input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]");
   expect(html).not.toContain("Paste this into each agent once.");
 });
 
@@ -168,7 +166,7 @@ test("board escapes subjects and sends security headers", async () => {
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(html).not.toContain("<script>alert(1)</script>");
   expect(response.headers.get("content-security-policy")).toBe(
-    csp,
+    expectedCsp,
   );
   expect(response.headers.get("x-frame-options")).toBe("DENY");
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");

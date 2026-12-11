@@ -1,7 +1,9 @@
+import { interFontUrl } from "./font.js";
+
 export const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="sima"><defs><radialGradient id="sima-face" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff9a3c"/><stop offset=".6" stop-color="#f77512"/><stop offset="1" stop-color="#d95b05"/></radialGradient><linearGradient id="sima-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262734"/><stop offset="1" stop-color="#121219"/></linearGradient><linearGradient id="sima-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4d62" stop-opacity=".92"/><stop offset="1" stop-color="#2c2e3d" stop-opacity=".95"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#sima-tile)"/><circle cx="33" cy="25" r="17" fill="url(#sima-face)"/><path d="M26.5 17.5l3.2 8.2" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><path d="M38.2 15.2l3 7.6" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><rect x="8" y="30" width="48" height="26" rx="5" fill="url(#sima-plate)" stroke="#8a8fb0" stroke-opacity=".55" stroke-width=".8" transform="rotate(2 32 43)"/><g transform="rotate(2 32 43)"><rect x="11.5" y="33.5" width="11" height="12" rx="2" fill="#8f9ff0"/><rect x="13" y="48" width="9" height="5" rx="1.6" fill="#6674c7"/><rect x="26.5" y="33.5" width="11" height="6.5" rx="1.8" fill="#7f84c9"/><rect x="26.5" y="42" width="11" height="6" rx="1.8" fill="#e0953f"/><rect x="26.5" y="50" width="6" height="3.5" rx="1.2" fill="#8f86d6"/><rect x="41.5" y="33.5" width="11" height="8" rx="2" fill="#8b9bc9"/><rect x="41.5" y="44" width="11" height="9" rx="2" fill="#6f7bd0"/><path d="M24.5 33v21M39.5 33v21" stroke="#9aa0c4" stroke-opacity=".5" stroke-width=".7"/></g></svg>`;
 
 export const themeHead = '<meta name="color-scheme" content="light dark">' +
-  '<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter-5.3.1-latin-wght-normal.woff2">' +
+  '<link rel="preload" as="font" type="font/woff2" crossorigin href="' + interFontUrl + '">' +
   '<link rel="stylesheet" href="/theme.css"><script src="/theme.js"></script>' +
   '<link rel="icon" href="/logo.svg" type="image/svg+xml">' +
   '<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">' +
@@ -85,8 +87,6 @@ const dark = `
   --border: #38393b; --border-strong: #858587; --text: #eeeeed; --text-muted: #b1b1ae;
   --accent: #e5e5e2; --accent-hover: #ffffff; --accent-contrast: #202123; --focus: #a0c5ff;
   --status-input: #f1a35e; --status-progress: #91aaf0; --status-review: #c7a8ef; --status-done: #78c7a0;
-  --preview-billing: #a3c7ff; --preview-data: #8ad9b9; --preview-docs: #d3b3ff;
-  --preview-release: #ffc18a; --preview-triage: #f6a9ce; --preview-avatar-text: #202123;
   --question-bg: #36291e; --question-text: #ffd1a9;
 `;
 const glass = `
@@ -107,8 +107,8 @@ export const themeCss = `
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url("/fonts/inter-5.3.1-latin-wght-normal.woff2") format("woff2-variations"),
-    url("/fonts/inter-5.3.1-latin-wght-normal.woff2") format("woff2");
+  src: url("` + interFontUrl + `") format("woff2-variations"),
+    url("` + interFontUrl + `") format("woff2");
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 :root {

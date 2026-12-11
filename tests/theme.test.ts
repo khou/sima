@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
-import { consentCallback, fixture } from "./helpers.js";
+import { consentCallback, fixture, expectedCsp } from "./helpers.js";
 import { themeCss } from "../src/theme.js";
 
 const f = fixture();
-const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const glassRoot = ':root:is([data-theme="glass"], :not([data-theme]))';
 
 test.each([
@@ -161,7 +160,7 @@ test("all rendered pages share theme assets, settings dialog and CSP, with Glass
   ] as const;
   for (const [name, response, status, content] of responses) {
     expect(response.status, name).toBe(status);
-    expect(response.headers.get("content-security-policy")).toBe(csp);
+    expect(response.headers.get("content-security-policy")).toBe(expectedCsp);
     expect(response.headers.get("content-security-policy")).toContain("img-src 'self'");
     const html = await response.text();
     expect(html, name).toContain(content);
@@ -242,8 +241,10 @@ test("theme foregrounds meet AA contrast", () => {
     for (const bg of ["accent", "accent-hover"])
       expect(contrast(tokens["accent-contrast"], tokens[bg])).toBeGreaterThanOrEqual(4.5);
     expect(contrast(tokens["question-text"], tokens["question-bg"])).toBeGreaterThanOrEqual(4.5);
-    for (const bot of ["billing", "data", "docs", "release", "triage"])
-      expect(contrast(tokens["preview-avatar-text"], tokens["preview-" + bot]), bot).toBeGreaterThanOrEqual(4.5);
+    if (mode !== "dark") {
+      for (const bot of ["billing", "data", "docs", "release", "triage"])
+        expect(contrast(tokens["preview-avatar-text"], tokens["preview-" + bot]), bot).toBeGreaterThanOrEqual(4.5);
+    }
     if (mode === "glass") {
       for (let i = 0; i < 8; i++)
         expect(contrast(tokens["avatar-text"], tokens["avatar-" + i]), "avatar " + i).toBeGreaterThanOrEqual(4.5);

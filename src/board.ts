@@ -9,7 +9,7 @@ import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { boardCss } from "./board-style.js";
 import { icons } from "./assets.js";
-import { interFont, interLicense } from "./font.js";
+import { interFont, interFontUrl, interLicense } from "./font.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
 
@@ -60,7 +60,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         .send(bytes),
     );
   }
-  app.get("/fonts/inter-5.3.1-latin-wght-normal.woff2", (_req, res) =>
+  app.get(interFontUrl, (_req, res) =>
     res.set("Cache-Control", "public, max-age=31536000, immutable")
       .type("font/woff2").send(interFont),
   );
@@ -326,16 +326,17 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               return;
             }
             const main = document.querySelector('main.board-columns');
-            const scrollLeft = main.scrollLeft;
+            const focusedLabel = document.activeElement?.classList.contains('column-cards') ? document.activeElement.getAttribute('aria-label') : null;
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
             main.replaceChildren(...columns.childNodes);
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);
             document.querySelector('.board-details summary').textContent = summary.textContent;
             main.querySelectorAll('.column-cards').forEach(column => {
-              column.scrollTop = scrollTops.get(column.getAttribute('aria-label')) || 0;
+              const label = column.getAttribute('aria-label');
+              if (focusedLabel !== null && label === focusedLabel) column.focus({ preventScroll: true });
+              column.scrollTop = scrollTops.get(label) || 0;
             });
-            main.scrollLeft = scrollLeft;
           } catch {
             pending = true;
             return;

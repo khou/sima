@@ -266,8 +266,6 @@ async function main() {
     check(await dialog.evaluate(el => (el as HTMLDialogElement).open), "Settings dialog did not open");
     check(await cog.getAttribute("aria-expanded") === "true", "Settings button not expanded");
     check(await dialog.getByRole("button", { name: "Close settings" }).evaluate(el => document.activeElement === el), "Settings did not receive focus");
-    const refresh = await (await page.request.get(base + "/refresh.js")).text();
-    check(refresh.includes("input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]"), "Incorrect refresh guard");
     const setup = await page.locator("#setup-text").textContent();
     check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
     check(setup.includes("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party."), "Missing review status meaning");
@@ -434,6 +432,19 @@ async function main() {
       !document.documentElement.dataset.cspViolation), "Navigation or CSP violation during live update");
     check(boardErrors === 0, "Live board console errors");
   });
+  await step("Live board updates after Settings closes with Escape", async () => {
+    const cog = page.getByRole("button", { name: "Settings", exact: true });
+    const dialog = page.locator("#settings-panel");
+    await cog.press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.querySelector(".settings-button")?.getAttribute("aria-expanded") === "false");
+    check(await cog.evaluate(el => document.activeElement === el && el.matches(":focus-visible")), "Escape did not restore keyboard focus to Settings");
+    const subject = "Settings live update " + randomUUID();
+    await idCall("start_workstream", { subject });
+    await page.getByRole("heading", { name: subject, exact: true }).waitFor();
+  });
   await step("Slow board resync recovers missed notifications without navigation", async () => {
     const resyncPage = await chrome!.newPage({ storageState: await page.context().storageState() });
     try {
@@ -446,7 +457,7 @@ async function main() {
         resyncPage.waitForResponse(response => response.url() === base + "/api/board/events" && response.ok()),
         resyncPage.goto(base),
       ]);
-      await resyncPage.waitForFunction("stream.readyState === EventSource.OPEN && !pending && !running");
+      await resyncPage.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
       await resyncPage.evaluate(() => { document.documentElement.dataset.liveMarker = "preserved"; });
       let boardRequests = 0;
       resyncPage.on("request", request => {
@@ -459,7 +470,7 @@ async function main() {
       );
       check(inserted.rowCount === 1, "Missing SQL-inserted card");
       await resyncPage.clock.fastForward(61000);
-      check(boardRequests === 0 && await resyncPage.evaluate("stream.readyState === EventSource.OPEN"), "60-second fallback refreshed an open stream");
+      check(boardRequests === 0 && await resyncPage.evaluate(() => stream.readyState === EventSource.OPEN), "60-second fallback refreshed an open stream");
       check(await resyncPage.evaluate(() => document.documentElement.dataset.liveMarker === "preserved") &&
         navigations === 1, "Navigation during 60-second fallback");
       await resyncPage.clock.fastForward(240000);
@@ -554,6 +565,19 @@ async function main() {
       check(await page.locator("html").getAttribute("data-theme") === "glass", "Live update changed the theme");
     }
     await page.setViewportSize({ width: 1280, height: 720 });
+  });
+  await step("Live board preserves column keyboard focus", async () => {
+    await page.goto(base);
+    await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+    const cards = page.getByRole("region", { name: "In progress cards" });
+    await cards.focus();
+    const subject = "Keyboard live update " + randomUUID();
+    await idCall("start_workstream", { subject });
+    await cards.getByRole("heading", { name: subject, exact: true }).waitFor();
+    check(await cards.evaluate(el => document.activeElement === el), "Refresh lost column keyboard focus");
+    const scrollTop = await cards.evaluate(el => el.scrollTop);
+    await page.keyboard.press("PageDown");
+    await page.waitForFunction(before => document.querySelector(".column-progress .column-cards")!.scrollTop > before, scrollTop);
   });
   await step("Chrome refreshes bot icon and card border without CSP errors", async () => {
     await page.reload();

@@ -29,7 +29,7 @@ Use `set_avatar(name, image_base64)` to upload your bot icon as a base64 PNG (up
 ## Workstream status
 
 - progress (In progress): The bot is still working.
-- review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.
+- review (In review / Blocked): The bot waits on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.
 - input (Needs your input): The bot waits on the board owner. Use `set_status` input with a need text or use `ask`. The owner can select Done or enter an answer. An answer moves the card to In progress.
 - done (Done): The bot completed its work. sima deletes a done workstream card and its questions 7 days after it becomes done.
 

@@ -98,9 +98,9 @@ The workstream rename changes the MCP and board API names; the old names are no 
 | `/api/board` card `kind`: `thread` | `workstream` |
 
 The signed-in board receives workspace-scoped change signals from `/api/board/events` and refreshes in place.
-Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected apps must reconnect and replace their saved rules text with the updated rules.
+Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected bots must reconnect and replace their saved rules text with the updated rules.
 
-**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected apps must reconnect and refresh their tool lists and saved rules.
+**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
 
 ## MCP tools
 
@@ -145,6 +145,15 @@ Each card shows:
 - The card in Needs your input shows the question, the options and short context.
 - Give Needs your input priority over every other column. Every column lists the newest activity first.
 - Use no progress bars.
+
+## Board UI
+
+- The board has three themes: Light, Dark, and Glass. Glass is the default.
+- The browser saves the theme in `localStorage` with the key `sima-theme`.
+- The landing, consent, and error pages always use Glass.
+- The Settings dialog contains Bot setup.
+- Connected apps is a `<details>` element that is closed by default.
+- The board pauses live refresh while the Settings dialog or Connected apps is open or a field has focus.
 
 ## Who writes what
 

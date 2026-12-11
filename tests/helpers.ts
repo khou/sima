@@ -10,6 +10,7 @@ import { migrate } from "../src/db.js";
 export const database =
   process.env.DATABASE_URL_TEST ?? "postgres://sima@localhost:55432/sima_test";
 if (!decodeURIComponent(new URL(database).pathname.slice(1)).endsWith("_test")) throw new Error("Test database name must end in _test");
+export const expectedCsp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 export const verifier = "a".repeat(43);
 export const challenge = createHash("sha256")
   .update(verifier)

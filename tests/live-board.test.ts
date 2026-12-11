@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app.js";
-import { call, database, fixture, question } from "./helpers.js";
+import { call, database, fixture, question, expectedCsp } from "./helpers.js";
 import { testPng } from "./png-fixture.js";
 
 const f = fixture();
@@ -13,7 +13,7 @@ const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms
 test("board feed requires a session and CSP permits same-origin connections", async () => {
   expect((await f.req("/api/board/events")).status).toBe(401);
   expect((await f.req("/")).headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    expectedCsp,
   );
   expect(f.events.subscriberCount).toBe(0);
 });
