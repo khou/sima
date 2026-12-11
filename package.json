@@ -1,6 +1,7 @@
 {
   "name": "sima",
   "version": "1.0.0",
+  "description": "A Kanban board and remote MCP server where bots post one card per task and ask you questions.",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",

@@ -1,7 +1,7 @@
 import { logo, themeHead, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { logFailure } from "./log.js";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 import type pg from "pg";
 import { hash, token, tx } from "./db.js";
 import type { Config } from "./config.js";
