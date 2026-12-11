@@ -36,6 +36,8 @@ export const required = (max: number) => clean.pipe(z.string().min(1).max(max));
 export const subject = required(200);
 const loggedTokens = new Set<string>();
 let lastAuthFailure = -Infinity;
+const claimCardName = "bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' AND bot_name IS NULL THEN COALESCE($5,creator_name) ELSE creator_name END";
+const cardOwnerScope = (parameter: number) => `CASE WHEN $${parameter}::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$${parameter} END`;
 export function mountMcp(
   app: Express,
   pool: pg.Pool,
@@ -164,7 +166,7 @@ export function mountMcp(
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
               const callerName = "name" in input ? args.name : undefined;
-              const answerScope = "workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=questions.workspace_id AND c.id=questions.card_id AND CASE WHEN $4::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$4 END)";
+              const answerScope = `workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=questions.workspace_id AND c.id=questions.card_id AND ${cardOwnerScope(4)})`;
               const answers = (await db.query(
                 `SELECT id,id AS question_id,card_id,question,answer,answered_at FROM questions WHERE ${answerScope} AND (delivered_at IS NULL OR sent_call=$3) ORDER BY answered_at,id`,
                 [w, b, callId, callerName ?? null],
@@ -186,8 +188,8 @@ export function mountMcp(
                 )
               ).rowCount;
               const context_requests = (await db.query(
-                "SELECT id AS workstream_id,subject FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND kind='thread' AND context_requested_at IS NOT NULL ORDER BY context_requested_at,id LIMIT 50",
-                [w, b],
+                `SELECT c.id AS workstream_id,c.subject FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND c.kind='thread' AND c.context_requested_at IS NOT NULL AND ${cardOwnerScope(3)} ORDER BY c.context_requested_at,c.id LIMIT 50`,
+                [w, b, callerName ?? null],
               )).rows;
               return {
                 ...(answersNeedName ? {
@@ -248,7 +250,7 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' AND bot_name IS NULL THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              `UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),${claimCardName},project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id`,
               [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null],
             )
           ).rows[0],
@@ -393,7 +395,7 @@ export function mountMcp(
         async (db, a) => {
           const card = (
             await db.query(
-              "UPDATE cards SET context_text=$4,context_added_at=now(),context_requested_at=NULL,bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              `UPDATE cards SET context_text=$4,context_added_at=now(),context_requested_at=NULL,${claimCardName} WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id`,
               [w, b, a.workstream_id, a.text, a.name ?? null],
             )
           ).rows[0];

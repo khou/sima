@@ -186,6 +186,9 @@ test("all board writes notify on commit, but rejected and read-only calls do not
     }
     const bot = await notified(() => f.bot(h));
     const { result: { id } } = await notified(() => call(bot.client, "start_workstream", { subject: "Notify" }));
+    for (let i = 0; i < 2; i++) {
+      expect((await notified(() => f.api(h, "/cards/" + id + "/context-request"))).status).toBe(200);
+    }
     await notified(() => call(bot.client, "update", { workstream_id: id, line: "Working" }));
     await notified(() => call(bot.client, "set_status", { workstream_id: id, status: "review" }));
     await notified(() => call(bot.client, "set_status", { workstream_id: id, status: "input", need: "Help" }));
@@ -194,6 +197,7 @@ test("all board writes notify on commit, but rejected and read-only calls do not
     expect((await notified(() => f.api(h, "/questions/" + card.question_id + "/answer", { answer: "yes" }))).status).toBe(200);
     await notified(() => call(bot.client, "ask", question(id)));
     await call(bot.client, "check_answers");
+    expect((await f.api(h, "/cards/" + randomUUID() + "/context-request")).status).toBe(404);
     expect((await call(bot.client, "update", { workstream_id: randomUUID(), line: "Not found" })).error).toBeTruthy();
     expect((await f.api(h, "/questions/" + card.question_id + "/answer", { answer: "yes" })).status).toBe(404);
     await wait(350);

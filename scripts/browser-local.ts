@@ -487,6 +487,8 @@ async function main() {
   await step("Chrome requests and displays card context on mobile in all themes", async () => {
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Chrome smoke test", exact: true }) });
     const path = "/api/cards/" + workstream + "/context-request";
+    const box = await card.getByRole("button", { name: "Request context", exact: true }).boundingBox();
+    check(box !== null && box.width >= 24 && box.height >= 24, "Desktop context button is too small");
     await page.setViewportSize({ width: 320, height: 844 });
     for (const theme of ["Light", "Dark", "Glass"]) {
       await page.getByRole("button", { name: "Settings", exact: true }).click();

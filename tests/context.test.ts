@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fixture, call, type Human } from "./helpers.js";
+import { fixture, call, question, type Human } from "./helpers.js";
 
 const f = fixture();
 const requestPath = (id: string) => "/cards/" + id + "/context-request";
@@ -194,16 +194,63 @@ test("only the owner bot sees requests and can add context", async () => {
   // A new request can ask for more context even when an explanation exists.
   await new Promise(resolve => setTimeout(resolve, 10));
   expect((await f.api(a, requestPath(workstream_id))).status).toBe(200);
-  expect((await call(owner, "check_answers")).context_requests).toEqual([{ workstream_id, subject }]);
+  expect((await call(owner, "check_answers", { name: "Owner" })).context_requests).toEqual([{ workstream_id, subject }]);
   const again = await html(a);
   expect(again).toContain('class="context-requested"');
   expect(again).toContain('<details class="context">');
 });
 
+test("context requests are scoped by card owner name on a shared connection", async () => {
+  const h = await f.human(212);
+  const { client } = await f.bot(h, "Shared connection");
+  const scout = (await call(client, "start_workstream", { subject: "Scout work", name: "Scout" })).result.id;
+  const engineering = (await call(client, "start_workstream", { subject: "Engineering work", name: "FD Engineering" })).result.id;
+  for (const id of [scout, engineering]) {
+    expect((await f.api(h, requestPath(id))).status).toBe(200);
+  }
+  expect(await call(client, "check_answers", { name: "Scout" })).toMatchObject({
+    context_requests: [{ workstream_id: scout, subject: "Scout work" }], hint,
+  });
+  expect(await call(client, "check_answers", { name: "FD Engineering" })).toMatchObject({
+    context_requests: [{ workstream_id: engineering, subject: "Engineering work" }], hint,
+  });
+  const noName = await call(client, "check_answers");
+  expect(noName.context_requests).toEqual([]);
+  expect(noName.hint).toBeUndefined();
+
+  const unnamed = (await call(client, "start_workstream", { subject: "Unnamed work" })).result.id;
+  expect((await f.api(h, requestPath(unnamed))).status).toBe(200);
+  for (const args of [{}, { name: "Shared connection" }]) {
+    expect(await call(client, "check_answers", args)).toMatchObject({
+      context_requests: [{ workstream_id: unnamed, subject: "Unnamed work" }], hint,
+    });
+  }
+  expect((await call(client, "check_answers", { name: "Scout" })).context_requests).toEqual([
+    { workstream_id: scout, subject: "Scout work" },
+  ]);
+});
+
+test("add_context preserves the named owner and its answers on a shared connection", async () => {
+  const h = await f.human(213);
+  const { client } = await f.bot(h, "Shared connection");
+  const workstream_id = (await call(client, "start_workstream", { subject: "Work", name: "Scout" })).result.id;
+  const id = (await call(client, "ask", question(workstream_id))).result.id;
+  expect((await f.api(h, "/questions/" + id + "/answer", { answer: "Scout answer" })).status).toBe(200);
+
+  expect(await call(client, "add_context", { workstream_id, name: "FD Engineering", text: "Explanation" })).toMatchObject({
+    result: { id: workstream_id }, unread_answers: [],
+  });
+  expect(await stored(workstream_id)).toMatchObject({ bot_name: "Scout", creator_name: "Scout" });
+  expect((await call(client, "check_answers", { name: "FD Engineering" })).unread_answers).toEqual([]);
+  expect((await call(client, "check_answers", { name: "Scout" })).unread_answers).toEqual([
+    expect.objectContaining({ id, card_id: workstream_id, answer: "Scout answer" }),
+  ]);
+});
+
 test("add_context validates input and works without a pending request", async () => {
   const h = await f.human(206);
   const { client } = await f.bot(h);
-  const workstream_id = (await call(client, "start_workstream", { subject: "Work" })).result.id;
+  const workstream_id = (await call(client, "start_workstream", { subject: "Work", name: "Original name" })).result.id;
   await call(client, "set_status", { workstream_id, status: "done" });
   const before = await stored(workstream_id);
   for (const args of [
@@ -226,7 +273,7 @@ test("add_context validates input and works without a pending request", async ()
   expect((await call(client, "add_context", { workstream_id, name: "  New name  ", text: "New explanation" })).result.id).toBe(workstream_id);
   expect(await stored(workstream_id)).toEqual({
     ...after, context_text: "New explanation", context_added_at: expect.any(Date),
-    bot_name: "New name", creator_name: "New name",
+    bot_name: "Original name", creator_name: "Original name",
   });
 });
 
