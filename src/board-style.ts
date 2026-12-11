@@ -3,6 +3,11 @@ body { padding: 0 clamp(16px, 3vw, 44px) 40px; }
 .landing { display: flex; flex-direction: column; }
 body.board { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; padding-bottom: 12px; }
 body.board > header { flex: none; }
+.answer-banner:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex: none; margin-bottom: 8px; padding: 4px 8px 4px 12px; border: 1px solid var(--status-input);
+  border-radius: var(--radius-card); background: var(--question-bg); color: var(--question-text); }
+.answer-banner .answer-banner-dismiss { flex: none; min-width: 36px; min-height: 36px; padding: 0;
+  background: transparent; border-color: transparent; color: inherit; font-size: 1.4em; }
 .landing { padding: 0 clamp(20px, 5vw, 72px); }
 .landing-header, .landing-footer, .landing-main { width: 100%; max-width: 1100px; margin: 0 auto; }
 .landing-main { display: flex; flex: 1; flex-direction: column; justify-content: center;

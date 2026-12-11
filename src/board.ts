@@ -190,6 +190,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         '<header><div class="brand">' + logo + "<h1>sima</h1></div>" +
           '<div class="header-actions">' + settingsButtonHtml + form("/logout", "<button>Sign out</button>") + "</div>" +
           "</header>" +
+          '<div id="answer-banner" class="answer-banner" role="alert" hidden><span class="answer-banner-text"></span><button type="button" class="answer-banner-dismiss" aria-label="Dismiss">&times;</button></div>' +
           '<main class="board-columns" aria-label="Work board" data-now="' + e(String(now)) + '">' +
           columns
             .map(
@@ -331,8 +332,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         setInterval(updateStaleMarks, 30000);
         let pending = false;
         let running = false;
+        let answerRefresh = false;
         const refresh = async () => {
-          if (!pending || running || blocked()) return;
+          if (!pending || running || (!answerRefresh && blocked())) return;
+          const force = answerRefresh;
+          answerRefresh = false;
           pending = false;
           running = true;
           try {
@@ -341,7 +345,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const columns = doc.querySelector('main.board-columns');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (blocked()) {
+            if (!force && blocked()) {
               pending = true;
               return;
             }
@@ -369,7 +373,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.addEventListener('error', done);
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
-            if (blocked()) {
+            if (!force && blocked()) {
               pending = true;
               return;
             }
@@ -388,6 +392,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               column.scrollTop = scrollTops.get(label) || 0;
             });
           } catch {
+            answerRefresh ||= force;
             pending = true;
             return;
           } finally {
@@ -399,6 +404,62 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           pending = true;
           void refresh();
         };
+        const banner = document.querySelector('#answer-banner');
+        const answerMessages = {
+          closed: 'This question is closed. The bot moved on or asked a newer question.',
+          answered: 'You already answered this question.',
+          missing: 'We cannot find this question. It may have been removed.',
+        };
+        const showAnswerBanner = reason => {
+          banner.querySelector('.answer-banner-text').textContent = answerMessages[reason];
+          banner.hidden = false;
+        };
+        banner.querySelector('.answer-banner-dismiss').addEventListener('click', () => {
+          banner.hidden = true;
+        });
+        const url = new URL(location.href);
+        const reason = url.searchParams.get('answer');
+        if (Object.hasOwn(answerMessages, reason)) {
+          showAnswerBanner(reason);
+          url.searchParams.delete('answer');
+          history.replaceState(history.state, '', url);
+        }
+        document.addEventListener('submit', async event => {
+          const form = event.target;
+          if (!form.matches('form[action^="/api/questions/"][action$="/answer"]')) return;
+          event.preventDefault();
+          const submitter = event.submitter;
+          const body = new URLSearchParams(new FormData(form, submitter));
+          const response = await fetch(form.action, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {accept: 'application/json'},
+            body,
+          }).catch(() => null);
+          if (response?.ok) {
+            location.assign('/');
+          } else if (response?.status === 404 || response?.status === 409) {
+            const error = await response.json().catch(() => null);
+            const reason = error?.reason;
+            showAnswerBanner(Object.hasOwn(answerMessages, reason) ? reason : 'missing');
+            answerRefresh = true;
+            signal();
+          } else {
+            const fallback = document.createElement('form');
+            fallback.method = 'post';
+            fallback.action = form.action;
+            fallback.hidden = true;
+            for (const [name, value] of body) {
+              const input = document.createElement('input');
+              input.type = 'hidden';
+              input.name = name;
+              input.value = value;
+              fallback.append(input);
+            }
+            document.body.append(fallback);
+            fallback.submit();
+          }
+        });
         const stream = new EventSource('/api/board/events');
         stream.addEventListener('changed', signal);
         // Refresh on initial connection and after EventSource reconnects.
@@ -501,10 +562,32 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     });
     finish(req, res, ok);
   });
+  const questionState = async (workspaceId: string, id: string) => {
+    const q = (await pool.query<{ answer: string | null; answered_at: Date | null }>(
+      "SELECT answer,answered_at FROM questions WHERE workspace_id=$1 AND id=$2",
+      [workspaceId, id],
+    )).rows[0];
+    if (!q) return "missing";
+    if (q.answered_at === null) return "open";
+    return q.answer === "answered in chat" || q.answer === "bot removed" ? "closed" : "answered";
+  };
+  app.get("/api/questions/:id/answer", async (req, res, next) => {
+    if (req.accepts(["json", "html"]) !== "html") return next();
+    const state = z.uuid().safeParse(req.params.id).success
+      ? await questionState(res.locals.s.workspace_id, req.params.id)
+      : "missing";
+    res.redirect(303, state === "open" ? "/" : "/?answer=" + state);
+  });
   app.post("/api/questions/:id/answer", async (req, res) => {
     const a = required(2000).safeParse(req.body?.answer);
-    if (!a.success || !z.uuid().safeParse(req.params.id).success) {
+    const browserForm = req.is("application/x-www-form-urlencoded") && req.accepts(["json", "html"]) === "html";
+    const validId = z.uuid().safeParse(req.params.id).success;
+    if (!a.success || (!validId && !browserForm)) {
       res.sendStatus(400);
+      return;
+    }
+    if (!validId) {
+      res.redirect(303, "/?answer=missing");
       return;
     }
     const w = res.locals.s.workspace_id;
@@ -524,6 +607,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       await notifyBoard(db, w);
       return true;
     });
+    const boardFetch = req.is("application/x-www-form-urlencoded") && req.get("accept") === "application/json";
+    if (!ok && (browserForm || boardFetch)) {
+      const state = await questionState(w, req.params.id);
+      const reason = state === "open" ? "missing" : state;
+      if (browserForm) res.redirect(303, "/?answer=" + reason);
+      else res.status(404).json({ error: "not found", reason });
+      return;
+    }
     finish(req, res, ok);
   });
   const remove: import("express").RequestHandler = async (req, res) => {
