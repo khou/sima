@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
+const helperRule = "Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.";
 const rule = [
   "Keep your workstream cards current.",
   "Update a card only on a notable change.",
@@ -8,6 +9,7 @@ const rule = [
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
+  helperRule,
 ];
 
 test("all five tools change or read the expected board state", async () => {
@@ -160,6 +162,11 @@ test("board prioritizes oldest open question over creation order", async () => {
 test("discovery exposes five tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
+  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  expect(response.status).toBe(200);
+  const setup = (await response.text()).match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
+  expect(setup).toContain(helperRule.replaceAll("'", "&#39;"));
+  expect((await call(c, "check_answers")).rules).toContain(helperRule);
   const { tools } = await c.listTools();
   expect(tools.map((x) => x.name).sort()).toEqual([
     "ask",
