@@ -78,6 +78,77 @@ test("request is idempotent and the board shows a disabled icon and badge", asyn
   expect(pending).not.toContain('<details class="context">');
 });
 
+test("removing a bot clears all its context requests and prevents new ones", async () => {
+  const h = await f.human(209);
+  const { client, id: botId } = await f.bot(h);
+  const active = (await call(client, "start_workstream", { subject: "Active work" })).result.id;
+  const done = (await call(client, "start_workstream", { subject: "Finished work" })).result.id;
+  await call(client, "set_status", { workstream_id: done, status: "done" });
+  for (const id of [active, done]) {
+    expect((await f.api(h, requestPath(id))).status).toBe(200);
+    expect((await stored(id)).context_requested_at).toBeInstanceOf(Date);
+  }
+  const doneBefore = await stored(done);
+  expect((await f.form(h, "/api/bots/" + botId, {})).status).toBe(303);
+  expect(await stored(done)).toEqual({ ...doneBefore, context_requested_at: null });
+  expect(await stored(active)).toMatchObject({ status: "done", context_requested_at: null });
+  const board = await html(h);
+  expect(board).toContain("<h3>Active work</h3>");
+  expect(board).toContain("<h3>Finished work</h3>");
+  expect(board).not.toContain('class="context-button"');
+  expect(board).not.toContain('class="context-requested"');
+  const unknown = await f.api(h, requestPath("00000000-0000-4000-8000-000000000000"));
+  expect(unknown.status).toBe(404);
+  const missing = await unknown.json();
+  expect(missing).toEqual({ error: "not found" });
+  for (const id of [active, done]) {
+    expect(board).not.toContain('action="/api' + requestPath(id) + '"');
+    const before = await stored(id);
+    const response = await f.api(h, requestPath(id));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(missing);
+    expect(await stored(id)).toEqual(before);
+  }
+});
+
+test("cards without a bot cannot request context or display a pending request", async () => {
+  const h = await f.human(210);
+  const { client } = await f.bot(h);
+  const id = (await call(client, "start_workstream", { subject: "Unclaimed work" })).result.id;
+  await f.pool.query("UPDATE cards SET bot_id=NULL WHERE id=$1", [id]);
+  const before = await stored(id);
+  const response = await f.api(h, requestPath(id));
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: "not found" });
+  expect(await stored(id)).toEqual(before);
+  for (const pending of [false, true]) {
+    if (pending) await f.pool.query("UPDATE cards SET context_requested_at=now() WHERE id=$1", [id]);
+    const board = await html(h);
+    expect(board).toContain("<h3>Unclaimed work</h3>");
+    expect(board).not.toContain('action="/api' + requestPath(id) + '"');
+    expect(board).not.toContain('class="context-button"');
+    expect(board).not.toContain('class="context-requested"');
+  }
+});
+
+test("a new context request stays pending even when its timestamp predates the explanation", async () => {
+  const h = await f.human(211);
+  const { client } = await f.bot(h);
+  const subject = "Work";
+  const workstream_id = (await call(client, "start_workstream", { subject })).result.id;
+  expect((await f.api(h, requestPath(workstream_id))).status).toBe(200);
+  expect(await call(client, "add_context", { workstream_id, text: "Explanation" })).toMatchObject({
+    result: { id: workstream_id }, context_requests: [],
+  });
+  expect((await f.api(h, requestPath(workstream_id))).status).toBe(200);
+  await f.pool.query("UPDATE cards SET context_requested_at=context_added_at-interval '1 second' WHERE id=$1", [workstream_id]);
+  const board = await html(h);
+  expect(board).toContain('<span class="context-requested">Context requested</span>');
+  expect(board).toContain('disabled aria-disabled="true" aria-label="Context requested"');
+  expect(board).not.toContain('action="/api' + requestPath(workstream_id) + '"');
+  expect((await call(client, "check_answers")).context_requests).toEqual([{ workstream_id, subject }]);
+});
+
 test("only the owner bot sees requests and can add context", async () => {
   const a = await f.human(204), b = await f.human(205);
   const owner = (await f.bot(a, "Owner")).client;
