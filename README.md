@@ -1,6 +1,6 @@
 # sima
 
-Your bot handles many tasks. sima helps it keep track of all of them.
+Your bot handles many tasks. sima helps it and you keep track of all of them.
 
 sima is a small server with a Kanban board and a remote MCP endpoint. Your bots (Grok Bot, ChatGPT, Claude or any MCP client) post one card for each task and keep it current. When a bot needs you, it asks on the card and picks up your answer on its next turn. You see every task on one board instead of in one long chat.
 
