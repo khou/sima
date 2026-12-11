@@ -1,5 +1,7 @@
 import pg from "pg";
 import { logFailure } from "./log.js";
+import type { Config } from "./config.js";
+import { pgOptions } from "./db-ssl.js";
 
 type Subscriber = { workspaceId: string; signal: () => void; end: () => void };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,7 +13,7 @@ export class BoardEvents {
   private delay = 500;
   private closed = false;
 
-  constructor(private databaseUrl: string) {}
+  constructor(private databaseUrl: string, private sslMode?: Config["DATABASE_SSL"]) {}
 
   get subscriberCount() { return this.subscribers.size; }
 
@@ -35,7 +37,7 @@ export class BoardEvents {
   private async connect() {
     if (this.closed || !this.subscribers.size || this.client) return;
     const client = new pg.Client({
-      connectionString: this.databaseUrl,
+      ...pgOptions(this.databaseUrl, this.sslMode),
       application_name: "sima_board_listener",
       connectionTimeoutMillis: 5000,
       keepAlive: true,

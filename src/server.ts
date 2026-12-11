@@ -3,10 +3,11 @@ import pg from "pg";
 import { configSchema, type Config } from "./config.js";
 import { migrate, cleanup } from "./db.js";
 import { createApp } from "./app.js";
+import { pgOptions } from "./db-ssl.js";
 
 export async function startServer(config: Config) {
   const pool = new pg.Pool({
-    connectionString: config.DATABASE_URL,
+    ...pgOptions(config.DATABASE_URL, config.DATABASE_SSL),
     max: 10,
     connectionTimeoutMillis: 5000,
     options: "-c statement_timeout=10000",

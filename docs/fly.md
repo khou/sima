@@ -4,6 +4,7 @@ This is one example host. Any platform that runs a container and gives you Postg
 
 1. Edit `app` in `fly.toml` to a name you own, then run `fly apps create <name>`.
 2. Create a Postgres database, for example with `fly mpg create`, and set `DATABASE_URL` as a secret. Use a direct URL, not a transaction-mode pooler.
+   Fly Managed Postgres direct and PgBouncer hostnames work with the default verified TLS settings.
 3. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `PUBLIC_URL` with `fly secrets set`. `PUBLIC_URL` is the HTTPS app URL, for example `https://<name>.fly.dev`.
 4. Create the GitHub OAuth app with the callback `<PUBLIC_URL>/auth/github/callback`.
 

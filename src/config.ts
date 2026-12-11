@@ -1,6 +1,7 @@
 import { z } from "zod";
 export const configSchema = z.object({
   DATABASE_URL: z.string().min(1),
+  DATABASE_SSL: z.enum(["verify-full", "disable"]).optional(),
   PUBLIC_URL: z
     .url()
     .refine((v) => {

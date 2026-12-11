@@ -29,6 +29,14 @@ test("accepts a 48-byte base64 test fixture", () => {
   expect(configSchema.safeParse({ ...env, SIMA_COOKIE_KEY: key }).success).toBe(true);
 });
 
+test.each([undefined, "verify-full", "disable"])("accepts DATABASE_SSL=%s", (mode) => {
+  expect(configSchema.parse({ ...env, SIMA_COOKIE_KEY: key, DATABASE_SSL: mode }).DATABASE_SSL).toBe(mode);
+});
+
+test.each(["require", ""])("rejects DATABASE_SSL=%j", (mode) => {
+  expect(configSchema.safeParse({ ...env, SIMA_COOKIE_KEY: key, DATABASE_SSL: mode }).success).toBe(false);
+});
+
 test.each([
   [{ ...env }, "SIMA_COOKIE_KEY is missing or weak. Generate it with: openssl rand -base64 48"],
   [{ ...env, SIMA_COOKIE_KEY: key, DATABASE_URL: "" }, "Invalid configuration: DATABASE_URL"],
