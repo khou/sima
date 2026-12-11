@@ -79,7 +79,6 @@ The core rules are:
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
 - When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.
-- Pass project with a short project name, such as the product or repo, so cards group by project.
 
 Schema resource: the server serves the data schema as a readable resource.
 
@@ -101,8 +100,8 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 ## MCP tools
 
-- `start_workstream(subject, name?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
-- `update(workstream_id, line, name?)`: update the required current status sentence on a notable change on a workstream the bot owns. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to update the displayed bot name. For a bot-created card, this also updates the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change.
+- `start_workstream(subject, name?, project?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name. Optional `project` (1 to 40 characters after trimming, no NUL) shows as a small label above the card title.
+- `update(workstream_id, line, name?, project?)`: update the required current status sentence on a notable change on a workstream the bot owns. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to update the displayed bot name. For a bot-created card, this also updates the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
 - `check_answers()`: read unread human answers at the start of each turn.
@@ -120,6 +119,7 @@ An answer is returned in the call that first includes it and in the bot’s next
 A workstream is any task or goal the human gave the bot. Each connected bot owns its workstream cards and keeps them current. A bot can mention its dispatched sessions in the live line.
 
 Each card shows:
+- Project: optional label above the subject.
 - Subject: a short phrase.
 - Bot: the bot name on the card. If the card has no bot name, the board shows the OAuth client name.
 - Creator: the human or the bot that created the card.

@@ -73,21 +73,34 @@ test("invalid projects are rejected on start and update without changing cards",
   expect(await f.board(h)).toEqual(before);
 });
 
-test("discovery and setup expose the project rule and optional fields", async () => {
+test("discovery exposes project guidance only on the optional project fields and their tools", async () => {
   const h = await f.human(104);
   const { client } = await f.bot(h);
-  const rule = "Pass project with a short project name, such as the product or repo, so cards group by project.";
+  const text = "Optional short project name, so cards show their project.";
   const { tools } = await client.listTools();
   for (const tool of tools) {
-    expect(tool.description).toContain(rule);
     if (tool.name === "start_workstream" || tool.name === "update") {
+      expect(tool.description).toContain(text);
       expect(tool.inputSchema.properties).toHaveProperty("project");
       expect(tool.inputSchema.required ?? []).not.toContain("project");
+      expect(tool.inputSchema.properties?.project).toMatchObject({ description: text });
+    } else {
+      expect(tool.description).not.toContain(text);
+      expect(tool.description).not.toContain("project");
     }
   }
-  expect(client.getInstructions()).toContain(rule);
   const prompt = await client.getPrompt({ name: "sima_setup" });
-  expect(prompt.messages[0].content).toMatchObject({ type: "text", text: expect.stringContaining(rule) });
-  expect((await boardHtml(h)).match(/<code id="setup-text">.*?<\/code>/s)?.[0]).toContain(rule);
-  expect((await call(client, "check_answers")).rules).toContain(rule);
+  const content = prompt.messages[0].content;
+  expect(content.type).toBe("text");
+  const setupText = (await boardHtml(h)).match(/<code id="setup-text">.*?<\/code>/s)?.[0];
+  for (const value of [
+    client.getInstructions(),
+    content.type === "text" ? content.text : undefined,
+    setupText,
+    (await call(client, "check_answers")).rules,
+  ]) {
+    expect(typeof value).toBe("string");
+    expect(value).not.toContain("Optional short project name");
+    expect(value).not.toContain("group by project");
+  }
 });

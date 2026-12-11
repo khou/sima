@@ -12,7 +12,7 @@ import { tx, hash, cardLimit } from "./db.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.\nPass project with a short project name, such as the product or repo, so cards group by project.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -188,8 +188,8 @@ export function mountMcp(
       const id = clean.pipe(z.uuid());
       tool(
         "start_workstream",
-        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Pass project to label the card with its project.",
-        { subject, name: required(100).optional(), project: required(40).optional() },
+        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project.",
+        { subject, name: required(100).optional(), project: required(40).optional().describe("Optional short project name, so cards show their project.") },
         async (db, a) =>
           (
             await db.query(
@@ -200,11 +200,11 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name. Pass project to change the card's project; omitting project keeps it.",
+        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name. Optional short project name, so cards show their project.",
         {
           workstream_id: id,
           name: required(100).optional(),
-          project: required(40).optional(),
+          project: required(40).optional().describe("Optional short project name, so cards show their project."),
           line: z
             .string()
             .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
