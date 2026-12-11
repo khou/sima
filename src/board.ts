@@ -16,6 +16,7 @@ import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
 import { STALE_AFTER_MS } from "./stale.js";
+import type { Limits } from "./limits.js";
 
 export function relativeAge(at: Date, now = Date.now()): string {
   const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60000));
@@ -64,7 +65,7 @@ async function board(pool: pg.Pool, w: string) {
   ).rows;
   return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
-export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number } = {}) {
+export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number; limits: Limits }) {
   mountDemoVideo(app);
   for (const [name, bytes] of Object.entries({
     ...icons,

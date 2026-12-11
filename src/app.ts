@@ -11,7 +11,9 @@ import { oauth, tokenLogging } from "./oauth.js";
 import { mountMcp } from "./mcp.js";
 import { BoardEvents } from "./events.js";
 import { mountBoard } from "./board.js";
-export function createApp(pool: pg.Pool, config: Config, gh = github(config), options: { keepaliveMs?: number } = {}) {
+import { defaultLimits, type Limits } from "./limits.js";
+export function createApp(pool: pg.Pool, config: Config, gh = github(config), options: { keepaliveMs?: number; limits?: Partial<Limits> } = {}) {
+  const limits = { ...defaultLimits(), ...options.limits };
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -99,9 +101,9 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
   loginRoutes(app, pool, config, gh);
   const provider = oauth(app, pool, config);
   app.all(["/consent", "/authorize"], (_req, res) => res.sendStatus(404));
-  mountMcp(app, pool, provider, config.PUBLIC_URL);
+  mountMcp(app, pool, provider, config.PUBLIC_URL, limits);
   const boardEvents = new BoardEvents(config.DATABASE_URL);
-  mountBoard(app, pool, config, boardEvents, options);
+  mountBoard(app, pool, config, boardEvents, { keepaliveMs: options.keepaliveMs, limits });
   app.use(
     (
       err: unknown,

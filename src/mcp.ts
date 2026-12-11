@@ -12,6 +12,7 @@ import { tx, hash, cardLimit, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 import { STALE_AFTER_MS } from "./stale.js";
+import type { Limits } from "./limits.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
@@ -45,6 +46,7 @@ export function mountMcp(
   pool: pg.Pool,
   provider: OAuthServerProvider,
   url: string,
+  limits: Limits,
 ) {
   const resource = new URL(url + "/mcp");
   const pending = new Map<string, Promise<void>>();
