@@ -19,18 +19,29 @@ export function validRedirect(uri: string) {
     return false;
   }
 }
-export async function metadata(id: string) {
+function guardedUrl(id: string, jwks = false) {
+  const url = new URL(id);
+  if (
+    url.protocol !== "https:" || url.port ||
+    url.username || url.password || url.hash
+  ) throw new Error("Invalid HTTPS URL");
+  // URL normalizes an explicit default port and empty credentials/fragments.
+  // Do not allow those in a key URL, even when the parsed fields are empty.
+  if (jwks && (!/^https:\/\/(?:\[[^\]]+\]|[^/?#:@\\]+)(?:[/?]|$)/i.test(id) || id.includes("#") ||
+    /[\0\r\n\t\\]/.test(id) || id !== id.trim())) throw new Error("Invalid key URL");
+  return url;
+}
+
+export function validJwks(value: unknown): value is { keys: unknown[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = (value as { keys?: unknown }).keys;
+  return Array.isArray(keys) && keys.length > 0 && keys.length <= 10;
+}
+
+export async function guardedJson(id: string, jwks = false): Promise<unknown> {
   try {
-    const url = new URL(id);
-    if (
-      url.protocol !== "https:" ||
-      url.port ||
-      url.pathname === "/" ||
-      url.username ||
-      url.password ||
-      url.hash
-    )
-      return;
+    const url = guardedUrl(id, jwks);
+    if (!jwks && url.pathname === "/") return;
     const signal = AbortSignal.timeout(5000);
     const addresses = await Promise.race([
       lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true }),
@@ -47,6 +58,9 @@ export async function metadata(id: string) {
       addresses.some((a) => ipaddr.process(a.address).range() !== "unicast")
     )
       return;
+    const contentType = jwks
+      ? /^application\/(?:json|jwk-set\+json)(?:\s*;|$)/i
+      : /^application\/json(?:\s*;|$)/i;
     const data = await new Promise<string>((resolve, reject) => {
       const req = https.get(
         url,
@@ -61,7 +75,7 @@ export async function metadata(id: string) {
         (res) => {
           if (
             res.statusCode !== 200 ||
-            !/^application\/json(?:\s*;|$)/i.test(
+            !contentType.test(
               String(res.headers["content-type"]),
             )
           ) {
@@ -85,7 +99,16 @@ export async function metadata(id: string) {
       );
       req.on("error", reject);
     });
-    const parsed = OAuthClientInformationFullSchema.parse(JSON.parse(data));
+    return JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function metadata(id: string) {
+  try {
+    const parsed = OAuthClientInformationFullSchema.parse(await guardedJson(id));
+    const method = parsed.token_endpoint_auth_method ?? "none";
     if (
       parsed.client_id !== id ||
       !parsed.redirect_uris.length ||
@@ -95,14 +118,19 @@ export async function metadata(id: string) {
           parsed.client_name.length > 100 ||
           parsed.client_name.includes("\0"))) ||
       !parsed.redirect_uris.every(validRedirect) ||
-      (parsed.token_endpoint_auth_method ?? "none") !== "none" ||
+      !["none", "private_key_jwt"].includes(method) ||
       parsed.client_secret !== undefined
     )
       return;
+    if (method === "private_key_jwt") {
+      if ((parsed.jwks === undefined) === (parsed.jwks_uri === undefined)) return;
+      if (parsed.jwks !== undefined && !validJwks(parsed.jwks)) return;
+      if (parsed.jwks_uri !== undefined) guardedUrl(parsed.jwks_uri, true);
+    }
     return {
       ...parsed,
       client_name: parsed.client_name?.trim(),
-      token_endpoint_auth_method: "none",
+      token_endpoint_auth_method: method,
     };
   } catch {
     return undefined;

@@ -39,6 +39,14 @@ Each connected bot appears in Connected apps on the board by name, with a remove
 
 sima supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
 
+CIMD clients use `none` (default) or `private_key_jwt` (RS256, PS256, ES256, EdDSA). They do not use client secrets.
+With `private_key_jwt`, specify exactly one of `jwks` or `jwks_uri`. A key set contains 1 to 10 keys.
+The `jwks_uri` uses HTTPS with no port, credentials or fragment. Fetches use the same limits and IP checks as CIMD.
+The token and revocation endpoints require signed assertions from these clients. The server checks the signature, client ID, audience, time claims and `jti`.
+The audience is the endpoint URL or issuer. Assertions expire in at most 10 minutes, with 30 seconds of clock skew.
+The `client_assertions` table stores each client ID and hash of `jti` until expiry plus clock skew to prevent reuse.
+Each authorization response to a client includes the exact metadata issuer in `iss` (RFC 9207).
+
 Every request is limited to one workspace. The server maps the OAuth token to the bot and its workspace.
 
 ## Client support

@@ -51,7 +51,10 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
     next();
   });
   app.get("/consent.css", (_req, res) => res.type("css").send(consentCss));
-  app.post("/token", tokenLogging);
+  app.use(["/token", "/revoke"], (req, res, next) => {
+    if (req.method === "POST") tokenLogging(req, res, next);
+    else next();
+  });
   const json = express.json({ limit: "64kb" });
   app.use(
     cookieParser(),

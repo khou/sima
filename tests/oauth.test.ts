@@ -29,6 +29,11 @@ test("bearer challenges and OAuth discovery", async () => {
     authorization_endpoint: f.base + "/authorize",
     token_endpoint: f.base + "/token",
     client_id_metadata_document_supported: true,
+    issuer: f.base + "/",
+    authorization_response_iss_parameter_supported: true,
+    token_endpoint_auth_methods_supported: ["client_secret_post", "none", "private_key_jwt"],
+    revocation_endpoint_auth_methods_supported: ["none", "client_secret_post", "private_key_jwt"],
+    token_endpoint_auth_signing_alg_values_supported: ["RS256", "PS256", "ES256", "EdDSA"],
   });
 });
 
@@ -78,6 +83,7 @@ test("unauthenticated authorization redirects to login with same-site return", a
   const location = new URL(response.headers.get("location")!, f.base);
   expect(location.origin).toBe(f.base);
   expect(location.pathname).toBe("/login");
+  expect(location.searchParams.has("iss")).toBe(false);
   const path = location.searchParams.get("return")!;
   expect(path).toMatch(/^\/authorize\?/);
   const target = new URL(path, f.base);
@@ -108,6 +114,7 @@ test("consent requires CSRF and denial returns access_denied without a code", as
   expect((await denied.clone().text()).includes("Connection denied")).toBe(true);
   const url = await consentCallback(denied);
   expect(url.searchParams.get("error")).toBe("access_denied");
+  expect(url.searchParams.get("iss")).toBe(f.base + "/");
   expect(url.searchParams.get("state")).toBe("client-state");
   expect(url.searchParams.has("code")).toBe(false);
   expect((await f.board(h)).bots).toEqual([]);
@@ -303,6 +310,7 @@ test("Cursor-like DCR consent survives parallel submits without issuing another 
     const callback = callbacks[0];
     expect(callback.origin + callback.pathname).toBe(redirect_uri);
     expect(callback.searchParams.get("state")).toBe("client-state");
+    expect(callback.searchParams.get("iss")).toBe(f.base + "/");
     const code = callback.searchParams.get("code")!;
     expect(code.length).toBe(43);
     expect((await f.pool.query("SELECT count(*) FROM oauth_codes c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE b.client_id=$1", [client])).rows[0].count).toBe("1");
@@ -371,4 +379,17 @@ test("consent failures are friendly and log only safe reason and request id", as
     expect(forbidden.status).toBe(403);
     expect(await forbidden.text()).toContain("Try connecting again from your bot.");
   } finally { log.mockRestore(); }
+});
+
+test("SDK authorization error redirect replaces iss and preserves registered query", async () => {
+  const uri = redirect + "?copy=1&iss=old";
+  const client = await f.register("Issuer test", uri);
+  const response = await f.authorize(client, undefined, {
+    redirect_uri: uri, code_challenge_method: "plain",
+  });
+  expect(response.status).toBe(302);
+  const callback = new URL(response.headers.get("location")!);
+  expect(callback.searchParams.get("error")).toBe("invalid_request");
+  expect(callback.searchParams.get("copy")).toBe("1");
+  expect(callback.searchParams.getAll("iss")).toEqual([f.base + "/"]);
 });

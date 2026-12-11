@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import type pg from "pg";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { logInfo } from "./log.js";
+import { rateLimit } from "express-rate-limit";
 import type { Express, Request, Response, NextFunction } from "express";
 import {
   OAuthServerProvider,
@@ -12,6 +13,7 @@ import {
   InvalidGrantError,
   InvalidTokenError,
   InvalidRequestError,
+  TooManyRequestsError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import {
   mcpAuthRouter,
@@ -20,6 +22,7 @@ import {
 import { hash, token, tx, notifyBoard } from "./db.js";
 import { csrf, escape, session } from "./web.js";
 import { metadata, validRedirect } from "./cimd.js";
+import { AssertionError, clientAssertions, signingAlgorithms } from "./client-assertion.js";
 import { consentPage } from "./consent-page.js";
 import type { Config } from "./config.js";
 let activeMetadata = 0;
@@ -85,9 +88,14 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       ),
     };
   }
+  // Pin the client lookup for the SDK, including a failed lookup. A cache refresh
+  // must not change the authentication method after the assertion check.
+  const requestClient = new AsyncLocalStorage<{ id: string; client: OAuthClientInformationFull | undefined }>();
   const provider: OAuthServerProvider = {
     clientsStore: {
       async getClient(id) {
+        const selected = requestClient.getStore();
+        if (selected?.id === id) return selected.client;
         if (id.length > 512) return;
         const row = (
           await pool.query(
@@ -317,6 +325,21 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       });
     },
   };
+  const opts = {
+    provider,
+    issuerUrl: new URL(config.PUBLIC_URL),
+    resourceServerUrl: resource,
+    // Keep the SDK's limits, but apply them before metadata/JWKS lookup and
+    // signature verification rather than after those operations.
+    tokenOptions: { rateLimit: false as const },
+    revocationOptions: { rateLimit: false as const },
+  };
+  const asMetadata = createOAuthMetadata(opts);
+  const issuer = asMetadata.issuer;
+  const withIssuer = (url: URL) => {
+    url.searchParams.set("iss", issuer);
+    return url.href;
+  };
   app.post("/consent", async (req, res) => {
     const s = await session(pool, req, config);
     const fail = (status: number, reason: string) => {
@@ -351,7 +374,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
         const url = new URL(existing.redirect_uri);
         if (row.params.state !== undefined) url.searchParams.set("state", row.params.state);
         url.searchParams.set("code", code);
-        return { location: url.href, name: existing.name, event: "consent_approved_repeat", client_id: row.client_id, bot_id: existing.id };
+        return { location: withIssuer(url), name: existing.name, event: "consent_approved_repeat", client_id: row.client_id, bot_id: existing.id };
       }
       const params = row.params as AuthorizationParams;
       if (!client) return { reason: "client_not_found" };
@@ -362,7 +385,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       if (req.body.decision === "deny") {
         await db.query("DELETE FROM consents WHERE hash=$1 AND workspace_id=$2", key);
         url.searchParams.set("error", "access_denied");
-        return { location: url.href, name: name(client), event: "consent_denied", client_id: client.client_id, bot_id: null };
+        return { location: withIssuer(url), name: name(client), event: "consent_denied", client_id: client.client_id, bot_id: null };
       } else {
         const bot = (
           await db.query(
@@ -381,7 +404,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
           [...key, JSON.stringify({ approved: true, state: params.state })],
         );
         url.searchParams.set("code", code);
-        return { location: url.href, name: name(client), event: "consent_approved", client_id: client.client_id, bot_id: bot.id };
+        return { location: withIssuer(url), name: name(client), event: "consent_approved", client_id: client.client_id, bot_id: bot.id };
       }
     });
     if (result.reason) return fail(400, result.reason);
@@ -402,17 +425,19 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       '<meta http-equiv="refresh" content="0;url=' + location + '">', title,
     ));
   });
-  const opts = {
-    provider,
-    issuerUrl: new URL(config.PUBLIC_URL),
-    resourceServerUrl: resource,
-  };
+
   app.get("/.well-known/oauth-authorization-server", (_req, res) =>
     res.set("Access-Control-Allow-Origin", "*").json({
-      ...createOAuthMetadata(opts),
+      ...asMetadata,
+      token_endpoint_auth_methods_supported: [
+        "client_secret_post", "none", "private_key_jwt",
+      ],
+      token_endpoint_auth_signing_alg_values_supported: signingAlgorithms,
+      authorization_response_iss_parameter_supported: true,
       revocation_endpoint_auth_methods_supported: [
         "none",
         "client_secret_post",
+        "private_key_jwt",
       ],
       client_id_metadata_document_supported: true,
     }),
@@ -436,11 +461,69 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       res.status(400).json({ error: "invalid_request" });
       return;
     }
-    next();
+    if (client) {
+      const redirect = res.redirect.bind(res);
+      const registered = typeof params.redirect_uri === "string"
+        ? params.redirect_uri : client.redirect_uris.length === 1 ? client.redirect_uris[0] : undefined;
+      const callback = (target: string) => {
+        if (!registered || !URL.canParse(target)) return target;
+        const url = new URL(target);
+        const expected = new URL(registered);
+        // SDK error redirects set these response parameters; all other query
+        // parameters must be identical to the registered callback.
+        const responseParams = ["error", "error_description", "error_uri", "state", "code", "iss"];
+        for (const field of responseParams) {
+          expected.searchParams.delete(field);
+        }
+        const base = new URL(url);
+        for (const field of responseParams) base.searchParams.delete(field);
+        return base.href === expected.href ? withIssuer(url) : target;
+      };
+      res.redirect = ((statusOrUrl: number | string, url?: string) =>
+        typeof statusOrUrl === "number"
+          ? redirect(statusOrUrl, callback(url!))
+          : redirect(callback(statusOrUrl))) as typeof res.redirect;
+    }
+    requestClient.run({ id: params.client_id, client }, next);
+  });
+  const authenticate = clientAssertions(pool);
+  for (const path of ["/token", "/revoke"]) {
+    const limit = rateLimit({
+      windowMs: 15 * 60 * 1000, max: 50,
+      standardHeaders: true, legacyHeaders: false,
+      message: new TooManyRequestsError(
+        path === "/token"
+          ? "You have exceeded the rate limit for token requests"
+          : "You have exceeded the rate limit for token revocation requests",
+      ).toResponseObject(),
+    });
+    app.use(path, (req, res, next) => {
+      if (req.method !== "POST") return next();
+      res.set("Access-Control-Allow-Origin", "*");
+      return limit(req, res, next);
+    });
+  }
+  // Match the SDK's router mount paths as well as the canonical endpoint paths.
+  app.use(["/token", "/revoke"], async (req, res, next) => {
+    if (req.method !== "POST") return next();
+    try {
+      const body = req.body ?? {};
+      const client = await authenticate(body, async id => provider.clientsStore.getClient(id),
+        req.baseUrl.toLowerCase() === "/revoke"
+          ? asMetadata.revocation_endpoint! : asMetadata.token_endpoint, issuer);
+      if (typeof body.client_id === "string") {
+        requestClient.run({ id: body.client_id, client }, next);
+      } else next();
+    } catch (err) {
+      if (!(err instanceof AssertionError)) return next(err);
+      reason(err.message);
+      res.locals.token_reason = err.message;
+      res.status(401).json({ error: "invalid_client", error_description: "Client authentication failed" });
+    }
   });
   // The SDK compares secrets directly; compare their digests instead.
-  app.post(["/token", "/revoke"], (req, _res, next) => {
-    if (typeof req.body?.client_secret === "string")
+  app.use(["/token", "/revoke"], (req, _res, next) => {
+    if (req.method === "POST" && typeof req.body?.client_secret === "string")
       req.body.client_secret = hash(req.body.client_secret);
     next();
   });
@@ -457,6 +540,7 @@ const oauthErrors = new Set([
 ]);
 
 export function tokenLogging(req: Request, res: Response, next: NextFunction) {
+  const route = (req.baseUrl || req.path).toLowerCase().replace(/\/$/, "");
   const send = res.send.bind(res);
   res.send = (body?: unknown) => {
     if (res.statusCode >= 400) {
@@ -464,7 +548,7 @@ export function tokenLogging(req: Request, res: Response, next: NextFunction) {
       try { if (typeof body === "string") payload = JSON.parse(body); } catch {}
       const error = payload?.error;
       logInfo("token_error", {
-        route: "/token",
+        route,
         error: typeof error === "string" && oauthErrors.has(error)
           ? error : res.statusCode === 400 || res.statusCode === 413 ? "invalid_request" : "server_error",
         reason: res.locals.token_reason ?? (payload?.error_description === "code_verifier does not match the challenge" ? "pkce_mismatch" : undefined),

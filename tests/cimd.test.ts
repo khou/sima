@@ -153,3 +153,35 @@ test("global metadata concurrency cap and client ID length", async () => {
     await Promise.all(pending);
   }
 });
+
+test("CIMD defaults to none", async () => {
+  serve(JSON.stringify({ ...doc, token_endpoint_auth_method: undefined }));
+  expect(await metadata(id)).toMatchObject(doc);
+});
+
+test("CIMD accepts private_key_jwt with an inline key set or HTTPS key URL", async () => {
+  for (const keySource of [{ jwks: { keys: [{ kty: "RSA" }] } }, { jwks_uri: "https://client.example/jwks" }]) {
+    const privateDoc = { ...doc, token_endpoint_auth_method: "private_key_jwt", ...keySource };
+    serve(JSON.stringify(privateDoc));
+    expect(await metadata(id)).toMatchObject(privateDoc);
+  }
+});
+
+test.each([
+  { token_endpoint_auth_method: "client_secret_basic" },
+  { token_endpoint_auth_method: "private_key_jwt" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: [] } },
+  { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: Array(11).fill({ kty: "RSA" }) } },
+  { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: [{}] }, jwks_uri: "https://client.example/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "http://client.example/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://client.example:444/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://client.example:443/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://@client.example/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://client.example/jwks#" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://user@client.example/jwks" },
+  { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "https://client.example/jwks#fragment" },
+  { client_secret: "fixture-secret" },
+])("rejects unsupported CIMD authentication metadata %#", async (overrides) => {
+  serve(JSON.stringify({ ...doc, ...overrides }));
+  expect(await metadata(id)).toBeUndefined();
+});

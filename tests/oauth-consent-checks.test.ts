@@ -15,7 +15,7 @@ test("returning page encodes client name and callback attributes", async () => {
   const href = html.match(/<a class="primary" href="([^"]+)">Continue<\/a>/)?.[1];
   const meta = html.match(/<meta http-equiv="refresh" content="([^"]+)">/)?.[1];
   for (const raw of [href, meta]) {
-    expect(Boolean(raw?.match(/https:\/\/example\.com\/a&#39;b\/callback\?copy=1(?:&amp;(?:state=client-state|code=[A-Za-z0-9_-]+)){2}$/))).toBe(true);
+    expect(Boolean(raw?.match(/https:\/\/example\.com\/a&#39;b\/callback\?copy=1(?:&amp;(?:state=client-state|code=[A-Za-z0-9_-]+|iss=[^&]+)){3}$/))).toBe(true);
     expect(Boolean(raw?.includes("&amp;code="))).toBe(true);
     expect(Boolean(raw?.includes("&amp;state="))).toBe(true);
   }
@@ -25,6 +25,7 @@ test("returning page encodes client name and callback attributes", async () => {
   expect(html.includes("<h1>" + encoded + "</h1>")).toBe(true);
   const callback = await consentCallback(response);
   expect(callback.searchParams.get("copy")).toBe("1");
+  expect(callback.searchParams.get("iss")).toBe(f.base + "/");
   expect(callback.searchParams.get("state")).toBe("client-state");
   expect(Boolean(callback.searchParams.get("code"))).toBe(true);
 });
