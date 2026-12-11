@@ -113,6 +113,17 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   .landing-preview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main.board-columns { grid-template-columns: repeat(4, max(260px, 85vw)); }
 }
+@media (max-width: 640px) {
+  body.board { padding-inline: 12px; }
+  main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
+  .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: 16px; }
+  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name) { font-size: 14px; }
+  .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
+    min-width: 44px; min-height: 44px;
+  }
+  .board-details summary { padding-block: 11px; }
+  .board .setup-block pre { padding-right: 60px; }
+}
 @media (max-width: 540px) {
   .landing-preview { grid-template-columns: minmax(0, 1fr); }
 }

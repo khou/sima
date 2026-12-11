@@ -1,19 +1,16 @@
 import { chromium, type Browser } from "playwright";
-import { createServer, type Server } from "node:http";
+import { createServer } from "node:http";
 import { randomUUID, createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { CheckError, check, listen, close, seedMobileCards } from "./browser-support.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
 import { testPng } from "../tests/png-fixture.js";
 
-class CheckError extends Error {}
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new CheckError(message);
-}
 declare const stream: EventSource;
 declare const pending: boolean;
 declare const running: boolean;
@@ -27,20 +24,6 @@ async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
     console.error("FAIL " + name + (error instanceof CheckError ? ": " + error.message : error instanceof Error ? ": " + error.name : ""));
     throw new Error("Step failed");
   }
-}
-async function listen(server: Server, host = "localhost") {
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, host, resolve);
-  });
-  const address = server.address();
-  check(address && typeof address !== "string", "Missing listener");
-  return address.port;
-}
-async function close(server: Server) {
-  if (!server.listening) return;
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 const database = process.env.DATABASE_URL ?? process.env.DATABASE_URL_TEST ?? "postgres://sima@localhost:55432/sima_browser_test";
 if (!decodeURIComponent(new URL(database).pathname.slice(1)).endsWith("_test")) throw new Error("Test database name must end in _test");
@@ -624,6 +607,44 @@ async function main() {
     check(await page.evaluate(() => document.documentElement.dataset.liveMarker === "avatar-preserved" &&
       performance.getEntriesByType("navigation").length === 1), "Navigation during avatar color update");
     check(boardErrors === 0, "Signed-in board console or CSP errors");
+  });
+  await step("Mobile board layout at 390x844", async () => {
+    const { rows } = await pool.query("SELECT bot_id FROM cards WHERE id=$1", [workstream]);
+    await seedMobileCards(pool, rows[0].bot_id, 12);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base);
+    const columns = page.locator(".board-column");
+    const board = page.locator("main.board-columns");
+    for (const theme of ["light", "dark", "glass"]) {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.locator(`[data-theme-value="${theme}"]`).click();
+      check(await page.locator("html").getAttribute("data-theme") === theme, "Wrong theme");
+      await page.getByRole("button", { name: "Close settings" }).click();
+      await columns.first().scrollIntoViewIfNeeded();
+      check(await columns.evaluateAll(els => els.every(el => Math.abs(el.getBoundingClientRect().width - innerWidth) <= 24)), "Mobile column width: " + theme);
+      check(await board.evaluate(el => getComputedStyle(el).scrollSnapType === "x mandatory"), "Missing mobile snap");
+      check(await page.locator(".board article h3, .board .question").evaluateAll(els => els.length > 0 && els.every(el => parseFloat(getComputedStyle(el).fontSize) >= 16)), "Small card text");
+      check(await page.locator(".board :is(.card-footer, .live-line, .creator, .age, .question-context, .bot-name)").evaluateAll(els => els.length > 0 && els.every(el => parseFloat(getComputedStyle(el).fontSize) >= 14)), "Small card metadata");
+      check(await page.getByRole("textbox", { name: "Your answer" }).first().isVisible(), "Missing input fixture");
+      check(await page.locator(".settings-button, .board article button, .board article input:not([type=hidden])").evaluateAll(els => els.every(el => {
+        const { width, height } = el.getBoundingClientRect();
+        return width >= 44 && height >= 44;
+      })), "Small mobile tap target: " + theme);
+      await columns.nth(1).scrollIntoViewIfNeeded();
+      check(await board.evaluate(el => el.scrollLeft > 0 && Math.abs(el.children[1].getBoundingClientRect().left - el.getBoundingClientRect().left) < 1), "Second column did not snap into view");
+      check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
+        el.scrollTop = 0;
+        const tops = els.map(other => other.scrollTop);
+        el.scrollTop = 100;
+        return el.scrollTop > 0 && els.every((other, i) => other === el || other.scrollTop === tops[i]);
+      })), "Columns do not scroll independently: " + theme);
+      check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth && scrollX === 0), "Mobile page overflow: " + theme);
+    }
+    await page.setViewportSize({ width: 320, height: 844 });
+    check(await columns.evaluateAll(els => els.every(el => Math.abs(el.getBoundingClientRect().width - innerWidth) <= 24)), "Narrow phone column width");
+    await page.setViewportSize({ width: 768, height: 844 });
+    check(await columns.evaluateAll(els => els.every(el => Math.abs(el.getBoundingClientRect().width - Math.max(260, innerWidth * .85)) < 1)), "Tablet column width changed");
+    await page.setViewportSize({ width: 1280, height: 720 });
   });
   await step("Chrome rejects foreign-origin form submissions", async () => {
     const before = await page.request.get(base + "/api/board");
