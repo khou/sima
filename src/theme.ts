@@ -134,7 +134,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
   padding: 12px 0; border-bottom: 1px solid var(--border); }
 .brand, .header-actions { display: flex; align-items: center; gap: var(--space); }
 .brand, .brand-mini { position: relative; flex: none; border: 2px solid var(--brand-violet);
-  border-radius: 999px; background: var(--brand-fill); font-weight: 700; }
+  border-radius: calc(7px * var(--font-scale, 1)); background: var(--brand-fill); font-weight: 700; }
 @supports (mask-composite: exclude) {
   .brand, .brand-mini { border-color: transparent; background-clip: padding-box; }
   .brand::before, .brand-mini::before { content: ""; position: absolute; inset: -2px; padding: 2px;
