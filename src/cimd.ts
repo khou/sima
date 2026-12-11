@@ -22,8 +22,15 @@ export function validRedirect(uri: string) {
 }
 // RFC 8252 section 7.3: a registered loopback URI without a port accepts any port.
 // A registered port, or a non-loopback URI, still needs an exact match.
+// An explicit ":80" is normalized away by URL, so check the raw registered string.
+function portlessHttp(r: string) {
+  const authority = /^http:\/\/([^/?#]*)/i.exec(r)?.[1];
+  if (authority === undefined) return false;
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  return !(host.startsWith("[") ? host.slice(host.indexOf("]") + 1) : host).includes(":");
+}
 export function redirectRegistered(uri: string, registered: readonly string[]) {
-  return registered.some(r => r === uri || (new URL(r).port === "" && validRedirect(uri) && redirectUriMatches(uri, r)));
+  return registered.some(r => r === uri || (portlessHttp(r) && validRedirect(uri) && redirectUriMatches(uri, r)));
 }
 function guardedUrl(id: string, jwks = false) {
   const url = new URL(id);
