@@ -51,6 +51,24 @@ test.each([
   expect(renderMarkdown(source)).toBe(source);
 });
 
+test.each([
+  ["**bold**", "<strong>bold</strong>"],
+  ["a **b c** d", "a <strong>b c</strong> d"],
+  ["(**x**)", "(<strong>x</strong>)"],
+])("renders bold in %s", (source, html) => {
+  expect(renderMarkdown(source)).toBe(html);
+});
+
+test.each([
+  "**/node_modules/**",
+  "**/x/**",
+  "a/**/b",
+  "src/**",
+  "glob **/*.ts and **/*.tsx",
+])("preserves literal double asterisks in %s", (source) => {
+  expect(renderMarkdown(source)).toBe(source);
+});
+
 test.each(["<", "<a"])("renders 50,000 unclosed %j prefixes in under 500 ms", (prefix) => {
   const source = prefix.repeat(50_000);
   const start = performance.now();
