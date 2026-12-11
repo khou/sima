@@ -54,7 +54,7 @@ npm start
 | Variable | Required | Purpose | Example |
 |---|---|---|---|
 | `DATABASE_URL` | yes | Postgres connection URL. Live board updates use `LISTEN`, so use a direct connection or a PgBouncer session-mode pool, not transaction mode. | `postgres://sima:pw@db:5432/sima` |
-| `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, loopback addresses, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
+| `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, 127.0.0.1, ::1, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
 | `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
 | `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
