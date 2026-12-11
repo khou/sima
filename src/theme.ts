@@ -28,7 +28,7 @@ export const themeInitJs = `(() => {
   const root = document.documentElement;
   const fixed = root.dataset.themeFixed === 'glass';
   const validTheme = theme => theme === 'light' || theme === 'dark' || theme === 'glass';
-  let chosen = 'glass';
+  let chosen = validTheme(root.dataset.boardMode) ? root.dataset.boardMode : 'glass';
   if (!fixed) {
     try {
       const saved = localStorage.getItem('sima-theme');
@@ -126,12 +126,13 @@ export const themeCss = `
 ${glassRoot} { ${glass} }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--page-background); color: var(--text);
-  font: 14px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  font-size: calc(14px * var(--font-scale, 1)); line-height: 1.5;
+  font-family: var(--font-family, "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif); }
 code { font-family: inherit; }
 header { display: flex; align-items: center; justify-content: space-between; gap: var(--space);
   padding: 12px 0; border-bottom: 1px solid var(--border); }
 .brand, .header-actions { display: flex; align-items: center; gap: var(--space); }
-.brand { font-size: 18px; font-weight: 700; letter-spacing: -.025em; }
+.brand { font-size: calc(18px * var(--font-scale, 1)); font-weight: 700; letter-spacing: -.025em; }
 .brand h1 { font: inherit; margin: 0; }
 .brand svg { width: 28px; height: 28px; flex-shrink: 0; }
 button, input, a.primary, .landing-signin { font: inherit; min-width: 0; border: 1px solid var(--border-strong);
@@ -150,7 +151,7 @@ button.primary:hover, a.primary:hover, .landing-signin:hover { background: var(-
   padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
 .settings-panel::backdrop { background: rgb(0 0 0 / 20%); }
 .settings-heading, .settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space); }
-.settings-heading h2 { margin: 0; font-size: 18px; }
+.settings-heading h2 { margin: 0; font-size: calc(18px * var(--font-scale, 1)); }
 .settings-row { margin-top: 12px; font-weight: 600; }
 .theme-options { display: flex; gap: 4px; }
 .theme-option { padding: 6px 9px; }

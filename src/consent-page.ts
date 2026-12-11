@@ -14,9 +14,9 @@ export const consentCss = `
   main { width: 100%; max-width: 480px; padding: clamp(22px, 6vw, 36px);
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; overflow-wrap: anywhere; }
-  h1 { font-size: clamp(24px, 5vw, 30px); line-height: 1.2; margin: 12px 0 16px; }
+  h1 { font-size: calc(clamp(24px, 5vw, 30px) * var(--font-scale, 1)); line-height: 1.2; margin: 12px 0 16px; }
   p { margin: 0 0 20px; color: var(--text-muted); }
-  .eyebrow, .note { font-size: 13px; }
+  .eyebrow, .note { font-size: calc(13px * var(--font-scale, 1)); }
   .eyebrow { margin-bottom: 0; font-weight: 600; }
   .note { border-top: 1px solid var(--border); padding-top: 16px; }
   form { display: flex; gap: 10px; flex-wrap: wrap; }

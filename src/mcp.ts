@@ -10,6 +10,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
+import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
@@ -401,6 +402,26 @@ export function mountMcp(
           ).rows[0];
           if (!card) return;
           return card;
+        },
+      );
+      tool(
+        "set_board_theme",
+        "Change the board look only when the human asks. Send only the fields to change. The other fields stay the same. Use light, dark, glass or system for mode. Use a six-digit hex color (such as #3b82f6) for accent. Use \"default\" for accent to restore the default accent. Use inter, system, serif or mono for font. Use small, default or large for font_size. Pass your own bot name in name. The change shows when the board loads again. The human can still select a local mode in the settings dialog.",
+        {
+          name: required(100),
+          mode: z.enum(modes).optional(),
+          accent: z.union([z.string().regex(accentPattern).transform(value => value.toLowerCase()), z.literal("default")]).optional(),
+          font: z.enum(fonts).optional(),
+          font_size: z.enum(fontSizes).optional(),
+        },
+        async (db, a) => {
+          const row = a.mode === undefined && a.accent === undefined && a.font === undefined && a.font_size === undefined
+            ? await readBoardTheme(db, w)
+            : (await db.query(
+                "INSERT INTO workspace_settings(workspace_id,mode,accent,font,font_size,updated_by_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (workspace_id) DO UPDATE SET mode=COALESCE(EXCLUDED.mode,workspace_settings.mode),accent=CASE WHEN $7::boolean THEN NULL ELSE COALESCE(EXCLUDED.accent,workspace_settings.accent) END,font=COALESCE(EXCLUDED.font,workspace_settings.font),font_size=COALESCE(EXCLUDED.font_size,workspace_settings.font_size),updated_by_name=EXCLUDED.updated_by_name,updated_at=now() RETURNING mode,accent,font,font_size",
+                [w, a.mode ?? null, a.accent === "default" ? null : a.accent ?? null, a.font ?? null, a.font_size ?? null, a.name, a.accent === "default"],
+              )).rows[0];
+          return boardThemeSettings(row);
         },
       );
       const transport = new StreamableHTTPServerTransport({

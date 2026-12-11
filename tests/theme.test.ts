@@ -113,6 +113,25 @@ test("theme buttons save board choices without changing public pages and fall ba
   }
 });
 
+test.each(["light", "dark", "glass", "system", "invalid", undefined])("workspace mode %s respects local choice and fixed Glass", async boardMode => {
+  const script = await (await f.req("/theme.js")).text();
+  const valid = (value: string | null | undefined) => value && ["light", "dark", "glass"].includes(value) ? value : undefined;
+  for (const stored of [null, "invalid", "light", "dark", "glass"]) {
+    for (const fixed of [false, true]) {
+      const dataset: { boardMode?: string; themeFixed?: string; theme?: string } = { boardMode };
+      if (fixed) dataset.themeFixed = "glass";
+      const matchMedia = vi.fn();
+      runInNewContext(script, {
+        document: { documentElement: { dataset }, querySelectorAll: () => [], addEventListener: () => {} },
+        localStorage: { getItem: () => stored },
+        matchMedia,
+      });
+      expect(dataset.theme).toBe(fixed ? "glass" : valid(stored) ?? valid(boardMode) ?? "glass");
+      expect(matchMedia).not.toHaveBeenCalled();
+    }
+  }
+});
+
 test("Inter font is served with immutable caching and the original bytes", async () => {
   const response = await f.req("/fonts/inter-5.3.1-latin-wght-normal.woff2");
   expect(response.status).toBe(200);
@@ -164,14 +183,17 @@ test("all rendered pages share theme assets, settings dialog and CSP, with Glass
     expect(response.headers.get("content-security-policy")).toContain("img-src 'self'");
     const html = await response.text();
     expect(html, name).toContain(content);
-    expect(html.match(/<html\b[^>]*>/)?.[0], name).toBe(name === "board" ? '<html lang="en">' : '<html lang="en" data-theme-fixed="glass">');
+    expect(html.match(/<html\b[^>]*>/)?.[0], name).toBe(name === "board" ? '<html lang="en" data-board-mode="system">' : '<html lang="en" data-theme-fixed="glass">');
     const head = html.match(/<head>(.*?)<\/head>/s)?.[1] ?? "";
     expect(head).toContain('<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/inter-5.3.1-latin-wght-normal.woff2">');
     expect(head).toContain('<script src="/theme.js"></script>');
     expect(head).toContain('<meta name="color-scheme" content="light dark">');
     expect(head).toMatch(/href="\/theme\.css".*href="\/(?:style|consent)\.css"/s);
-    if (name === "board") expect(head).toMatch(/href="\/style\.css".*href="\/avatar-colors\.css"/s);
-    else expect(head).not.toContain("/avatar-colors.css");
+    if (name === "board") expect(head).toMatch(/href="\/style\.css".*href="\/avatar-colors\.css".*href="\/board-theme\.css\?v=[0-9a-f]+"/s);
+    else {
+      expect(head).not.toContain("/avatar-colors.css");
+      expect(head).not.toContain("/board-theme.css");
+    }
     for (const icon of [
       '<link rel="icon" href="/logo.svg" type="image/svg+xml">',
       '<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">',

@@ -13,9 +13,12 @@ export const escape = (s: unknown) =>
         c
       ]!,
   );
-export const page = (body: string, landing: boolean | "board" = false) =>
-  '<!doctype html><html lang="en"' + (landing === "board" ? "" : ' data-theme-fixed="glass"') + '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>sima</title>' + themeHead + '<link rel="stylesheet" href="/style.css">' +
+export const page = (body: string, landing: boolean | "board" = false, theme?: { themeVersion: string; mode: string }) =>
+  '<!doctype html><html lang="en"' + (landing === "board" ? "" : ' data-theme-fixed="glass"') +
+  (theme ? ' data-board-mode="' + escape(theme.mode) + '"' : "") +
+  '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>sima</title>' + themeHead + '<link rel="stylesheet" href="/style.css">' +
   (landing === "board" ? '<link rel="stylesheet" href="/avatar-colors.css">' : "") +
+  (theme ? '<link rel="stylesheet" href="/board-theme.css?v=' + escape(theme.themeVersion) + '">' : "") +
   "</head><body" +
   (landing === "board" ? ' class="board"' : landing ? ' class="landing"' : "") +
   ">" +

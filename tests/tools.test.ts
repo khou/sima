@@ -16,7 +16,7 @@ const rule = [
   steRule,
 ];
 
-test("all five tools change or read the expected board state", async () => {
+test("workstream tools change or read the expected board state", async () => {
   const h = await f.human(20),
     { client: c, id } = await f.bot(h);
   const card = async (id: string) =>
@@ -81,8 +81,11 @@ test("every tool delivers pending answers twice with rules", async () => {
     ["set_status", { workstream_id: workstream, status: "review" }],
     ["ask", question(other)],
     ["check_answers", {}],
+    ["set_board_theme", { name: "Bot" }],
   ] as const) {
-    const q = (await call(c, "ask", question(workstream))).result.id;
+    const target = name === "set_board_theme" ? (await call(c, "start_workstream", { subject: "Named work", name: "Bot" })).result.id : workstream;
+    const answerArgs = name === "set_board_theme" ? { name: "Bot" } : {};
+    const q = (await call(c, "ask", question(target))).result.id;
     expect(
       (await f.api(h, "/questions/" + q + "/answer", { answer: name })).status,
     ).toBe(200);
@@ -92,8 +95,8 @@ test("every tool delivers pending answers twice with rules", async () => {
       expect.objectContaining({ id: q, answer: name }),
     ]);
     for (const line of rule) expect(data.rules).toContain(line);
-    expect((await call(c, "check_answers")).unread_answers).toEqual(data.unread_answers);
-    expect((await call(c, "check_answers")).unread_answers).toEqual([]);
+    expect((await call(c, "check_answers", answerArgs)).unread_answers).toEqual(data.unread_answers);
+    expect((await call(c, "check_answers", answerArgs)).unread_answers).toEqual([]);
   }
 });
 
@@ -172,7 +175,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes seven tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes eight tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -186,6 +189,7 @@ test("discovery exposes seven tools, instructions, setup prompt and schema", asy
     "ask",
     "check_answers",
     "set_avatar",
+    "set_board_theme",
     "set_status",
     "start_workstream",
     "update",
@@ -196,6 +200,13 @@ test("discovery exposes seven tools, instructions, setup prompt and schema", asy
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
     "Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
   );
+  const theme = tools.find(tool => tool.name === "set_board_theme");
+  expect(theme?.inputSchema.required).toEqual(["name"]);
+  expect(Object.keys(theme?.inputSchema.properties ?? {}).sort()).toEqual(["accent", "font", "font_size", "mode", "name"]);
+  expect(theme?.description).toContain("Change the board look only when the human asks.");
+  expect(c.getInstructions()).not.toContain("Change the board look");
+  for (const tool of tools.filter(tool => tool.name !== "set_board_theme"))
+    expect(tool.description).not.toContain("Change the board look");
   expect(c.getInstructions()).toContain("Start one workstream for each separate task or goal.");
   expect(c.getInstructions()).not.toMatch(/todo|to-do|parked/i);
   expect(c.getInstructions()).toContain("input (Needs your input)");

@@ -8,6 +8,7 @@ import { tx, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { boardCss } from "./board-style.js";
+import { boardThemeCss, boardThemeSettings, boardThemeVersion, readBoardTheme } from "./board-theme.js";
 import { icons } from "./assets.js";
 import { interFont, interFontUrl, interLicense } from "./font.js";
 import { avatarHash, avatarColor } from "./avatar.js";
@@ -95,6 +96,18 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + "}"
     ).join("\n"));
   });
+  app.get("/board-theme.css", async (req, res) => {
+    const s = await session(pool, req, config);
+    if (!s) {
+      res.sendStatus(401);
+      return;
+    }
+    const row = await readBoardTheme(pool, s.workspace_id);
+    const css = boardThemeCss(row);
+    const version = boardThemeVersion(row);
+    res.vary("Cookie").set("Cache-Control", req.query.v === version ? "private, max-age=31536000, immutable" : "no-store")
+      .type("css").send(css);
+  });
   app.get("/", async (req, res) => {
     const s = await session(pool, req, config);
     if (!s) {
@@ -164,6 +177,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       return;
     }
     const { cards, bots } = await board(pool, s.workspace_id);
+    const theme = await readBoardTheme(pool, s.workspace_id);
     const setupUrl = e(config.PUBLIC_URL + "/mcp.");
     const setupText = e(setup(config.PUBLIC_URL)).replace(
       setupUrl,
@@ -268,6 +282,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           <p>Either the bot adds sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
           </div>`) + '<script src="/refresh.js"></script>',
         "board",
+        { themeVersion: boardThemeVersion(theme), mode: boardThemeSettings(theme).mode },
       ),
     );
   });
@@ -319,6 +334,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               return;
             }
             if (!response.ok || (response.redirected && new URL(response.url).pathname === '/login') || !columns || !bots || !summary) {
+              location.reload();
+              return;
+            }
+            const themeLink = root => root.querySelector('link[href^="/board-theme.css"]')?.getAttribute('href');
+            if (doc.documentElement.dataset.boardMode !== document.documentElement.dataset.boardMode ||
+                themeLink(doc) !== themeLink(document)) {
               location.reload();
               return;
             }

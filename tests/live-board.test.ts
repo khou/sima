@@ -190,6 +190,7 @@ test("all board writes notify on commit, but rejected and read-only calls do not
       expect((await notified(() => f.api(h, "/cards/" + id + "/context-request"))).status).toBe(200);
     }
     await notified(() => call(bot.client, "update", { workstream_id: id, line: "Working" }));
+    await notified(() => call(bot.client, "set_board_theme", { name: "Bot", mode: "dark" }));
     await notified(() => call(bot.client, "set_status", { workstream_id: id, status: "review" }));
     await notified(() => call(bot.client, "set_status", { workstream_id: id, status: "input", need: "Help" }));
     await notified(() => call(bot.client, "ask", question(id)));

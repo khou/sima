@@ -392,6 +392,50 @@ async function main() {
     check(result && !Array.isArray(result) && result.id, "Missing result ID");
     return result.id;
   }
+  await step("Bot sets board theme and local mode overrides only the mode", async () => {
+    await page.goto(base);
+    await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+    const before = await page.locator("body").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    await page.evaluate(() => localStorage.removeItem("sima-theme"));
+    const cog = page.getByRole("button", { name: "Settings", exact: true });
+    const dialog = page.locator("#settings-panel");
+    const themeLink = page.locator('link[href^="/board-theme.css"]');
+    const originalVersion = await themeLink.getAttribute("href");
+    await cog.click();
+    await call("set_board_theme", { name: "SIMA local e2e bot", mode: "glass" });
+    await page.waitForFunction(() => pending && !running);
+    check(await dialog.isVisible() && await themeLink.getAttribute("href") === originalVersion, "Theme refreshed while settings were open");
+    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.boardMode === "glass");
+    await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+    const modeVersion = await themeLink.getAttribute("href");
+    check(modeVersion !== originalVersion, "Mode change did not reload the board");
+    await call("set_board_theme", { name: "SIMA local e2e bot", accent: "#d9480f", font_size: "large" });
+    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() === "#d9480f");
+    check(await themeLink.getAttribute("href") !== modeVersion, "CSS-only theme change did not reload the board");
+    const assertAccent = async () => {
+      check(await page.locator("html").evaluate(el => getComputedStyle(el).getPropertyValue("--accent").trim()) === "#d9480f", "Wrong board accent");
+      await page.waitForFunction(() => {
+        const selected = document.querySelector('.theme-option[aria-pressed="true"]')!;
+        return getComputedStyle(selected).backgroundColor === "rgb(217, 72, 15)";
+      });
+    };
+    check(await page.locator("html").getAttribute("data-theme") === "glass", "Workspace glass mode not applied");
+    check(await page.locator("body").evaluate(el => parseFloat(getComputedStyle(el).fontSize)) > before, "Board font size did not increase");
+    await cog.click();
+    await assertAccent();
+    await dialog.getByRole("button", { name: "Light", exact: true }).click();
+    await page.mouse.move(0, 0);
+    check(await page.locator("html").getAttribute("data-theme") === "light", "Local light mode not applied");
+    await assertAccent();
+    await dialog.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.mouse.move(0, 0);
+    check(await page.locator("html").getAttribute("data-theme") === "dark", "Local dark mode not applied");
+    await assertAccent();
+    await dialog.getByRole("button", { name: "Glass", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  });
   const workstream = await step("start_workstream", () => idCall("start_workstream", { subject: "Chrome smoke test" }));
   const questionId = await step("ask", () => idCall("ask", {
     workstream_id: workstream, question: "Proceed?", options: ["Yes", "No"], context: "Browser decision",
@@ -476,6 +520,7 @@ async function main() {
         return Math.abs(input.getBoundingClientRect().top - button.getBoundingClientRect().top) < 2;
       });
       check(row, "Answer controls must share a row");
+      check(await page.getByRole("button", { name: "Answer", exact: true }).evaluate(el => getComputedStyle(el).backgroundColor) === "rgb(217, 72, 15)", "Answer button did not use the custom accent");
     }
     check(boardErrors === 0, "Landing, board or consent console errors");
     check(cspViolations === 0, "Landing, board or consent CSP violations");
@@ -495,6 +540,7 @@ async function main() {
     });
     check(box.width >= 24 && box.height >= 24, "Desktop context button is too small");
     await page.setViewportSize({ width: 320, height: 844 });
+    check(await page.locator("html").evaluate(el => getComputedStyle(el).getPropertyValue("--font-scale").trim()) === "1.15", "Expected large font scale for mobile context");
     for (const theme of ["Light", "Dark", "Glass"]) {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       const dialog = page.locator("#settings-panel");
