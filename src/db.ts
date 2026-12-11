@@ -66,4 +66,14 @@ export async function cleanup(pool: pg.Pool) {
     "DELETE FROM oauth_clients c WHERE created_at<now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM bots WHERE client_id=c.client_id)",
   ])
     await pool.query(sql);
+  await tx(pool, async (db) => {
+    const expired = (
+      await db.query(
+        "SELECT id FROM cards WHERE status='done' AND done_at < now() - interval '7 days' FOR UPDATE",
+      )
+    ).rows.map((card) => card.id);
+    if (!expired.length) return;
+    await db.query("DELETE FROM questions WHERE card_id=ANY($1::uuid[])", [expired]);
+    await db.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [expired]);
+  });
 }
