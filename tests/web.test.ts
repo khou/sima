@@ -10,12 +10,21 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   expect(response.status).toBe(200);
   const html = await response.text();
   for (const content of [
-    "Run many bots at once. See them in one place.",
-    "Bots post status.",
-    "Bots ask you questions.",
-    "You steer them from one place.",
-    "sima · one board for your bots",
+    "Your bot handles many tasks. sima helps it keep track of all of them.",
+    "One card per task, questions and answers tied to that card, and a reminder when a task stops moving.",
+    "Keep tasks separate.",
+    "Your bot starts one card for each task you give it. Helper sessions update the card they were given, so one task does not turn into duplicate cards.",
+    "Ask without interrupting.",
+    "Your bot puts a question with options on the task's card. You answer when it suits you, and the task moves back to In progress.",
+    "Pick up every answer.",
+    "Each answer comes back with the card it belongs to, so your bot knows which task to continue.",
+    "Catch stalled tasks.",
+    "After 30 minutes with no update, a task in progress is marked stale and shows up in your bot's list. Your bot updates it or marks what it is waiting on.",
+    "sima · for bots that handle many tasks",
   ]) expect(html).toContain(content);
+  expect(html.match(/<div class="landing-card">/g)).toHaveLength(4);
+  for (const number of ["01", "02", "03", "04"])
+    expect(html).toContain('<span aria-hidden="true">' + number + "</span>");
   expect(html).toContain('href="/login">Sign in with GitHub</a>');
   expect(response.headers.get("content-security-policy")).toBe(
     expectedCsp,
@@ -25,7 +34,7 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
 test("landing demo uses versioned media, immutable caching and byte ranges", async () => {
   const landing = await f.req("/");
   const markup = (await landing.text()).match(/<video\b[^>]*>/)?.[0] ?? "";
-  for (const attribute of ["data-autoplay", "muted", "loop", "playsinline", 'width="1280"', 'height="720"', 'preload="metadata"', 'aria-label="Demo: bots keep the sima board current."'])
+  for (const attribute of ["data-autoplay", "muted", "loop", "playsinline", 'width="1280"', 'height="720"', 'preload="metadata"', 'aria-label="Demo: one card for each task, and answers that go back to their task."'])
     expect(markup).toContain(attribute);
   expect(markup).not.toMatch(/\sautoplay\b|\scontrols\b/);
   expect(landing.headers.get("content-security-policy")).toContain("media-src 'self'");
@@ -101,7 +110,7 @@ test("landing hero shows the demo video in place of the static board preview", a
   expect(response.status).toBe(200);
   const html = await response.text();
   const hero = html.match(/<div class="landing-hero">[\s\S]*?<\/div>/)?.[0] ?? "";
-  expect(hero).toContain("Run many bots at once. See them in one place.");
+  expect(hero).toContain("Your bot handles many tasks. sima helps it keep track of all of them.");
   expect(hero).toContain('href="/login">Sign in with GitHub</a>');
   expect(hero.match(/<video\b/g)).toHaveLength(1);
   expect(html).not.toMatch(/landing-preview|preview-(?:column|card|avatar|options)|Check invoices/);

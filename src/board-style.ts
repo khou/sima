@@ -125,7 +125,10 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   .board .setup-block pre { padding-right: 60px; }
 }
 @media (min-width: 760px) {
-  .landing-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .landing-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .landing-card { padding: 26px; }
+}
+@media (min-width: 1100px) {
+  .landing-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 `;

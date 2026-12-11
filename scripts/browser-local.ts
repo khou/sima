@@ -232,10 +232,10 @@ async function main() {
     }
     await dialog.getByRole("button", { name: "Close settings" }).click();
     const heroHeading = page.locator(".landing-hero h1");
-    check(await heroHeading.textContent() === "Run many bots at once. See them in one place.", "Missing landing headline");
+    check(await heroHeading.textContent() === "Your bot handles many tasks. sima helps it keep track of all of them.", "Missing landing headline");
     check(await page.locator(".landing-preview").count() === 0, "Static landing preview still present");
     await page.evaluate(() => document.fonts.ready);
-    for (const width of [320, 540, 541, 900, 901, 1440]) {
+    for (const width of [320, 390, 540, 541, 760, 900, 901, 1100, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Landing overflow at " + width);
     }
