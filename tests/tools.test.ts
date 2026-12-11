@@ -156,7 +156,7 @@ test("stores multiline updates and renders Markdown in card subtext", async () =
   const asked = {
     ...question(id),
     question: "[Review](https://example.com/review)\n1. Read\n2. Reply",
-    context: "Read **the notes**.\n\n- Check the logs",
+    context: 'Read **the notes**.\n\n- Check the logs\n- [x](http://a" onmouseover="x)',
   };
   expect((await call(c, "update", {
     workstream_id: id,
@@ -170,7 +170,7 @@ test("stores multiline updates and renders Markdown in card subtext", async () =
   const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
   expect(html).toContain('<div class="live-line"><a href="https://example.com/build" target="_blank" rel="noopener noreferrer">Build</a><ul><li>Built</li><li>Tested</li></ul></div>');
   expect(html).toContain('<div class="question"><a href="https://example.com/review" target="_blank" rel="noopener noreferrer">Review</a><ol><li>Read</li><li>Reply</li></ol></div>');
-  expect(html).toContain('<div class="question-context"><p>Read <strong>the notes</strong>.</p><ul><li>Check the logs</li></ul></div>');
+  expect(html).toContain('<div class="question-context"><p>Read <strong>the notes</strong>.</p><ul><li>Check the logs</li><li>[x](http://a&quot; onmouseover=&quot;x)</li></ul></div>');
   expect((await f.board(h)).cards.find((card: { id: string }) => card.id === id)).toMatchObject({
     live_line: line, question: asked.question, context: asked.context,
   });

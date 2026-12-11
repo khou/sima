@@ -114,7 +114,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 ## MCP tools
 
 - `start_workstream(subject, name?, project?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name. Optional `project` (1 to 40 characters after trimming, no NUL) shows as a small label above the card title.
-- `update(workstream_id, line, name?, project?)`: update the required current status sentence on a notable change on a workstream the bot owns. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to claim a card that has no bot name. This does not change an existing bot name. On a bot-created card with no bot name, the claim also sets the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
+- `update(workstream_id, line, name?, project?)`: Set the short status on a workstream the bot owns only on a notable change. The line is required and can use Markdown, including lists. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to claim a card that has no bot name. This does not change an existing bot name. On a bot-created card with no bot name, the claim also sets the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review when you wait on someone other than the board owner.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
@@ -142,7 +142,7 @@ Each card shows:
 - Subject: a short phrase.
 - Bot: the bot name on the card. If the card has no bot name, the board shows the OAuth client name.
 - Creator: the human or the bot that created the card.
-- Live line: optional, one short sentence, with "updated 2m ago".
+- Live line: optional short status with Markdown allowed, including lists, and an "updated 2m ago" timestamp.
 - Stale mark: a progress card with no update for 30 minutes shows "Stale · Nm". The browser updates it every 30 seconds.
 
 A card is stale when its status is progress and `cards.updated_at` is 30 minutes old or more. `src/stale.ts` holds the 30-minute threshold.

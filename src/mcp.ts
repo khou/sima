@@ -21,7 +21,7 @@ const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n
 const purpose =
   "sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
-  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
+  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is a short status on a workstream and can use Markdown, including lists. Use update only on a notable change.\n" +
   "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" + statusMeanings;
 const instructions = purpose + "\n\n" + concepts + "\n\n" + coreRules;
 export const setup = (url: string) =>

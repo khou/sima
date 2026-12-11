@@ -3,11 +3,11 @@ import { escape } from "./web.js";
 // Match against escaped text in one pass so generated tags are never parsed again.
 const inlineToken = new RegExp([
   /(?<code>`[^`\n]+`)/,
-  /&lt;(?:(?!&gt;).)*&gt;/,
+  /&lt;(?:(?!&gt;).){0,200}&gt;/,
   /\[(?<label>[^\[\]\n]+)\]\((?<destination>(?:[^()]|\([^()]*\))*)\)/,
-  /(?<bare>(?<![\w:/@]|\]\()https?:\/\/(?:(?!&(?:lt|gt|quot|#39);)[^\s\p{Cc}\p{Cf}`*\[\]()])+)/u,
+  /(?<bare>(?<![\w:/@]|\]\()https?:\/\/(?:\((?:(?!&(?:lt|gt|quot|#39);)[^\s\p{Cc}\p{Cf}`*\[\]()])*\)|(?!&(?:lt|gt|quot|#39);)[^\s\p{Cc}\p{Cf}`*\[\]()])+)/u,
   /\*\*(?<bold>[^*\n]+)\*\*/,
-  /(?<!\*)\*(?![\s*])(?<asterisk>[^*\n]+)\*(?!\*)/,
+  /(?<![\w*\/\\.])\*(?=\w)(?<asterisk>[^*\n]*[^*\s])\*(?![\w*])/,
   /(?<![\w_])_(?![\s_])(?<underscore>[^_\n]+)_(?![\w_])/,
 ].map((pattern) => pattern.source).join("|"), "giu");
 
