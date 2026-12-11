@@ -630,6 +630,19 @@ async function main() {
         const { width, height } = el.getBoundingClientRect();
         return width >= 44 && height >= 44;
       })), "Small mobile tap target: " + theme);
+      const details = page.locator("details.board-details");
+      await details.locator("summary").click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      for (const selector of [".header-actions button", ".settings-close", ".theme-option", ".copy-button", ".board-details summary", ".board-details .board-panel button"]) {
+        const targets = page.locator(selector + ":visible");
+        check(await targets.count() > 0, "Missing visible mobile tap target: " + theme + " " + selector);
+        check(await targets.evaluateAll(els => els.every(el => {
+          const { width, height } = el.getBoundingClientRect();
+          return width >= 44 && height >= 44;
+        })), "Small mobile tap target: " + theme + " " + selector);
+      }
+      await page.getByRole("button", { name: "Close settings" }).click();
+      await details.locator("summary").click();
       await columns.nth(1).scrollIntoViewIfNeeded();
       check(await board.evaluate(el => el.scrollLeft > 0 && Math.abs(el.children[1].getBoundingClientRect().left - el.getBoundingClientRect().left) < 1), "Second column did not snap into view");
       check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {

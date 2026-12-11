@@ -1,7 +1,8 @@
 import { chromium, type Browser } from "playwright";
 import { createServer } from "node:http";
+import { mkdir } from "node:fs/promises";
 import pg from "pg";
-import { check, close, startLocalApp, seedMobileCards } from "./browser-support.js";
+import { CheckError, check, close, startLocalApp, seedMobileCards } from "./browser-support.js";
 import { migrate } from "../src/db.js";
 
 async function main() {
@@ -9,9 +10,10 @@ async function main() {
   check(database && decodeURIComponent(new URL(database).pathname.slice(1)).endsWith("_test"), "Expected DATABASE_URL for a test database");
   const pool = new pg.Pool({ connectionString: database });
   const app = createServer(), mock = createServer();
-  const dir = "shots";
+  const dir = process.env.SHOTS_DIR ?? "shots";
   let chrome: Browser | undefined;
   try {
+    await mkdir(dir, { recursive: true });
     await migrate(pool);
     const id = Date.now();
     const { base } = await startLocalApp(pool, database, app, mock, async () => ({ id, login: "mobile-demo" }));
@@ -38,4 +40,4 @@ async function main() {
     await Promise.all([close(app), close(mock), pool.end()]);
   }
 }
-await main().catch(() => { console.error("Mobile screenshots failed"); process.exitCode = 1; });
+await main().catch(error => { console.error("Mobile screenshots failed: " + (error instanceof CheckError ? error.message : error instanceof Error ? error.name : "unknown")); process.exitCode = 1; });

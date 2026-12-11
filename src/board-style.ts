@@ -122,6 +122,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
     min-width: 44px; min-height: 44px;
   }
   .board-details summary { padding-block: 11px; }
+  .board-panel button { flex: none; white-space: nowrap; }
   .board .setup-block pre { padding-right: 60px; }
 }
 @media (max-width: 540px) {
