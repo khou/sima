@@ -1,0 +1,36 @@
+# Runs sima and its Postgres database. Fill in .env first (see .env.example).
+#   docker compose up --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sima
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: sima
+    volumes:
+      - sima-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sima -d sima"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://sima:${POSTGRES_PASSWORD}@db:5432/sima
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Set GITHUB_CLIENT_ID in .env}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?Set GITHUB_CLIENT_SECRET in .env}
+      SIMA_COOKIE_KEY: ${SIMA_COOKIE_KEY:?Set SIMA_COOKIE_KEY in .env}
+      PORT: "8080"
+    ports:
+      - "${SIMA_HOST_PORT:-8080}:8080"
+
+volumes:
+  sima-db:

@@ -1,5 +1,6 @@
-# SIMA_COOKIE_KEY is a required secret.
-# Stage it before deploy (see README).
+# Example Fly.io config. Fly is one way to host sima, not the only one.
+# Change `app` to a name of your own (Fly app names are global).
+# See docs/fly.md for the deploy order. Set secrets with `fly secrets set`; never put them here.
 app = "sima"
 primary_region = "sjc"
 [env]
