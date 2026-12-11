@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import https from "node:https";
 import ipaddr from "ipaddr.js";
+import { redirectUriMatches } from "@modelcontextprotocol/sdk/server/auth/handlers/authorize.js";
 import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 export function validRedirect(uri: string) {
   try {
@@ -18,6 +19,11 @@ export function validRedirect(uri: string) {
   } catch {
     return false;
   }
+}
+// RFC 8252 section 7.3: a registered loopback URI without a port accepts any port.
+// A registered port, or a non-loopback URI, still needs an exact match.
+export function redirectRegistered(uri: string, registered: readonly string[]) {
+  return registered.some(r => r === uri || (new URL(r).port === "" && validRedirect(uri) && redirectUriMatches(uri, r)));
 }
 function guardedUrl(id: string, jwks = false) {
   const url = new URL(id);

@@ -21,7 +21,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { hash, token, tx, notifyBoard } from "./db.js";
 import { csrf, escape, session } from "./web.js";
-import { boundedFetchCache, metadata, validRedirect } from "./cimd.js";
+import { boundedFetchCache, metadata, redirectRegistered, validRedirect } from "./cimd.js";
 import { AssertionError, clientAssertions, signingAlgorithms } from "./client-assertion.js";
 import { consentPage } from "./consent-page.js";
 import type { Config } from "./config.js";
@@ -152,7 +152,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     },
     async authorize(client, params, res) {
       if (
-        !client.redirect_uris.includes(params.redirectUri) ||
+        !redirectRegistered(params.redirectUri, client.redirect_uris) ||
         !/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)
       )
         throw new InvalidRequestError("Invalid redirect or PKCE challenge");
@@ -358,7 +358,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       }
       const params = row.params as AuthorizationParams;
       if (!client) return { reason: "client_not_found" };
-      if (!client.redirect_uris.includes(params.redirectUri))
+      if (!redirectRegistered(params.redirectUri, client.redirect_uris))
         return { reason: "redirect_not_registered" };
       const url = new URL(params.redirectUri);
       if (params.state !== undefined) url.searchParams.set("state", params.state);
@@ -422,7 +422,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       client_id_metadata_document_supported: true,
     }),
   );
-  // The SDK permits variable loopback ports; SIMA requires exact registered URIs.
+  // Loopback ports vary only for registered loopback URIs without a port (RFC 8252); all else is exact.
   app.all("/authorize", async (req, res, next) => {
     const params = (req.method === "POST" ? req.body : req.query) ?? {};
     if (typeof params.client_id !== "string") {
@@ -435,7 +435,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     if (
       client &&
       params.redirect_uri !== undefined &&
-      !client.redirect_uris.includes(params.redirect_uri)
+      !redirectRegistered(params.redirect_uri, client.redirect_uris)
     ) {
       res.locals.oauth_reason = "redirect_not_registered";
       res.status(400).json({ error: "invalid_request" });
