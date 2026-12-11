@@ -7,6 +7,7 @@ import type { BoardEvents } from "./events.js";
 import { tx, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
 import { icons } from "./assets.js";
+import { logFailure } from "./log.js";
 
 export function relativeAge(at: Date, now = Date.now()): string {
   const minutes = Math.max(0, Math.floor((now - at.getTime()) / 60000));
@@ -47,7 +48,7 @@ async function board(pool: pg.Pool, w: string) {
   ).rows;
   return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
-export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents) {
+export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number } = {}) {
   for (const [name, bytes] of Object.entries({
     ...icons,
     "apple-touch-icon-precomposed.png": icons["apple-touch-icon.png"],
@@ -256,7 +257,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         stream.addEventListener('open', signal);
         setInterval(refresh, 500);
         setInterval(() => {
-          if (!blocked()) location.reload();
+          if (stream.readyState !== EventSource.OPEN && !blocked()) location.reload();
         }, 60000);`,
       ),
   );
@@ -475,14 +476,30 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     res.flushHeaders();
     res.write("retry: 3000\n\n: connected\n\n");
     let changed: NodeJS.Timeout | undefined;
-    const keepalive = setInterval(() => res.write(": keepalive\n\n"), 25000).unref();
+    const keepaliveMs = options.keepaliveMs ?? 25000;
+    let checking = false;
+    const ended = () => res.destroyed || res.writableEnded;
+    const keepalive = setInterval(async () => {
+      if (ended()) return;
+      res.write(": keepalive\n\n");
+      if (checking) return;
+      checking = true;
+      try {
+        const s = await session(pool, req, config);
+        if (!ended() && (!s || s.workspace_id !== res.locals.s.workspace_id)) res.end();
+      } catch (err) {
+        logFailure(err, 500, req, res);
+      } finally {
+        checking = false;
+      }
+    }, keepaliveMs).unref();
     const unsubscribe = events.subscribe(res.locals.s.workspace_id, () => {
-      if (changed) return;
+      if (changed || ended()) return;
       changed = setTimeout(() => {
         changed = undefined;
-        res.write("event: changed\ndata: {}\n\n");
+        if (!ended()) res.write("event: changed\ndata: {}\n\n");
       }, 100).unref();
-    }, () => res.end());
+    }, () => { if (!ended()) res.end(); });
     const cleanup = () => {
       clearTimeout(changed);
       clearInterval(keepalive);

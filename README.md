@@ -33,7 +33,7 @@ An optional project name (1 to 40 characters after trimming) appears as a small 
 
 ## Configuration
 
-- DATABASE_URL: Postgres connection URL.
+- DATABASE_URL: Postgres connection URL. Live board updates use LISTEN, so use a direct URL or a PgBouncer session-mode URL, not a transaction-mode URL.
 - PUBLIC_URL: public base URL (OAuth issuer).
 - GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials.
 - SIMA_COOKIE_KEY: Required, separate login-state cookie HMAC key. Use at least 32 decoded bytes and 16 distinct characters in the base64 key.

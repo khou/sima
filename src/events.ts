@@ -38,6 +38,7 @@ export class BoardEvents {
       connectionString: this.databaseUrl,
       application_name: "sima_board_listener",
       connectionTimeoutMillis: 5000,
+      keepAlive: true,
     });
     this.client = client;
     const failed = (err: unknown) => {

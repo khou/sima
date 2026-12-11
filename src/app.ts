@@ -11,7 +11,7 @@ import { oauth, tokenLogging } from "./oauth.js";
 import { mountMcp } from "./mcp.js";
 import { BoardEvents } from "./events.js";
 import { mountBoard } from "./board.js";
-export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
+export function createApp(pool: pg.Pool, config: Config, gh = github(config), options: { keepaliveMs?: number } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -97,7 +97,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
   app.all(["/consent", "/authorize"], (_req, res) => res.sendStatus(404));
   mountMcp(app, pool, provider, config.PUBLIC_URL);
   const boardEvents = new BoardEvents(config.DATABASE_URL);
-  mountBoard(app, pool, config, boardEvents);
+  mountBoard(app, pool, config, boardEvents, options);
   app.use(
     (
       err: unknown,
