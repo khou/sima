@@ -650,7 +650,7 @@ async function main() {
         check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
           if (el.scrollHeight <= el.clientHeight) return true;
           const innerRight = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
-          return Array.from(el.querySelectorAll("article")).every(card => innerRight - card.getBoundingClientRect().right >= 4);
+          return Array.from(el.querySelectorAll("article")).every(card => innerRight - card.getBoundingClientRect().right >= 8);
         })), "Mobile scrollbar overlaps cards: " + theme + " at " + width);
         check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
           el.scrollTop = 0;
