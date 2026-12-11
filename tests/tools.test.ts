@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
 const helperRule = "Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.";
+const noRoutinesRule = "Do not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.";
 const steRule = "Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 const rule = [
   "Keep your workstream cards current.",
@@ -11,6 +12,7 @@ const rule = [
   "At the start of each turn, call check_answers.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
   helperRule,
+  noRoutinesRule,
   steRule,
 ];
 
@@ -481,4 +483,14 @@ test("batched tools share one HTTP delivery call", async () => {
   for (const result of results) expect(JSON.parse(result.result.content[0].text).unread_answers).toMatchObject([{ question_id: q, answer: "yes" }]);
   expect((await call(c, "check_answers")).unread_answers).toMatchObject([{ question_id: q }]);
   expect((await call(c, "check_answers")).unread_answers).toEqual([]);
+});
+
+test("no-routines rule reaches the tool response rules and the bot setup page", async () => {
+  const h = await f.human(31),
+    { client: c } = await f.bot(h);
+  expect((await call(c, "check_answers")).rules).toContain(noRoutinesRule);
+  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  expect(response.status).toBe(200);
+  const setup = (await response.text()).match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
+  expect(setup).toContain(noRoutinesRule);
 });
