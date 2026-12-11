@@ -1,9 +1,9 @@
-export const consentPage = (body: string, head = "", title = "Sima · Bot connection") =>
+export const consentPage = (body: string, head = "", title = "sima · Bot connection") =>
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + title + '</title>' + head + '<link rel="stylesheet" href="/consent.css"><body><main>' +
   body + "</main></body></html>";
 
 export const consentError = () => consentPage(
-  '<p class="eyebrow">Sima · Bot connection</p><h1>Could not complete the connection</h1><p>Try connecting again from your bot.</p>',
+  '<p class="eyebrow">sima · Bot connection</p><h1>Could not complete the connection</h1><p>Try connecting again from your bot.</p>',
 );
 
 export const consentCss = `

@@ -15,7 +15,7 @@ const coreRules =
   "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const purpose =
-  "Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
+  "sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
   "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is one current status sentence on a workstream; use update only on a notable change.\n" +
   "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" + statusMeanings;
@@ -87,7 +87,7 @@ export function mountMcp(
       }
       const callId = res.locals.request_id;
       const server = new McpServer(
-        { name: "Sima", version: "1.0.0" },
+        { name: "sima", version: "1.0.0" },
         { instructions },
       );
       server.registerResource(
@@ -105,7 +105,7 @@ export function mountMcp(
       );
       server.registerPrompt(
         "sima_setup",
-        { description: "Install Sima rules" },
+        { description: "Install sima rules" },
         async () => ({
           messages: [
             { role: "user", content: { type: "text", text: setup(url) } },
@@ -198,9 +198,10 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Update the live line: one current status sentence on a workstream, only on a notable change.",
+        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name.",
         {
           workstream_id: id,
+          name: required(100).optional(),
           line: z
             .string()
             .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
@@ -210,8 +211,8 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
-              [w, b, a.workstream_id, a.line],
+              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              [w, b, a.workstream_id, a.line, a.name ?? null],
             )
           ).rows[0],
       );

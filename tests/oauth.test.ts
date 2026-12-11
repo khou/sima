@@ -294,7 +294,7 @@ test("Cursor-like DCR consent survives parallel submits without issuing another 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     const html = await response.text();
-    expect(html.includes("Connect Cursor to your Sima board?")).toBe(true);
+    expect(html.includes("Connect Cursor to your sima board?")).toBe(true);
     expect(html.includes("Client id: registered dynamically, unverified")).toBe(true);
     const id = html.match(/name="id" value="([^"]+)"/)![1];
     const approve = () => f.form(h, "/consent", { id, decision: "approve" });

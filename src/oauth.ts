@@ -202,9 +202,9 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       }, res.req, res);
       res.send(
         consentPage(
-          '<p class="eyebrow">Sima · Bot connection</p><h1>Connect ' +
+          '<p class="eyebrow">sima · Bot connection</p><h1>Connect ' +
             escape(name(client)) +
-            ' to your Sima board?</h1><p>It can read and update your board cards.</p><p class="note">Client id: ' +
+            ' to your sima board?</h1><p>It can read and update your board cards.</p><p class="note">Client id: ' +
             escape(
               client.client_id.startsWith("https:")
                 ? new URL(client.client_id).host
@@ -385,7 +385,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
     });
     if (result.reason) return fail(400, result.reason);
     if (result.approved) {
-      res.send(consentPage('<p class="eyebrow">Sima · Bot connection</p><h1>Connection already approved</h1><p>Return to your bot to continue. If it did not connect, try connecting again from your bot.</p>'));
+      res.send(consentPage('<p class="eyebrow">sima · Bot connection</p><h1>Connection already approved</h1><p>Return to your bot to continue. If it did not connect, try connecting again from your bot.</p>'));
       return;
     }
     const location = escape(result.location!);
@@ -395,7 +395,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
       redirect_origin: new URL(result.location!).origin,
     }, req, res);
     res.send(consentPage(
-      '<p class="eyebrow">Sima · Bot connection</p><h1>' + title + '</h1><p>' +
+      '<p class="eyebrow">sima · Bot connection</p><h1>' + title + '</h1><p>' +
       (result.event === "consent_denied" ? "Connection denied" : "Connection approved") +
       '.</p><a class="primary" href="' + location + '">Continue</a>',
       '<meta http-equiv="refresh" content="0;url=' + location + '">', title,

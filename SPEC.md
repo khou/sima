@@ -1,8 +1,8 @@
-# SIMA
+# sima
 
 ## Goal
 
-SIMA is a hosted Kanban board for the work a person's bots do. The bots (Grok Bot, ChatGPT, Claude or any other MCP client) create the cards and keep them current. The person sees one page with the work in progress and the questions that need them, and answers on the board instead of in chat.
+sima is a hosted Kanban board for the work a person's bots do. The bots (Grok Bot, ChatGPT, Claude or any other MCP client) create the cards and keep them current. The person sees one page with the work in progress and the questions that need them, and answers on the board instead of in chat.
 
 Design choices:
 - Bots are the only writers of status. It does not matter whether a bot does the work itself or dispatches agent sessions.
@@ -12,7 +12,7 @@ Design choices:
 ## Architecture
 
 One Fly.io app serves three things:
-- The SIMA API.
+- The sima API.
 - The web board.
 - A remote MCP endpoint over Streamable HTTP.
 
@@ -20,14 +20,14 @@ One Fly.io app serves three things:
 
 On the OAuth approval page, the person signs in with GitHub, through a GitHub OAuth app. The first sign-in creates the person's workspace automatically.
 
-SIMA limits how many workspaces one GitHub account can create.
+sima limits how many workspaces one GitHub account can create.
 
 ## Connect a bot
 
 A bot connects only through the standard MCP authorization: OAuth 2.1, with PKCE.
 
-1. The person adds the SIMA MCP URL as a custom connector in Grok Bot, ChatGPT or Claude.
-2. The bot sends the person to the SIMA OAuth approval page in the browser.
+1. The person adds the sima MCP URL as a custom connector in Grok Bot, ChatGPT or Claude.
+2. The bot sends the person to the sima OAuth approval page in the browser.
 3. The person signs in with GitHub and approves access.
 4. The bot is connected.
 
@@ -37,7 +37,7 @@ There is one bot per (workspace, OAuth client).
 
 Each connected bot appears on the board by name, with a remove button that revokes its access.
 
-SIMA supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
+sima supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
 
 Every request is limited to one workspace. The server maps the OAuth token to the bot and its workspace.
 
@@ -64,13 +64,13 @@ Rules delivery also differs by client:
 - ChatGPT reads server instructions.
 - We did not verify Claude's support for MCP prompts.
 
-So SIMA puts the core rules in the tool descriptions and in every tool response. The server instructions and the setup prompt add the same rules for clients that show them.
+So sima puts the core rules in the tool descriptions and in every tool response. The server instructions and the setup prompt add the same rules for clients that show them.
 
 ## Rules
 
 Server instructions on initialize explain the concepts and the purpose of the board:
 
-Sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.
+sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.
 
 The core rules are:
 - Keep your workstream cards current. Update a card only on a notable change.
@@ -101,7 +101,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 ## MCP tools
 
 - `start_workstream(subject, name?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
-- `update(workstream_id, line)`: update the current status sentence on a notable change.
+- `update(workstream_id, line, name?)`: update the required current status sentence on a notable change on a workstream the bot owns. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to update the displayed bot name and, for a bot-created card, the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
 - `check_answers()`: read unread human answers at the start of each turn.
@@ -109,7 +109,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 ## Answers back to bots
 
 Bots get answers in two ways only:
-- Every successful SIMA tool response includes the unread answers for that bot.
+- Every successful sima tool response includes the unread answers for that bot.
 - The bot calls `check_answers` at the start of each turn.
 
 An answer is returned in the call that first includes it and in the bot’s next successful call. If two consecutive tool responses are lost, the answer is lost. A bot can see the same answer up to three times (e.g. two tools in one request, then the next call). Error responses do not carry or consume unread answers.

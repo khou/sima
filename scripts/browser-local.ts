@@ -97,7 +97,7 @@ async function main() {
     await page.goto(base);
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
-    check(await page.locator('header svg[aria-label="Sima"]').count() === 1, "Missing inline logo");
+    check(await page.locator('header svg[aria-label="sima"]').count() === 1, "Missing inline logo");
     check(await page.locator("header img, link[rel*=icon]").count() === 0, "Unexpected image fetch");
     const response = await page.request.get(base);
     console.log("Board CSP: " + response.headers()["content-security-policy"]);
@@ -229,7 +229,7 @@ async function main() {
         check(url.searchParams.get("code_challenge_method") === "S256", "Expected PKCE");
         await page.route(redirectUrl + "**", route => route.fulfill({ body: "Connected" }));
         await page.goto(url.href);
-        check(await page.getByRole("heading", { name: "Connect SIMA local e2e bot to your Sima board?" }).isVisible(), "Missing consent title");
+        check(await page.getByRole("heading", { name: "Connect SIMA local e2e bot to your sima board?" }).isVisible(), "Missing consent title");
         for (const width of [320, 390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Consent overflow at " + width);

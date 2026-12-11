@@ -28,7 +28,7 @@ function botBadge(name: string | null): string {
     '<span class="bot-name">' + e(name ?? "Unclaimed") + '</span></span>';
 }
 
-const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="Sima"><defs><radialGradient id="sima-face" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff9a3c"/><stop offset=".6" stop-color="#f77512"/><stop offset="1" stop-color="#d95b05"/></radialGradient><linearGradient id="sima-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262734"/><stop offset="1" stop-color="#121219"/></linearGradient><linearGradient id="sima-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4d62" stop-opacity=".92"/><stop offset="1" stop-color="#2c2e3d" stop-opacity=".95"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#sima-tile)"/><circle cx="33" cy="25" r="17" fill="url(#sima-face)"/><path d="M26.5 17.5l3.2 8.2" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><path d="M38.2 15.2l3 7.6" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><rect x="8" y="30" width="48" height="26" rx="5" fill="url(#sima-plate)" stroke="#8a8fb0" stroke-opacity=".55" stroke-width=".8" transform="rotate(2 32 43)"/><g transform="rotate(2 32 43)"><rect x="11.5" y="33.5" width="11" height="12" rx="2" fill="#8f9ff0"/><rect x="13" y="48" width="9" height="5" rx="1.6" fill="#6674c7"/><rect x="26.5" y="33.5" width="11" height="6.5" rx="1.8" fill="#7f84c9"/><rect x="26.5" y="42" width="11" height="6" rx="1.8" fill="#e0953f"/><rect x="26.5" y="50" width="6" height="3.5" rx="1.2" fill="#8f86d6"/><rect x="41.5" y="33.5" width="11" height="8" rx="2" fill="#8b9bc9"/><rect x="41.5" y="44" width="11" height="9" rx="2" fill="#6f7bd0"/><path d="M24.5 33v21M39.5 33v21" stroke="#9aa0c4" stroke-opacity=".5" stroke-width=".7"/></g></svg>`;
+const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="32" height="32" role="img" aria-label="sima"><defs><radialGradient id="sima-face" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff9a3c"/><stop offset=".6" stop-color="#f77512"/><stop offset="1" stop-color="#d95b05"/></radialGradient><linearGradient id="sima-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262734"/><stop offset="1" stop-color="#121219"/></linearGradient><linearGradient id="sima-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4d62" stop-opacity=".92"/><stop offset="1" stop-color="#2c2e3d" stop-opacity=".95"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#sima-tile)"/><circle cx="33" cy="25" r="17" fill="url(#sima-face)"/><path d="M26.5 17.5l3.2 8.2" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><path d="M38.2 15.2l3 7.6" stroke="#15151b" stroke-width="5" stroke-linecap="round"/><rect x="8" y="30" width="48" height="26" rx="5" fill="url(#sima-plate)" stroke="#8a8fb0" stroke-opacity=".55" stroke-width=".8" transform="rotate(2 32 43)"/><g transform="rotate(2 32 43)"><rect x="11.5" y="33.5" width="11" height="12" rx="2" fill="#8f9ff0"/><rect x="13" y="48" width="9" height="5" rx="1.6" fill="#6674c7"/><rect x="26.5" y="33.5" width="11" height="6.5" rx="1.8" fill="#7f84c9"/><rect x="26.5" y="42" width="11" height="6" rx="1.8" fill="#e0953f"/><rect x="26.5" y="50" width="6" height="3.5" rx="1.2" fill="#8f86d6"/><rect x="41.5" y="33.5" width="11" height="8" rx="2" fill="#8b9bc9"/><rect x="41.5" y="44" width="11" height="9" rx="2" fill="#6f7bd0"/><path d="M24.5 33v21M39.5 33v21" stroke="#9aa0c4" stroke-opacity=".5" stroke-width=".7"/></g></svg>`;
 
 
 async function board(pool: pg.Pool, w: string) {
@@ -61,7 +61,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     const s = await session(pool, req, config);
     if (!s) {
       res.send(page(`
-        <header class="landing-header">Sima</header>
+        <header class="landing-header">sima</header>
         <main class="landing-main">
           <div class="landing-hero">
             <h1>One board for every agent you run</h1>
@@ -82,11 +82,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
             <div class="landing-card">
               <span aria-hidden="true">03</span>
               <h2>You answer in one place.</h2>
-              <p>Your agent picks up your answer from Sima.</p>
+              <p>Your agent picks up your answer from sima.</p>
             </div>
           </div>
         </main>
-        <footer class="landing-footer">Sima · one board for your agents</footer>
+        <footer class="landing-footer">sima · one board for your agents</footer>
       `, true));
       return;
     }
@@ -113,7 +113,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     ];
     res.send(
       page(
-        '<header><div class="brand">' + logo + "<h1>Sima</h1></div>" +
+        '<header><div class="brand">' + logo + "<h1>sima</h1></div>" +
           form("/logout", "<button>Sign out</button>") +
           "</header>" +
           '<main class="board-columns" aria-label="Work board">' +
@@ -177,7 +177,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
             <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
             <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
           </button><span class="sr-only" role="status" aria-live="polite"></span></div>
-          <p>Either the bot adds Sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
+          <p>Either the bot adds sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
           </div></div><script src="/refresh.js"></script>`,
         "board",
       ),

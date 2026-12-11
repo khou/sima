@@ -75,5 +75,49 @@ test("discovery exposes the optional bot name and rule", async () => {
   expect(start?.inputSchema.properties).toHaveProperty("name");
   expect(start?.inputSchema.required ?? []).not.toContain("name");
   expect(start?.description).toContain(rule);
+  const update = tools.find((tool) => tool.name === "update");
+  expect(update?.inputSchema.properties).toHaveProperty("name");
+  expect(update?.inputSchema.required ?? []).not.toContain("name");
+  expect(update?.inputSchema.required).toContain("line");
+  expect(update?.description).toContain(rule);
   expect(client.getInstructions()).toContain(rule);
+});
+
+test("update sets the name and live line on an existing owned workstream", async () => {
+  const h = await f.human(106);
+  const { client } = await f.bot(h, "Cursor");
+  const { client: other } = await f.bot(h, "Other");
+  const { result } = await call(client, "start_workstream", { subject: "Existing work" });
+  const workstream_id = result.id;
+  const cardHtml = async () => (await boardHtml(h)).match(/<article><h3>Existing work<\/h3>.*?<\/article>/s)?.[0];
+  const stored = async () => (await f.pool.query("SELECT * FROM cards WHERE id=$1", [workstream_id])).rows[0];
+  expect(await cardHtml()).toContain('<span class="bot-name">Cursor</span>');
+  const before = await stored();
+  const denied = await call(other, "update", { workstream_id, line: "Wrong line", name: "Other" });
+  expect(denied.error).toBe("not found");
+  expect(await stored()).toEqual(before);
+
+  await call(client, "update", { workstream_id, line: "New line", name: '  <b>&"x  ' });
+  const card = await cardHtml();
+  expect(card).toContain('<span class="bot-name">&lt;b&gt;&amp;&quot;x</span>');
+  expect(card).toContain('aria-hidden="true">&lt;</span>');
+  expect(card).toContain('<p class="live-line">New line</p>');
+  expect(card).not.toContain('<b>&"x');
+  expect(card).not.toContain("Creator:");
+  const updated = await stored();
+  expect(updated).toMatchObject({ bot_name: '<b>&"x', creator_name: '<b>&"x', status: before.status });
+  for (const name of ["a".repeat(101), "", "   ", "a\0b"]) {
+    const response = await client.callTool({
+      name: "update",
+      arguments: { workstream_id, line: "Invalid line", name },
+    });
+    expect(response.isError).toBe(true);
+  }
+  expect(await stored()).toEqual(updated);
+  await call(client, "update", { workstream_id, line: "Later line" });
+  expect(await stored()).toMatchObject({ bot_name: '<b>&"x', creator_name: '<b>&"x', live_line: "Later line" });
+
+  await f.pool.query("UPDATE cards SET creator_kind='human',creator_name='Human' WHERE id=$1", [workstream_id]);
+  await call(client, "update", { workstream_id, line: "Another line", name: "Renamed" });
+  expect(await stored()).toMatchObject({ bot_name: "Renamed", creator_name: "Human" });
 });
