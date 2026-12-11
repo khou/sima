@@ -446,8 +446,18 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     res.locals.s = s;
     next();
   });
+  const streamsByWorkspace = new Map<string, number>();
+  let streamsTotal = 0;
   app.get("/api/board/events", (req, res) => {
     if (res.destroyed) return;
+    const workspaceId = res.locals.s.workspace_id;
+    const workspaceStreams = streamsByWorkspace.get(workspaceId) ?? 0;
+    if (workspaceStreams >= options.limits.streamsPerWorkspace || streamsTotal >= options.limits.streamsTotal) {
+      res.set("Retry-After", "5").sendStatus(429);
+      return;
+    }
+    streamsByWorkspace.set(workspaceId, workspaceStreams + 1);
+    streamsTotal++;
     res.set({
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
@@ -481,7 +491,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         if (!ended()) res.write("event: changed\ndata: {}\n\n");
       }, 100).unref();
     }, () => { if (!ended()) res.end(); });
+    let cleanedUp = false;
     const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      streamsTotal--;
+      const remaining = streamsByWorkspace.get(workspaceId)! - 1;
+      if (remaining === 0) streamsByWorkspace.delete(workspaceId);
+      else streamsByWorkspace.set(workspaceId, remaining);
       clearTimeout(changed);
       clearInterval(keepalive);
       unsubscribe();
