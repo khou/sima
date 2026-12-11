@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
+import type { Limits } from "../src/limits.js";
 
 export const database =
   process.env.DATABASE_URL_TEST ?? "postgres://sima@localhost:55432/sima_test";
@@ -23,7 +24,7 @@ export type Tokens = {
   token_type: string;
 };
 
-export function fixture(publicUrl?: string) {
+export function fixture(publicUrl?: string, limits?: Partial<Limits>) {
   const pool = new pg.Pool({ connectionString: database });
   let server: ReturnType<typeof createServer>;
   let base: string;
@@ -52,6 +53,7 @@ export function fixture(publicUrl?: string) {
         PORT: 8080,
       },
       gh,
+      { limits },
     );
     server.on("request", app);
   });
