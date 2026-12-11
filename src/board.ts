@@ -23,6 +23,15 @@ export function relativeAge(at: Date, now = Date.now()): string {
   return Math.floor(minutes / 1440) + "d ago";
 }
 
+function staleTitle(minutes: number): string {
+  return "No update for " + minutes + (minutes === 1 ? " minute" : " minutes");
+}
+
+function staleMark(at: Date, now: number): string {
+  return '<small class="stale-mark" title="' + staleTitle(Math.max(0, Math.floor((now - at.getTime()) / 60000))) + '">Stale · ' +
+    e(relativeAge(at, now).replace(" ago", "")) + "</small>";
+}
+
 export function avatarClass(name: string): string {
   let hash = 0;
   for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
@@ -258,7 +267,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
                         : '') +
                       (c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS
-                        ? '<small class="stale-mark" title="Time since last update">Stale · ' + e(relativeAge(c.updated_at, now).replace(" ago", "")) + '</small>' : '') +
+                        ? staleMark(c.updated_at, now) : '') +
                       '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
                       '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
                       (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
@@ -334,12 +343,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             if (!mark) {
               mark = document.createElement('small');
               mark.className = 'stale-mark';
-              mark.title = 'Time since last update';
               footer.before(mark);
             }
             const minutes = Math.floor(elapsed / 60000);
             const age = minutes < 60 ? minutes + 'm' : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
             mark.textContent = 'Stale · ' + age;
+            mark.title = 'No update for ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
           });
         };
         updateStaleMarks();
@@ -393,7 +402,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
             main.replaceChildren(...columns.childNodes);
-            main.dataset.now = columns.dataset.now;
             clockOffset = nextOffset;
             updateStaleMarks();
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);

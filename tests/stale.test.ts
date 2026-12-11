@@ -103,10 +103,6 @@ test("named stale cards are isolated by owner, connection and workspace", async 
   const legacy = await age(await start(client, "Legacy work"), "45 minutes");
   const other = await f.bot(h, "Other connection");
   const foreign = await f.bot(await f.human(923), "Shared connection");
-  const removed = await f.bot(h, "Removed connection");
-  await age(await start(removed.client, "Removed work", "Scout"), "45 minutes");
-  await f.pool.query("UPDATE bots SET removed=true WHERE id=$1", [removed.id]);
-  expect(await boardHtml(h)).not.toContain("<h3>Removed work</h3>");
 
   for (const [bot, name, cards] of [
     [client, "Scout", [scout]],

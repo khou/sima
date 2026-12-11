@@ -606,6 +606,7 @@ async function main() {
         await page.setViewportSize({ width, height });
         await page.locator(".column-progress").scrollIntoViewIfNeeded();
         check(await stale.isVisible() && (await stale.textContent())?.startsWith("Stale · "), "Missing stale mark: " + theme + " at " + width);
+        check(await stale.getAttribute("title") === "No update for 45 minutes", "Wrong stale tooltip: " + theme + " at " + width);
         check(await fresh.isVisible() && await fresh.locator(".stale-mark").count() === 0, "Fresh card marked stale: " + theme + " at " + width);
         check(await stale.evaluate(el => {
           const mark = el.getBoundingClientRect(), card = el.closest("article")!.getBoundingClientRect();
