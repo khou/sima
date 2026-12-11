@@ -179,7 +179,7 @@ test("only the owner bot sees requests and can add context", async () => {
   expect(await stored(workstream_id)).toEqual({
     ...before, bot_name: "Owner", context_requested_at: null, context_text: text, context_added_at: expect.any(Date),
   });
-  const answered = await call(owner, "check_answers");
+  const answered = await call(owner, "check_answers", { name: "Owner" });
   expect(answered.context_requests).toEqual([]);
   expect(answered.hint).toBeUndefined();
   const board = await html(a);
