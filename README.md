@@ -1,85 +1,111 @@
 # sima
 
-A private Kanban board updated by bots via remote MCP. Humans sign in with GitHub and answer questions on the board.
+Your bot handles many tasks. sima helps it keep track of all of them.
 
-## Breaking change
+sima is a small server with a Kanban board and a remote MCP endpoint. Your bots (Grok Bot, ChatGPT, Claude or any MCP client) post one card for each task and keep it current. When a bot needs you, it asks on the card and picks up your answer on its next turn. You see every task on one board instead of in one long chat.
 
-The workstream rename changes the MCP and board API names; the old names are no longer supported.
+You sign in with GitHub. Bots connect with standard MCP OAuth. Everything is stored in Postgres.
 
-| Old | New |
-|---|---|
-| `start_thread` | `start_workstream` |
-| `thread_id` on `update`, `set_status` and `ask` | `workstream_id` |
-| `/api/board` card `kind`: `thread` | `workstream` |
+## Quick start (Docker Compose)
 
-Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected bots must reconnect and replace their saved rules text with the updated rules.
+You need Docker with Compose and a GitHub account.
 
-**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
+1. Create a GitHub OAuth app at GitHub > Settings > Developer settings > OAuth Apps > New. Set the homepage URL to `http://localhost:8080` and the callback URL to `http://localhost:8080/auth/github/callback`. Copy the client ID and generate a client secret.
+2. Clone the repo and create your settings file:
 
-## Start a workstream
+   ```sh
+   git clone <this repo> sima && cd sima
+   cp .env.example .env
+   ```
 
-Use `start_workstream(subject, name?, project?)` to start a workstream. Always pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
+3. Edit `.env`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `POSTGRES_PASSWORD`. Set `SIMA_COOKIE_KEY` to the output of `openssl rand -base64 48`.
+4. Start it:
 
-Use `update(workstream_id, line, name?, project?)` to update the required live line on a workstream you own. Pass your own bot name in `name` to claim a card that has no bot name. This does not change an existing bot name. The same name validation applies (no NUL characters). Omitting `name` preserves the stored name. On a bot-created card with no bot name, the claim also sets the creator name. Status and questions do not change.
+   ```sh
+   docker compose up --build
+   ```
 
-An optional project name (1 to 40 characters after trimming) appears as a small label above the card title.
+5. Open <http://localhost:8080> and sign in with GitHub. The first sign-in creates your workspace. `http://localhost:8080/healthz` returns `ok` when the server and database are up.
 
-Use `set_avatar(name, image_base64)` to upload your bot icon as a base64 PNG (up to 256 KB and 1024×1024 pixels). Cards with that bot name show the icon and its dominant color.
+Migrations run on startup. Data lives in the `sima-db` Docker volume.
 
-## Workstream status
+## Run without Docker
 
-- progress (In progress): The bot is still working.
-- review (In review / Blocked): The bot waits on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.
-- input (Needs your input): The bot waits on the board owner. Use `set_status` input with a need text or use `ask`. The owner can select Done or enter an answer. An answer moves the card to In progress.
-- done (Done): The bot completed its work. sima deletes a done workstream card and its questions 7 days after it becomes done.
+You need Node 24 and Postgres. sima is developed and tested on Postgres 16. It uses `gen_random_uuid()`, which is built in from Postgres 13.
+
+```sh
+createdb sima
+export DATABASE_URL=postgres://localhost/sima
+export PUBLIC_URL=http://localhost:8080
+export GITHUB_CLIENT_ID=...
+export GITHUB_CLIENT_SECRET=...
+export SIMA_COOKIE_KEY="$(openssl rand -base64 48)"
+npm ci
+npm run build
+npm start
+```
+
+`npm start` applies pending migrations, then listens on `PORT` (default 8080). `npm run migrate` applies migrations and exits.
 
 ## Configuration
 
-- DATABASE_URL: Postgres connection URL. Live board updates use LISTEN, so use a direct URL or a PgBouncer session-mode URL, not a transaction-mode URL.
-- PUBLIC_URL: public base URL (OAuth issuer).
-- GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET: GitHub OAuth app credentials.
-- SIMA_COOKIE_KEY: Required, separate login-state cookie HMAC key. Use at least 32 decoded bytes and 16 distinct characters in the base64 key.
-- PORT: defaults to 8080.
-- DATABASE_URL_TEST: disposable Postgres database for tests.
+| Variable | Required | Purpose | Example |
+|---|---|---|---|
+| `DATABASE_URL` | yes | Postgres connection URL. Live board updates use `LISTEN`, so use a direct connection or a PgBouncer session-mode pool, not transaction mode. | `postgres://sima:pw@db:5432/sima` |
+| `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
+| `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
+| `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
+| `SIMA_COOKIE_KEY` | yes | Signs login state. Base64, at least 32 decoded bytes. The server refuses weak keys. | `openssl rand -base64 48` |
+| `PORT` | no | Listen port. Default `8080`. | `8080` |
+| `DATABASE_URL_TEST` | tests only | A disposable database whose name ends in `_test`. Tests reset its schema. | `postgres://sima@localhost:5432/sima_test` |
 
-Create a GitHub OAuth app with Homepage URL = PUBLIC_URL and callback URL = PUBLIC_URL/auth/github/callback.
+`POSTGRES_PASSWORD` and `SIMA_HOST_PORT` in `.env.example` are read only by `docker-compose.yml`.
 
-## Local development
+## GitHub OAuth app
 
-Use Node 24 and Postgres. Run `npm ci`, `npm run build`, and `npm start`. Startup applies migrations. Run `npm test` against the disposable test database; tests reset its schema.
+- Homepage URL: your `PUBLIC_URL`.
+- Callback URL: `PUBLIC_URL/auth/github/callback`.
+- sima asks for the `read:user` scope to read the account's numeric ID and login.
 
-Test database names must end in `_test`. Run `npm run e2e` and `npm run test:browser` separately against disposable databases (defaults: `sima_e2e_test` and `sima_browser_test` on the local Postgres server at port 55432). Create those databases first. The browser smoke test uses installed Google Chrome at `/usr/bin/google-chrome`.
+Anyone who can reach your sima and has a GitHub account can sign in and get their own empty workspace. Workspaces are isolated from each other. sima has no sign-in allowlist yet, so put it behind a VPN or a proxy that restricts access if the instance is only for you.
 
-The UI self-hosts Inter 5.3.1 variable Latin WOFF2 (SIL OFL 1.1, license at `/fonts/inter-OFL.txt`); CSP permits it via `font-src 'self'` and permits same-origin icons via `img-src 'self'`.
+## Connect a bot
 
-## Fly.io
+1. Open Settings > Bot setup on the board. It shows your MCP URL, `PUBLIC_URL/mcp`, and a short instruction text.
+2. Add `PUBLIC_URL/mcp` as a custom connector or remote MCP server in your bot's settings. Any client that supports remote MCP with OAuth 2.1 and PKCE works. sima supports both Client ID Metadata Documents and Dynamic Client Registration. SPEC.md lists what we checked for Claude, ChatGPT and Grok Bot.
+3. The client opens a sima approval page. Sign in with GitHub and approve. The bot then appears under Connected apps, where you can remove it.
+4. Paste the setup text from Bot setup to your bot so it saves the rules. They tell it to start one card for each task, keep the card current, and ask through `ask`.
 
-1. Run `fly apps create sima`.
-2. Run `fly mpg create` and choose the Developer plan. Attach the database to the app or set DATABASE_URL as a Fly secret.
-3. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET and PUBLIC_URL using `fly secrets set`. Use the HTTPS app URL for PUBLIC_URL.
+Connectors that run in a vendor's cloud, such as ChatGPT and Claude, need a `PUBLIC_URL` they can reach over HTTPS. They cannot reach `http://localhost`.
 
-**Warning:** The new release does not start without `SIMA_COOKIE_KEY`.
+The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answers`, `add_context`, `set_avatar` and `set_board_theme`. SPEC.md describes each one.
 
-Use this deploy order:
+## Deploy anywhere
 
-1. Generate the key with `openssl rand -base64 48`. Keep it in a password manager.
-2. Run `fly secrets set --stage SIMA_COOKIE_KEY=<key>`. The `--stage` option stores the secret without restarting the live app.
-3. Run `fly deploy`.
-4. Check `fly status`, `fly logs` and `/healthz`.
-5. Sign in once in a browser.
+sima is one container plus Postgres. The `Dockerfile` builds the image. It listens on `PORT` and answers `GET /healthz`. It should run on any host that runs containers, for example a VM with Compose, Kubernetes or Fly.io.
 
-Do not deploy before you stage SIMA_COOKIE_KEY.
+- Terminate HTTPS in front of it and set `PUBLIC_URL` to the public HTTPS URL. Cookies are marked secure and HSTS is sent when `PUBLIC_URL` is `https:`.
+- Run exactly one reverse proxy hop in front of the app. The server trusts one proxy for client IPs and rate limits.
+- Rate limits are per process. Two app instances double them.
+- Postgres serializes tool transactions, so one or two app instances are both safe.
+- Back up the database. The app keeps no other state.
+- Done cards are deleted seven days after they are done.
 
-Sessions, MCP tokens and refresh tokens carry over; only a person who is mid-sign-in during the deploy gets a 400 and clicks sign-in again.
+[docs/fly.md](docs/fly.md) has a worked Fly.io example that uses the included `fly.toml`.
 
-Postgres serializes tool transactions, so one or two app machines are both safe. The app runs on one machine. Rate limits are per machine, so two machines double them.
+## Development
 
-Add PUBLIC_URL/mcp as a custom connector and approve it on the board.
+```sh
+npm ci
+npm run typecheck
+export DATABASE_URL_TEST=postgres://localhost/sima_test   # a disposable database
+npm test
+```
 
-## OAuth consent
+Test database names must end in `_test`. `npm run e2e` and `npm run test:browser` take `DATABASE_URL` (a `_test` database) and need Postgres reachable with it. The browser test uses Google Chrome at `/usr/bin/google-chrome`.
 
-The consent POST returns a 200 interstitial with a Continue link and automatic navigation, not a redirect. Repeated Approve returns the same code until redeemed or expired. JSON info events: `authorize_consent_shown`, `consent_approved`, `consent_approved_repeat`, `consent_denied`, `token_issued`, `token_error`, `mcp_auth_ok`, `mcp_auth_failed`.
+The UI embeds the Inter variable font (SIL OFL 1.1, license in `assets/inter-OFL.txt`).
 
-## Operations
+## License
 
-Before you roll forward after a rollback to a release without done_at, run: `UPDATE cards SET done_at=updated_at WHERE status='done' AND (done_at IS NULL OR done_at<updated_at);`
+Not chosen yet.

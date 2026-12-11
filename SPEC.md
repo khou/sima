@@ -2,7 +2,7 @@
 
 ## Goal
 
-sima is a hosted Kanban board for the work a person's bots do. The bots (Grok Bot, ChatGPT, Claude or any other MCP client) create the cards and keep them current. The person sees one page with the work in progress and the questions that need them, and answers on the board instead of in chat.
+sima is a self-hostable Kanban board for the work a person's bots do. The bots (Grok Bot, ChatGPT, Claude or any other MCP client) create the cards and keep them current. The person sees one page with the work in progress and the questions that need them, and answers on the board instead of in chat.
 
 Design choices:
 - Bots are the only writers of status. It does not matter whether a bot does the work itself or dispatches agent sessions.
@@ -11,7 +11,7 @@ Design choices:
 
 ## Architecture
 
-One Fly.io app serves three things:
+One Node process serves three things:
 - The sima API.
 - The web board.
 - A remote MCP endpoint over Streamable HTTP.
@@ -183,12 +183,12 @@ The human writes answers to questions on the board.
 
 ## MVP scope
 
-- The Fly app with the API, the board and the remote MCP endpoint.
+- One server with the API, the board and the remote MCP endpoint.
 - GitHub sign-in, and one workspace per person.
 - OAuth for bots, and the list of Connected apps with a remove button.
-- The seven MCP tools, the rules, and answers in tool responses.
+- The eight MCP tools, the rules, and answers in tool responses.
 - The four columns.
 
 ## Storage
 
-Use Fly Managed Postgres, with failover and backups. The app machines keep no data.
+Postgres holds all data. The app keeps no local state, so it runs on any container host.
