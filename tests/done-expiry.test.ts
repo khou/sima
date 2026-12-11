@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
+import pg from "pg";
 import { cleanup, migrate } from "../src/db.js";
-import { fixture, call, question } from "./helpers.js";
+import { fixture, call, database, question } from "./helpers.js";
 
 const f = fixture();
 
@@ -42,6 +43,28 @@ test("deletes eight-day-old done cards and answered and unanswered questions", a
   await cleanup(f.pool);
   expect(await card(id)).toBeUndefined();
   expect(await questions(id)).toEqual([]);
+});
+
+test("cleanup notifies affected workspaces only when done cards expire", async () => {
+  const id = await doneWithQuestions(90);
+  await ageDone(id, 8);
+  const { rows: [expired] } = await f.pool.query("SELECT workspace_id FROM cards WHERE id=$1", [id]);
+  const listener = new pg.Client({ connectionString: database });
+  const payloads: string[] = [];
+  await listener.connect();
+  try {
+    listener.on("notification", n => payloads.push(n.payload!));
+    await listener.query("LISTEN sima_board");
+    await cleanup(f.pool);
+    expect(await card(id)).toBeUndefined();
+    await expect.poll(() => payloads).toEqual([expired.workspace_id]);
+    payloads.length = 0;
+    await cleanup(f.pool);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(payloads).toEqual([]);
+  } finally {
+    await listener.end();
+  }
 });
 
 test("keeps six-day-old done cards and their questions", async () => {

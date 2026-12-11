@@ -311,6 +311,42 @@ async function main() {
       !document.documentElement.dataset.cspViolation), "Navigation or CSP violation during live update");
     check(boardErrors === 0, "Live board console errors");
   });
+  await step("Slow board resync recovers missed notifications without navigation", async () => {
+    const resyncPage = await chrome!.newPage({ storageState: await page.context().storageState() });
+    try {
+      await resyncPage.clock.install();
+      let navigations = 0;
+      resyncPage.on("framenavigated", frame => {
+        if (frame === resyncPage.mainFrame()) navigations++;
+      });
+      await Promise.all([
+        resyncPage.waitForResponse(response => response.url() === base + "/api/board/events" && response.ok()),
+        resyncPage.goto(base),
+      ]);
+      await resyncPage.waitForFunction("stream.readyState === EventSource.OPEN && !pending && !running");
+      await resyncPage.evaluate(() => { document.documentElement.dataset.liveMarker = "preserved"; });
+      let boardRequests = 0;
+      resyncPage.on("request", request => {
+        if (request.url() === base + "/" && request.method() === "GET") boardRequests++;
+      });
+      const subject = "Slow resync " + randomUUID();
+      const inserted = await pool.query(
+        "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) SELECT workspace_id,'thread',$2,'progress',bot_id,'bot',creator_name FROM cards WHERE id=$1",
+        [workstream, subject],
+      );
+      check(inserted.rowCount === 1, "Missing SQL-inserted card");
+      await resyncPage.clock.fastForward(61000);
+      check(boardRequests === 0 && await resyncPage.evaluate("stream.readyState === EventSource.OPEN"), "60-second fallback refreshed an open stream");
+      check(await resyncPage.evaluate(() => document.documentElement.dataset.liveMarker === "preserved") &&
+        navigations === 1, "Navigation during 60-second fallback");
+      await resyncPage.clock.fastForward(240000);
+      await resyncPage.getByRole("heading", { name: subject, exact: true }).waitFor();
+      check(await resyncPage.evaluate(() => document.documentElement.dataset.liveMarker === "preserved") &&
+        navigations === 1, "Slow resync did not fetch the board in place");
+    } finally {
+      await resyncPage.close();
+    }
+  });
   await step("Chrome answers question", async () => {
     await page.goto(base);
     check(await page.locator(".question").isVisible(), "Missing highlighted question");

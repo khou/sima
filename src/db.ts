@@ -72,11 +72,13 @@ export async function cleanup(pool: pg.Pool) {
   await tx(pool, async (db) => {
     const expired = (
       await db.query(
-        "SELECT id FROM cards WHERE status='done' AND kind='thread' AND done_at < now() - interval '7 days' FOR UPDATE LIMIT 500",
+        "SELECT id,workspace_id FROM cards WHERE status='done' AND kind='thread' AND done_at < now() - interval '7 days' FOR UPDATE LIMIT 500",
       )
-    ).rows.map((card) => card.id);
+    ).rows;
     if (!expired.length) return;
-    await db.query("DELETE FROM questions WHERE card_id=ANY($1::uuid[])", [expired]);
-    await db.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [expired]);
+    const ids = expired.map((card) => card.id);
+    await db.query("DELETE FROM questions WHERE card_id=ANY($1::uuid[])", [ids]);
+    await db.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [ids]);
+    for (const w of new Set(expired.map((card) => card.workspace_id))) await notifyBoard(db, w);
   });
 }

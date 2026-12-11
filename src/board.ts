@@ -258,7 +258,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         setInterval(refresh, 500);
         setInterval(() => {
           if (stream.readyState !== EventSource.OPEN && !blocked()) location.reload();
-        }, 60000);`,
+        }, 60000);
+        setInterval(() => { if (!blocked()) signal(); }, 300000);`,
       ),
   );
   app.get("/style.css", (_req, res) =>
