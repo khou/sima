@@ -100,7 +100,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
             },
           ],
         }),
@@ -188,22 +188,23 @@ export function mountMcp(
       const id = clean.pipe(z.uuid());
       tool(
         "start_workstream",
-        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done.",
-        { subject, name: required(100).optional() },
+        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project.",
+        { subject, name: required(100).optional(), project: required(40).optional().describe("Optional short project name, so cards show their project.") },
         async (db, a) =>
           (
             await db.query(
-              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5) RETURNING id",
-              [w, a.subject, b, a.name ?? name, a.name ?? null],
+              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name,project) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5,$6) RETURNING id",
+              [w, a.subject, b, a.name ?? name, a.name ?? null, a.project ?? null],
             )
           ).rows[0],
       );
       tool(
         "update",
-        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name.",
+        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name. Optional short project name, so cards show their project.",
         {
           workstream_id: id,
           name: required(100).optional(),
+          project: required(40).optional().describe("Optional short project name, so cards show their project."),
           line: z
             .string()
             .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
@@ -213,8 +214,8 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
-              [w, b, a.workstream_id, a.line, a.name ?? null],
+              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null],
             )
           ).rows[0],
       );
