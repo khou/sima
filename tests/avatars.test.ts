@@ -71,12 +71,12 @@ test("rejects non-zlib IDAT data", () => {
 
 describe("workspace avatars", () => {
   const f = fixture();
-  test("check_answers name describes the avatar reminder", async () => {
+  test("check_answers name describes answer ownership and the avatar reminder", async () => {
     const h = await f.human(808);
     const { client } = await f.bot(h);
     const { tools } = await client.listTools();
     expect(tools.find(tool => tool.name === "check_answers")?.inputSchema.properties?.name).toHaveProperty(
-      "description", "Your own bot name. sima uses it to tell you when your bot icon is missing, so pass it on every call.",
+      "description", "Your own bot name. sima returns only answers for cards owned by this name and tells you when your bot icon is missing. Without a name, it returns only answers on unnamed cards.",
     );
   });
 

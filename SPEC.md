@@ -84,7 +84,7 @@ The core rules are:
 - Keep your workstream cards current. Update a card only on a notable change.
 - Always pass your own bot name in name.
 - Ask the human a question with options only through the `ask` tool.
-- At the start of each turn, call `check_answers`.
+- At the start of each turn, call `check_answers` with your name.
 - An answer can appear in two consecutive tool responses; handle each answer once.
 - When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
@@ -117,17 +117,17 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review when you wait on someone other than the board owner.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
-- `check_answers(name?)`: read unread human answers at the start of each turn. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted.
+- `check_answers(name?)`: read unread human answers at the start of each turn. With a name, sima returns only answers for cards owned by that name on the connection. Without a name, it returns only answers on unnamed cards (`bot_name IS NULL`). If no name is supplied and answers for named cards on the connection are waiting, the response includes `answers_need_name: true` and `answers_hint: "Pass your own bot name in name to get the answers for your cards."`. Otherwise both fields are omitted. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted.
 
 Migration 007 adds the `bot_avatars` table with columns `workspace_id`, `bot_name`, `png`, `sha256`, `color` and `updated_at`. The primary key is `(workspace_id, bot_name)`. The index is `(workspace_id, sha256)`. sima stores avatars by workspace and bot name. A bot can set the avatar for any bot name in its workspace. This is by design. `GET /avatars/<sha256>.png` requires a web session. It serves only the PNG from the caller's workspace. It sends these headers: `Content-Type: image/png`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, max-age=31536000, immutable`. `GET /avatar-colors.css` requires a web session. It serves one `.avatar-c-<color>` rule per color in the caller's workspace. The page CSP includes `img-src 'self'`. The full CSP is `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. The `set_avatar` description does not include the core rules. The `set_avatar` response still includes the rules. This is the only tool description exception.
 
 ## Answers back to bots
 
 Bots get answers in two ways only:
-- Every successful sima tool response includes the unread answers for that bot.
-- The bot calls `check_answers` at the start of each turn.
+- Every successful sima tool response includes the unread answers for cards on the connection owned by the supplied `name`. The owner is the card's bot name or, if null, the OAuth client name. Tools called without a name return and mark delivered only answers on unnamed cards.
+- The bot calls `check_answers` with its name at the start of each turn.
 
-An answer is returned in the call that first includes it and in the bot’s next successful call. If two consecutive tool responses are lost, the answer is lost. A bot can see the same answer up to three times (e.g. two tools in one request, then the next call). Error responses do not carry or consume unread answers.
+An answer is returned in the call that first includes it and in the bot’s next successful call that matches the answer's card owner under these rules. If two consecutive matching tool responses are lost, the answer is lost. A bot can see the same answer up to three times (e.g. two tools in one request, then the next matching call). Error responses do not carry or consume unread answers.
 
 ## Cards
 

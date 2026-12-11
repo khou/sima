@@ -13,7 +13,7 @@ import { parseAvatar } from "./avatar.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -163,22 +163,33 @@ export function mountMcp(
               if (name !== "check_answers") await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
+              const callerName = "name" in input ? args.name : undefined;
+              const answerScope = "workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=questions.workspace_id AND c.id=questions.card_id AND CASE WHEN $4::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$4 END)";
               const answers = (await db.query(
-                "SELECT id,id AS question_id,card_id,question,answer,answered_at FROM questions WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND (delivered_at IS NULL OR sent_call=$3) ORDER BY answered_at,id",
-                [w, b, callId],
+                `SELECT id,id AS question_id,card_id,question,answer,answered_at FROM questions WHERE ${answerScope} AND (delivered_at IS NULL OR sent_call=$3) ORDER BY answered_at,id`,
+                [w, b, callId, callerName ?? null],
               )).rows;
               await db.query(
-                "UPDATE questions SET delivered_at=CASE WHEN sent_call IS NOT NULL AND sent_call<>$3 THEN now() ELSE delivered_at END,sent_call=$3 WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND delivered_at IS NULL",
-                [w, b, callId],
+                `UPDATE questions SET delivered_at=CASE WHEN sent_call IS NOT NULL AND sent_call<>$3 THEN now() ELSE delivered_at END,sent_call=$3 WHERE ${answerScope} AND delivered_at IS NULL`,
+                [w, b, callId, callerName ?? null],
               );
-              const callerName = name === "check_answers" ? args.name : undefined;
-              const avatarMissing = callerName !== undefined && !(
+              const answersNeedName = name === "check_answers" && callerName === undefined && (
+                await db.query(
+                  "SELECT 1 FROM questions q JOIN cards c ON c.workspace_id=q.workspace_id AND c.id=q.card_id WHERE q.workspace_id=$1 AND q.bot_id=$2 AND q.answered_at IS NOT NULL AND q.delivered_at IS NULL AND c.bot_name IS NOT NULL LIMIT 1",
+                  [w, b],
+                )
+              ).rowCount;
+              const avatarMissing = name === "check_answers" && callerName !== undefined && !(
                 await db.query(
                   "SELECT 1 FROM bot_avatars WHERE workspace_id=$1 AND bot_name=$2",
                   [w, callerName],
                 )
               ).rowCount;
               return {
+                ...(answersNeedName ? {
+                  answers_need_name: true,
+                  answers_hint: "Pass your own bot name in name to get the answers for your cards.",
+                } : {}),
                 ...(avatarMissing ? {
                   avatar_missing: true,
                   avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image.",
@@ -363,8 +374,8 @@ export function mountMcp(
       );
       tool(
         "check_answers",
-        "Read unread human answers. Call at the start of each turn.",
-        { name: required(100).optional().describe("Your own bot name. sima uses it to tell you when your bot icon is missing, so pass it on every call.") },
+        "Read unread human answers only for cards owned by the supplied name. Without a name, only answers on unnamed cards are returned. Call at the start of each turn with your name.",
+        { name: required(100).optional().describe("Your own bot name. sima returns only answers for cards owned by this name and tells you when your bot icon is missing. Without a name, it returns only answers on unnamed cards.") },
         async () => null,
       );
       const transport = new StreamableHTTPServerTransport({
