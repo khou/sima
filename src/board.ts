@@ -126,7 +126,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
                 ' <span class="count' + (stageCards.length ? ' count-active' : '') + '">' + stageCards.length + "</span></h2>" +
                 (stageCards.length ? stageCards.map(
                     (c) =>
-                      "<article><h3>" +
+                      "<article>" +
+                      (c.project ? '<p class="card-project">' + e(c.project) + "</p>" : "") +
+                      "<h3>" +
                       e(c.subject) +
                       "</h3>" +
                       (c.live_line ? '<p class="live-line">' + e(c.live_line) + "</p>" : "") +
@@ -353,6 +355,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         .board article { background: #1b1d23; border: 1px solid #353941; border-left: 3px solid var(--stage); border-radius: 12px; padding: 12px; margin: 0 0 8px; font-size: 14px; }
         .board article:last-child { margin-bottom: 0; }
         .board article:hover { background: #242730; }
+        .board .card-project { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
         .board article h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.015em; margin: 0; font-weight: 650; }
         .board article .live-line { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
         .board .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }

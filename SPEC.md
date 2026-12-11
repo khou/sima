@@ -79,6 +79,7 @@ The core rules are:
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
 - When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.
+- Pass project with a short project name, such as the product or repo, so cards group by project.
 
 Schema resource: the server serves the data schema as a readable resource.
 
