@@ -596,6 +596,7 @@ async function main() {
     const freshId = await idCall("start_workstream", { subject: "Fresh fixture" });
     await pool.query("UPDATE cards SET updated_at=now()-interval '45 minutes' WHERE id=$1", [staleId]);
     await page.goto(base);
+    await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
     const stale = page.locator("article").filter({ hasText: "Stale fixture" }).locator(".stale-mark");
     const fresh = page.locator("article").filter({ hasText: "Fresh fixture" });
     for (const theme of ["light", "dark", "glass"]) {
