@@ -5,12 +5,13 @@ const f = fixture();
 
 async function addCard(
   humanId: number, status: string, subject: string, created: number, updated: number,
+  id?: string,
 ) {
   const { rows } = await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name,created_at,updated_at) " +
-      "SELECT w.id,'thread',$2,$3,'bot','Bot', $4::timestamptz,$5::timestamptz " +
+    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name,created_at,updated_at,id) " +
+      "SELECT w.id,'thread',$2,$3,'bot','Bot', $4::timestamptz,$5::timestamptz,COALESCE($6::uuid,gen_random_uuid()) " +
       "FROM workspaces w JOIN users u ON u.id=w.user_id WHERE u.github_id=$1 RETURNING id",
-    [String(humanId), subject, status, at(created), at(updated)],
+    [String(humanId), subject, status, at(created), at(updated), id ?? null],
   );
   return rows[0].id as string;
 }
@@ -42,6 +43,14 @@ test.each([
   await addCard(humanId, status, "Newest update", 2, 6);
   await addCard(humanId, status, "Oldest update", 3, 4);
   await expectColumn(h, status, ["Newest update", "Middle update", "Oldest update"]);
+});
+
+test("review cards with equal activity are sorted by ascending id", async () => {
+  const h = await f.human(205);
+  await addCard(205, "review", "Larger id", 1, 5, "ffffffff-ffff-4fff-8fff-ffffffffffff");
+  await addCard(205, "review", "Smaller id", 1, 5, "00000000-0000-4000-8000-000000000001");
+  await f.pool.query("ANALYZE cards");
+  await expectColumn(h, "review", ["Smaller id", "Larger id"]);
 });
 
 test("input cards are sorted by the later of their update and open question", async () => {
