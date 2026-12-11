@@ -139,7 +139,7 @@ test("invalid status and oversized tool arguments are rejected without changing 
   });
 });
 
-test("board prioritizes oldest open question over creation order", async () => {
+test("board lists newest activity first", async () => {
   const h = await f.human(23),
     { client: c } = await f.bot(h);
   const first = (await call(c, "start_workstream", { subject: "Created first" }))
@@ -150,9 +150,18 @@ test("board prioritizes oldest open question over creation order", async () => {
     .result.id;
   await call(c, "ask", question(second));
   await call(c, "ask", question(first));
+  // Pin activity times: the first card's question is newest, then the second's.
+  await f.pool.query(
+    "UPDATE cards SET updated_at='2026-01-01T00:00:00Z' WHERE id IN ($1,$2,$3)",
+    [first, second, third],
+  );
+  await f.pool.query(
+    "UPDATE questions SET asked_at=CASE WHEN card_id=$1 THEN '2026-01-03T00:00:00Z'::timestamptz ELSE '2026-01-02T00:00:00Z'::timestamptz END WHERE card_id IN ($1,$2)",
+    [first, second],
+  );
   expect((await f.board(h)).cards.map((x: { id: string }) => x.id)).toEqual([
-    second,
     first,
+    second,
     third,
   ]);
 });
