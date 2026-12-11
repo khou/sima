@@ -18,6 +18,11 @@ test.each([
   ["3. Three", '<ol start="3"><li>Three</li></ol>'],
   ["**Bold**, *italic*, and _italic_.", "<strong>Bold</strong>, <em>italic</em>, and <em>italic</em>."],
   ["*italic*", "<em>italic</em>"],
+  ["*échec*", "<em>échec</em>"],
+  ["*完了*", "<em>完了</em>"],
+  ["中文*斜体*中文", "中文<em>斜体</em>中文"],
+  ["日本語*斜体*です", "日本語<em>斜体</em>です"],
+  ["*réussi*", "<em>réussi</em>"],
   ["a *b c* d", "a <em>b c</em> d"],
   ["(*x*)", "(<em>x</em>)"],
   ["**bold** and *it*", "<strong>bold</strong> and <em>it</em>"],
@@ -38,9 +43,14 @@ test.each([
   expect(renderMarkdown(source)).toBe(html);
 });
 
+test.each(["*“ready”*", "*(note)*"])("keeps punctuation-led asterisks literal in %s", (source) => {
+  expect(renderMarkdown(source)).toBe(source);
+});
+
 test.each([
   "Edited src/*.ts and tests/*.ts",
   "Updated *.md and *.mdx files",
+  "Updated *échec.md and *完了.md files",
   "find . -name *.log -o -name *.tmp",
   "2*3 and 4*5",
   "Changed foo*bar and baz*qux",
