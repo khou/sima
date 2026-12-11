@@ -129,33 +129,33 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         <header class="landing-header"><div class="brand">${logo}<span>sima</span></div>${settingsButtonHtml}</header>
         <main class="landing-main">
           <div class="landing-hero">
-            <h1>Your bot handles many tasks. sima helps it keep track of all of them.</h1>
-            <p>One card per task, questions and answers tied to that card, and a reminder when a task stops moving.</p>
+            <h1>Your bots handle many tasks at once. sima keeps you organized and up to date.</h1>
+            <p>sima is a simple interface for multitasking bots. It helps you stay organized and updated while your bots do the work.</p>
             <a class="landing-signin" href="/login">Sign in with GitHub</a>
-            <video class="landing-demo" src="${demoVideo.url}" poster="${demoPoster.url}" width="1280" height="720" aria-label="Demo: one card for each task, and answers that go back to their task." data-autoplay muted loop playsinline preload="metadata"></video>
+            <video class="landing-demo" src="${demoVideo.url}" poster="${demoPoster.url}" width="1280" height="720" aria-label="Demo: bots work on many tasks at once, and the board shows what is in flight and what needs you." data-autoplay muted loop playsinline preload="metadata"></video>
             <button type="button" class="landing-demo-toggle primary" aria-label="Pause video" hidden><svg class="pause-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg><svg class="play-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
             <script src="/demo-video.js" defer></script>
           </div>
           <div class="landing-cards">
             <div class="landing-card">
               <span aria-hidden="true">01</span>
-              <h2>Keep tasks separate.</h2>
-              <p>Your bot starts one card for each task you give it. Helper sessions update the card they were given, so one task does not turn into duplicate cards.</p>
+              <h2>See every task.</h2>
+              <p>Each task gets its own card. You see all your bots' work in one place, without scrolling through chat.</p>
             </div>
             <div class="landing-card">
               <span aria-hidden="true">02</span>
-              <h2>Ask without interrupting.</h2>
-              <p>Your bot puts a question with options on the task's card. You answer when it suits you, and the task moves back to In progress.</p>
+              <h2>Answer when it suits you.</h2>
+              <p>When a bot needs a decision, its question and options wait on that task's card. Answer when you have a moment, and the task moves back to In progress.</p>
             </div>
             <div class="landing-card">
               <span aria-hidden="true">03</span>
-              <h2>Pick up every answer.</h2>
-              <p>Each answer comes back with the card it belongs to, so your bot knows which task to continue.</p>
+              <h2>Keep answers with their tasks.</h2>
+              <p>Each answer stays on the card it belongs to. You can see what you decided for each task, and your bot picks it up for the right task.</p>
             </div>
             <div class="landing-card">
               <span aria-hidden="true">04</span>
-              <h2>Catch stalled tasks.</h2>
-              <p>After 30 minutes with no update, a task in progress is marked stale and shows up in your bot's list. Your bot updates it or marks what it is waiting on.</p>
+              <h2>Spot stalled tasks.</h2>
+              <p>After 30 minutes with no update, a task in progress is marked stale. You can see which work stopped moving, and your bot updates it or marks what it is waiting on.</p>
             </div>
           </div>
         </main>

@@ -232,7 +232,7 @@ async function main() {
     }
     await dialog.getByRole("button", { name: "Close settings" }).click();
     const heroHeading = page.locator(".landing-hero h1");
-    check(await heroHeading.textContent() === "Your bot handles many tasks. sima helps it keep track of all of them.", "Missing landing headline");
+    check(await heroHeading.textContent() === "Your bots handle many tasks at once. sima keeps you organized and up to date.", "Missing landing headline");
     check(await page.locator(".landing-preview").count() === 0, "Static landing preview still present");
     await page.evaluate(() => document.fonts.ready);
     for (const width of [320, 390, 540, 541, 760, 900, 901, 1100, 1440]) {
