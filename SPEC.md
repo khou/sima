@@ -153,7 +153,7 @@ Each card shows:
 - The landing, consent, and error pages always use Glass.
 - The Settings dialog contains Bot setup.
 - Connected apps is a `<details>` element that is closed by default.
-- The board pauses live refresh while the Settings dialog or Connected apps is open or a field has focus.
+- The board pauses live refresh while the Settings dialog or Connected apps is open, an input has focus or contains text, a button other than Settings has keyboard focus, text is selected, or the copy button shows Copied.
 
 ## Who writes what
 
