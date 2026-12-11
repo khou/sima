@@ -108,6 +108,35 @@ test("bot removal records done time and the card expires after seven days", asyn
   expect(await card(workstream_id)).toBeUndefined();
 });
 
+test("cleanup deletes expired cards and questions in batches of 500", async () => {
+  const kept = await doneWithQuestions(88);
+  await ageDone(kept, 6);
+  const before = await questions(kept);
+  const { rows } = await f.pool.query(
+    "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,done_at) SELECT workspace_id,'thread','Expired','done',bot_id,'bot','bot',now()-interval '8 days' FROM cards CROSS JOIN generate_series(1,503) WHERE id=$1 RETURNING id",
+    [kept],
+  );
+  const ids = rows.map(row => row.id);
+  expect(ids).toHaveLength(503);
+  await f.pool.query(
+    "INSERT INTO questions(workspace_id,card_id,bot_id,question,options,context) SELECT workspace_id,id,bot_id,'Pending','[]','' FROM cards WHERE id=ANY($1::uuid[])",
+    [ids],
+  );
+  const remainingCards = () => f.pool.query("SELECT id FROM cards WHERE id=ANY($1::uuid[]) ORDER BY id", [ids]);
+  const remainingQuestions = () => f.pool.query("SELECT card_id AS id FROM questions WHERE card_id=ANY($1::uuid[]) ORDER BY card_id", [ids]);
+  await cleanup(f.pool);
+  const remaining = (await remainingCards()).rows;
+  expect(remaining).toHaveLength(3);
+  expect((await remainingQuestions()).rows).toEqual(remaining);
+  expect(await card(kept)).toMatchObject({ status: "done" });
+  expect(await questions(kept)).toEqual(before);
+  await cleanup(f.pool);
+  expect((await remainingCards()).rows).toEqual([]);
+  expect((await remainingQuestions()).rows).toEqual([]);
+  expect(await card(kept)).toMatchObject({ status: "done" });
+  expect(await questions(kept)).toEqual(before);
+});
+
 test("setting done again preserves the first done time", async () => {
   const { client, workstream_id } = await start(86);
   await call(client, "set_status", { workstream_id, status: "done" });
@@ -130,4 +159,39 @@ test("migration backfills done_at from updated_at for existing done cards only",
   await migrate(f.pool);
   expect(await card(legacy.rows[0].id)).toMatchObject({ status: "done", done_at: legacy.rows[0].updated_at });
   expect(await card(id)).toMatchObject({ status: "progress", done_at: null });
+});
+
+test("migration and cleanup preserve legacy done todo cards and their questions", async () => {
+  const { workstream_id } = await start(89);
+  await f.pool.query("ALTER TABLE cards DROP COLUMN done_at; DELETE FROM schema_migrations WHERE name='005_done_at.sql'");
+  const todo = (await f.pool.query(
+    "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,updated_at) SELECT workspace_id,'todo','Legacy todo','done',bot_id,'bot','bot',now()-interval '60 days' FROM cards WHERE id=$1 RETURNING id",
+    [workstream_id],
+  )).rows[0].id;
+  await f.pool.query(
+    "INSERT INTO questions(workspace_id,card_id,bot_id,question,options,context) SELECT workspace_id,id,bot_id,'Pending','[]','' FROM cards WHERE id=$1",
+    [todo],
+  );
+  await migrate(f.pool);
+  expect(await card(todo)).toMatchObject({ status: "done", done_at: null });
+  await ageDone(todo, 60);
+  const before = await questions(todo);
+  expect(before).toHaveLength(1);
+  const expired = (await f.pool.query(
+    "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,done_at) SELECT workspace_id,'thread','Expired','done',bot_id,'bot','bot',now()-interval '8 days' FROM cards WHERE id=$1 RETURNING id",
+    [workstream_id],
+  )).rows[0].id;
+  await cleanup(f.pool);
+  expect(await card(todo)).toMatchObject({ status: "done", done_at: expect.any(Date) });
+  expect(await questions(todo)).toEqual(before);
+  expect(await card(expired)).toBeUndefined();
+});
+
+test("migration creates the questions workspace and card index", async () => {
+  await migrate(f.pool);
+  const { rows } = await f.pool.query(
+    "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='questions' AND indexname='questions_workspace_card'",
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0].indexdef).toMatch(/\(workspace_id, card_id\)$/);
 });

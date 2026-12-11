@@ -69,7 +69,7 @@ export async function cleanup(pool: pg.Pool) {
   await tx(pool, async (db) => {
     const expired = (
       await db.query(
-        "SELECT id FROM cards WHERE status='done' AND done_at < now() - interval '7 days' FOR UPDATE",
+        "SELECT id FROM cards WHERE status='done' AND kind='thread' AND done_at < now() - interval '7 days' FOR UPDATE LIMIT 500",
       )
     ).rows.map((card) => card.id);
     if (!expired.length) return;

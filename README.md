@@ -27,7 +27,7 @@ Use `update(workstream_id, line, name?)` to update the required live line on a w
 - progress (In progress): The bot is still working.
 - review (In review): The bot waits on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that the bot opened.
 - input (Needs your input): The bot waits on the board owner. Use `set_status` input with a need text or use `ask`. The owner can select Done or enter an answer. An answer moves the card to In progress.
-- done (Done): The bot completed its work.
+- done (Done): The bot completed its work. sima deletes a done workstream card and its questions 7 days after it becomes done.
 
 ## Configuration
 
@@ -73,3 +73,7 @@ Add PUBLIC_URL/mcp as a custom connector and approve it on the board.
 ## OAuth consent
 
 The consent POST returns a 200 interstitial with a Continue link and automatic navigation, not a redirect. Repeated Approve returns the same code until redeemed or expired. JSON info events: `authorize_consent_shown`, `consent_approved`, `consent_approved_repeat`, `consent_denied`, `token_issued`, `token_error`, `mcp_auth_ok`, `mcp_auth_failed`.
+
+## Operations
+
+Before you roll forward after a rollback to a release without done_at, run: `UPDATE cards SET done_at=updated_at WHERE status='done' AND (done_at IS NULL OR done_at<updated_at);`
