@@ -11,7 +11,7 @@ const rule = [
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers with your name.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.",
-  "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question.",
+  "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.",
   helperRule,
   noRoutinesRule,
   steRule,
@@ -227,7 +227,7 @@ test("discovery exposes eight tools, instructions, setup prompt and schema", asy
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
-    'Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Returns card limit reached if reopening a done card would exceed the open-card limit.',
+    'Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question. Returns card limit reached if reopening a done card would exceed the open-card limit.',
   );
   const theme = tools.find(tool => tool.name === "set_board_theme");
   expect(theme?.inputSchema.required).toEqual(["name"]);

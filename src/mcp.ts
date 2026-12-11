@@ -15,7 +15,7 @@ import { STALE_AFTER_MS } from "./stale.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -321,7 +321,7 @@ export function mountMcp(
       }
       tool(
         "set_status",
-        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question. " + markdown,
+        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Do not move a card on while the owner has not answered its question. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question. " + markdown,
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]).describe(statusMeanings),
@@ -356,10 +356,20 @@ export function mountMcp(
             )
           ).rows[0];
           if (!result) return;
-          await db.query(
-            "UPDATE questions SET answer='answered in chat',answered_at=now(),delivered_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL",
-            [w, b, a.workstream_id],
-          );
+          const closed = (
+            await db.query<{ question: string }>(
+              "UPDATE questions SET answer='answered in chat',answered_at=now(),delivered_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND answered_at IS NULL RETURNING question",
+              [w, b, a.workstream_id],
+            )
+          ).rows[0];
+          if (closed) {
+            const marker = "Question closed as answered in chat: " + closed.question.trim();
+            const line = marker.length <= 280 ? marker : marker.slice(0, 279).replace(/[\uD800-\uDBFF]$/, "") + "…";
+            await db.query(
+              "UPDATE cards SET live_line=$4,live_line_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3",
+              [w, b, a.workstream_id, line],
+            );
+          }
           return result;
         },
       );

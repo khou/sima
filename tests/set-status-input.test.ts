@@ -52,24 +52,36 @@ test("input replaces the open question", async () => {
   expect((await f.board(h)).cards[0]).toMatchObject({ status: "input", question_id: q, question: "Second." });
 });
 
-test.each([[47, "progress"], [48, "review"], [49, "done"]])(
+test.each([[47, "progress", "Proceed?"], [48, "review", "a".repeat(1000)], [49, "done", "Proceed?"]] as const)(
   "a question answered in chat closes when workspace %i moves the card to %s",
-  async (owner, status) => {
+  async (owner, status, text) => {
     const h = await f.human(owner), { client: c } = await f.bot(h);
     const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
-    const asked = question(workstream_id);
+    const asked = { ...question(workstream_id), question: text };
     const q = (await call(c, "ask", asked)).result.id;
     const boardHtml = async () => (await f.req("/", { headers: { cookie: h.cookie } })).text();
     expect((await f.board(h)).cards[0]).toMatchObject({ status: "input", question_id: q, question: asked.question });
     const column = inputColumn(await boardHtml());
     expect(column).toContain("Needs your input");
     expect(column).toContain(asked.question);
+    if (status === "progress") {
+      await f.pool.query("UPDATE questions SET question=$2 WHERE id=$1", [q, "  " + text + "  "]);
+    }
 
     expect(await call(c, "set_status", { workstream_id, status })).toMatchObject({
       result: { id: workstream_id }, unread_answers: [],
     });
     const closed = await f.board(h);
     expect(closed.cards[0]).toMatchObject({ id: workstream_id, status, question_id: null });
+    const prefix = "Question closed as answered in chat: ";
+    const { live_line, live_line_at } = closed.cards[0];
+    expect(live_line_at).toEqual(expect.any(String));
+    if (status === "review") {
+      expect(live_line).toHaveLength(280);
+      expect(live_line).toBe(prefix + "a".repeat(279 - prefix.length) + "…");
+    } else {
+      expect(live_line).toBe(prefix + text);
+    }
     const closedColumn = inputColumn(await boardHtml());
     expect(closedColumn).toContain("Needs your input");
     expect(closedColumn).not.toContain(asked.question);
@@ -78,6 +90,8 @@ test.each([[47, "progress"], [48, "review"], [49, "done"]])(
     expect((await call(c, "check_answers")).unread_answers).toEqual([]);
     expect((await f.api(h, "/questions/" + q + "/answer", { answer: asked.options[0] })).status).toBe(404);
     expect(await f.board(h)).toEqual(closed);
+    expect((await call(c, "set_status", { workstream_id, status })).result).toEqual({ id: workstream_id });
+    expect((await f.board(h)).cards[0]).toMatchObject({ live_line, live_line_at });
   },
 );
 
