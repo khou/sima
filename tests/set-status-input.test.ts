@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
-import { fixture, call } from "./helpers.js";
+import { fixture, call, question } from "./helpers.js";
 
 const f = fixture();
+const inputColumn = (html: string) =>
+  html.match(/<section class="board-column column-input">[\s\S]*?<\/section>/)?.[0];
 
 test("input shows the need and delivers the owner's answer twice", async () => {
   const h = await f.human(40), { client: c } = await f.bot(h);
@@ -12,7 +14,7 @@ test("input shows the need and delivers the owner's answer twice", async () => {
     id: workstream_id, status: "input", question_id: q, question: need, options: ["Done"], context: "",
   });
   const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
-  const column = html.match(/<section class="board-column column-input">[\s\S]*?<\/section>/)?.[0];
+  const column = inputColumn(html);
   expect(column).toContain("Needs your input");
   expect(column).toContain(need);
   expect(column).toContain('<button name="answer" value="Done">Done</button>');
@@ -39,7 +41,7 @@ test("need is required only for input", async () => {
   expect(await f.board(h)).toEqual(before);
 });
 
-test("input replaces the open question and other statuses require an answer", async () => {
+test("input replaces the open question", async () => {
   const h = await f.human(42), { client: c } = await f.bot(h);
   const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
   const q = (await call(c, "set_status", { workstream_id, status: "input", need: "First." })).result.id;
@@ -47,13 +49,37 @@ test("input replaces the open question and other statuses require an answer", as
     id: q, replaced: true, question: "Second.", options: ["Done"], context: "",
   });
   expect((await f.pool.query("SELECT id FROM questions WHERE card_id=$1 AND answered_at IS NULL", [workstream_id])).rows).toEqual([{ id: q }]);
-  const before = await f.board(h);
-  expect(before.cards[0]).toMatchObject({ status: "input", question_id: q, question: "Second." });
-  for (const status of ["progress", "review", "done"]) {
-    expect((await call(c, "set_status", { workstream_id, status })).error).toBe("question pending");
-  }
-  expect(await f.board(h)).toEqual(before);
+  expect((await f.board(h)).cards[0]).toMatchObject({ status: "input", question_id: q, question: "Second." });
 });
+
+test.each([[47, "progress"], [48, "review"], [49, "done"]])(
+  "a question answered in chat closes when workspace %i moves the card to %s",
+  async (owner, status) => {
+    const h = await f.human(owner), { client: c } = await f.bot(h);
+    const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
+    const asked = question(workstream_id);
+    const q = (await call(c, "ask", asked)).result.id;
+    const boardHtml = async () => (await f.req("/", { headers: { cookie: h.cookie } })).text();
+    expect((await f.board(h)).cards[0]).toMatchObject({ status: "input", question_id: q, question: asked.question });
+    const column = inputColumn(await boardHtml());
+    expect(column).toContain("Needs your input");
+    expect(column).toContain(asked.question);
+
+    expect(await call(c, "set_status", { workstream_id, status })).toMatchObject({
+      result: { id: workstream_id }, unread_answers: [],
+    });
+    const closed = await f.board(h);
+    expect(closed.cards[0]).toMatchObject({ id: workstream_id, status, question_id: null });
+    const closedColumn = inputColumn(await boardHtml());
+    expect(closedColumn).toContain("Needs your input");
+    expect(closedColumn).not.toContain(asked.question);
+    expect((await f.pool.query("SELECT answer,answered_at,delivered_at FROM questions WHERE id=$1", [q])).rows)
+      .toEqual([{ answer: "answered in chat", answered_at: expect.any(Date), delivered_at: expect.any(Date) }]);
+    expect((await call(c, "check_answers")).unread_answers).toEqual([]);
+    expect((await f.api(h, "/questions/" + q + "/answer", { answer: asked.options[0] })).status).toBe(404);
+    expect(await f.board(h)).toEqual(closed);
+  },
+);
 
 test("input cannot reopen a done card at the card limit", async () => {
   const h = await f.human(43), { client: c } = await f.bot(h);
@@ -68,14 +94,16 @@ test("input cannot reopen a done card at the card limit", async () => {
   expect((await f.board(h)).cards.find((x: { id: string }) => x.id === workstream_id)).toMatchObject({ status: "done", question_id: null });
 });
 
-test("only the owning bot can set input", async () => {
+test("only the owning bot can change status or close the open question", async () => {
   const h = await f.human(44), { client: c } = await f.bot(h);
   const { client: other } = await f.bot(h, "Other bot");
   const { client: foreign } = await f.bot(await f.human(45));
   const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
+  await call(c, "ask", question(workstream_id));
   const before = await f.board(h);
   for (const client of [other, foreign]) {
     expect((await call(client, "set_status", { workstream_id, status: "input", need: "Approve." })).error).toBe("not found");
+    expect((await call(client, "set_status", { workstream_id, status: "progress" })).error).toBe("not found");
   }
   expect(await f.board(h)).toEqual(before);
 });

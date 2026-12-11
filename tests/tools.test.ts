@@ -11,6 +11,7 @@ const rule = [
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers with your name.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.",
+  "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question.",
   helperRule,
   noRoutinesRule,
   steRule,
@@ -226,7 +227,7 @@ test("discovery exposes eight tools, instructions, setup prompt and schema", asy
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
-    "Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit.",
+    'Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Returns card limit reached if reopening a done card would exceed the open-card limit.',
   );
   const theme = tools.find(tool => tool.name === "set_board_theme");
   expect(theme?.inputSchema.required).toEqual(["name"]);
@@ -343,9 +344,6 @@ test("replaces open questions, prevents status changes, and closes removed bot c
     subject: "Work",
     live_line: "Current",
   });
-  expect(
-    (await call(c, "set_status", { workstream_id: id, status: "done" })).error,
-  ).toBe("question pending");
   expect((await f.api(h, "/cards/" + id + "/park")).status).toBe(404);
   expect(
     await (await f.req("/", { headers: { cookie: h.cookie } })).text(),
@@ -370,6 +368,9 @@ test("replaces open questions, prevents status changes, and closes removed bot c
   expect((await call(c, "check_answers")).unread_answers).toMatchObject([
     { id: q, answer: "ok" },
   ]);
+  expect(
+    (await call(c, "set_status", { workstream_id: id, status: "done" })).result,
+  ).toEqual({ id });
   const pending = (await call(c, "ask", question(id))).result.id;
   const progress = (await call(c, "start_workstream", { subject: "Progress" })).result.id;
   const review = (await call(c, "start_workstream", { subject: "Review" })).result.id;
