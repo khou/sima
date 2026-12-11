@@ -90,7 +90,7 @@ describe("workspace avatars", () => {
     await call(client, "start_workstream", { subject: "Workspace A", name });
     const card = (await call(otherClient, "start_workstream", { subject: "Workspace B", name })).result.id;
     const html = await (await f.req("/", { headers: { cookie: b.cookie } })).text();
-    expect(html).toContain("<article><h3>Workspace B</h3>");
+    expect(html).toContain('<article><div class="card-heading"><h3>Workspace B</h3>');
     expect(html).not.toContain('<img class="avatar-img"');
     expect(html).not.toContain('class="avatar-c-');
     expect(html).toMatch(/<span class="avatar avatar-\d" aria-hidden="true">S<\/span>/);

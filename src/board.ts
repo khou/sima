@@ -34,10 +34,12 @@ function botBadge(name: string | null, hash?: string | null): string {
     '<span class="bot-name">' + e(name ?? "Unclaimed") + '</span></span>';
 }
 
+const contextIcon = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".5"/></svg>';
+
 async function board(pool: pg.Pool, w: string) {
   const cards = (
     await pool.query(
-      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,a.sha256 AS avatar_hash,a.color AS avatar_color,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
+      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
       [w],
     )
   ).rows;
@@ -197,12 +199,20 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                 ' <span class="count">' + stageCards.length + "</span></h2>" +
                 '<div class="column-cards" tabindex="0" role="region" aria-label="' + e(label) + ' cards">' +
                 (stageCards.length ? stageCards.map(
-                    (c) =>
-                      (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
+                    (c) => {
+                      const pendingContext = c.context_requested_at !== null;
+                      const canRequestContext = c.bot_id !== null && !c.bot_removed;
+                      return (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
                       (c.project ? '<p class="card-project">' + e(c.project) + "</p>" : "") +
-                      "<h3>" +
+                      '<div class="card-heading"><h3>' +
                       e(c.subject) +
                       "</h3>" +
+                      (!canRequestContext ? '' : pendingContext
+                        ? '<button class="context-button" type="button" disabled aria-disabled="true" aria-label="Context requested" title="Context requested">' + contextIcon + '</button>'
+                        : form("/api/cards/" + c.id + "/context-request",
+                          '<button class="context-button" aria-label="Request context" title="Request context">' + contextIcon + '</button>')) +
+                      '</div>' +
+                      (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
                       (c.live_line ? '<p class="live-line">' + e(c.live_line) + "</p>" : "") +
                       (c.question_id
                         ? '<p class="question">' +
@@ -228,10 +238,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                             '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
                           )
                         : "") +
+                      (c.context_text !== null
+                        ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
+                        : '') +
                       '<div class="card-footer">' + botBadge(c.bot_name, c.avatar_hash) +
                       '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
                       (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
-                      "</article>",
+                      "</article>";
+                    },
                   ).join("") : '<p class="column-empty empty-' + key + '">' + empty + '</p>') +
                 "</div></section>";
               },
@@ -433,6 +447,24 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       res.redirect(303, "/");
     else res.json({ ok: true });
   };
+  app.post("/api/cards/:id/context-request", async (req, res) => {
+    if (!z.uuid().safeParse(req.params.id).success) {
+      res.sendStatus(400);
+      return;
+    }
+    const w = res.locals.s.workspace_id;
+    const ok = await tx(pool, async (db) => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+      const r = await db.query(
+        "UPDATE cards SET context_requested_at=COALESCE(context_requested_at, now()) WHERE workspace_id=$1 AND id=$2 AND kind='thread' AND EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=cards.workspace_id AND b.id=cards.bot_id AND NOT b.removed)",
+        [w, req.params.id],
+      );
+      if (!r.rowCount) return false;
+      await notifyBoard(db, w);
+      return true;
+    });
+    finish(req, res, ok);
+  });
   app.post("/api/questions/:id/answer", async (req, res) => {
     const a = required(2000).safeParse(req.body?.answer);
     if (!a.success || !z.uuid().safeParse(req.params.id).success) {
@@ -485,6 +517,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       );
       await db.query(
         "UPDATE cards SET status='done',done_at=now(),live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
+        [w, req.params.id],
+      );
+      await db.query(
+        "UPDATE cards SET context_requested_at=NULL WHERE workspace_id=$1 AND bot_id=$2",
         [w, req.params.id],
       );
       await notifyBoard(db, w);

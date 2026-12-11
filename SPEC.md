@@ -142,6 +142,8 @@ Each card shows:
 - Creator: the human or the bot that created the card.
 - Live line: optional, one short sentence, with "updated 2m ago".
 
+Cards have three optional fields: `context_requested_at`, `context_text`, and `context_added_at`. The human uses `POST /api/cards/:id/context-request` to ask for more context. This route keeps the first request time until the bot clears the request. The `context_requests` field in `check_answers` lists up to 50 open requests for the bot, oldest first. Each entry has a `workstream_id` and a `subject`. Other successful tool responses include the same field. Use `add_context(workstream_id, name?, text)` to add an explanation to your card. Write plain text, at most 600 characters. The tool sets the text and the time, and clears the request. These actions do not change the card status or update time. The board shows the text in a Context panel.
+
 ## Columns
 
 | Column | Rule |
@@ -177,7 +179,7 @@ The human writes answers to questions on the board.
 - The Fly app with the API, the board and the remote MCP endpoint.
 - GitHub sign-in, and one workspace per person.
 - OAuth for bots, and the list of Connected apps with a remove button.
-- The six MCP tools, the rules, and answers in tool responses.
+- The seven MCP tools, the rules, and answers in tool responses.
 - The four columns.
 
 ## Storage

@@ -23,7 +23,7 @@ test("a named workstream shows the bot name instead of the client name", async (
     name: "Director of Engineering",
   });
   const html = await boardHtml(h);
-  const card = html.match(/<article><h3>Named work<\/h3>.*?<\/article>/s)?.[0];
+  const card = html.match(/<article><div class="card-heading"><h3>Named work<\/h3>.*?<\/article>/s)?.[0];
   expect(card).toContain('<span class="bot-name">Director of Engineering</span>');
   expect(card).toContain('aria-hidden="true">D</span>');
   expect(card).not.toContain("Cursor");
@@ -47,7 +47,7 @@ test("a workstream without a name shows the client name", async () => {
   const h = await f.human(103);
   const { client } = await f.bot(h, "Cursor");
   const { result } = await call(client, "start_workstream", { subject: "Unnamed work" });
-  const card = (await boardHtml(h)).match(/<article><h3>Unnamed work<\/h3>.*?<\/article>/s)?.[0];
+  const card = (await boardHtml(h)).match(/<article><div class="card-heading"><h3>Unnamed work<\/h3>.*?<\/article>/s)?.[0];
   expect(card).toContain('<span class="bot-name">Cursor</span>');
   expect(card).not.toContain("Creator:");
   expect((await f.pool.query("SELECT bot_name FROM cards WHERE id=$1", [result.id])).rows[0])
@@ -98,7 +98,7 @@ test("update sets the name and live line on an existing owned workstream", async
   const { client: other } = await f.bot(h, "Other");
   const { result } = await call(client, "start_workstream", { subject: "Existing work" });
   const workstream_id = result.id;
-  const cardHtml = async () => (await boardHtml(h)).match(/<article><h3>Existing work<\/h3>.*?<\/article>/s)?.[0];
+  const cardHtml = async () => (await boardHtml(h)).match(/<article><div class="card-heading"><h3>Existing work<\/h3>.*?<\/article>/s)?.[0];
   const stored = async () => (await f.pool.query("SELECT * FROM cards WHERE id=$1", [workstream_id])).rows[0];
   expect(await cardHtml()).toContain('<span class="bot-name">Cursor</span>');
   const before = await stored();

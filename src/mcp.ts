@@ -102,7 +102,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings,
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings,
             },
           ],
         }),
@@ -127,7 +127,7 @@ export function mountMcp(
       ) {
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
-          { description: name === "set_avatar" ? description : description + " " + (name === "start_workstream" || name === "update" ? rules : rulesWithoutName), inputSchema: input },
+          { description: name === "set_avatar" ? description : description + " " + (name === "start_workstream" || name === "update" || name === "add_context" ? rules : rulesWithoutName), inputSchema: input },
           async (args) => {
             const result = await tx(pool, async (db) => {
               await db.query(
@@ -142,7 +142,7 @@ export function mountMcp(
                   )
                 ).rowCount
               )
-                return { error: "auth error", unread_answers: [] };
+                return { error: "auth error", unread_answers: [], context_requests: [] };
               if (
                 !(
                   await db.query(
@@ -151,15 +151,15 @@ export function mountMcp(
                   )
                 ).rowCount
               )
-                return { error: "auth error", unread_answers: [] };
+                return { error: "auth error", unread_answers: [], context_requests: [] };
               if (
                 name === "start_workstream" &&
                 (await cardLimit(db, w))
               )
-                return { error: "card limit reached", unread_answers: [] };
+                return { error: "card limit reached", unread_answers: [], context_requests: [] };
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
-                return { error: data ?? "not found", unread_answers: [] };
+                return { error: data ?? "not found", unread_answers: [], context_requests: [] };
               if (name !== "check_answers") await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
@@ -185,6 +185,10 @@ export function mountMcp(
                   [w, callerName],
                 )
               ).rowCount;
+              const context_requests = (await db.query(
+                "SELECT id AS workstream_id,subject FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND kind='thread' AND context_requested_at IS NOT NULL ORDER BY context_requested_at,id LIMIT 50",
+                [w, b],
+              )).rows;
               return {
                 ...(answersNeedName ? {
                   answers_need_name: true,
@@ -196,10 +200,14 @@ export function mountMcp(
                 } : {}),
                 result: data,
                 unread_answers: answers,
+                context_requests,
+                ...(name === "check_answers" && context_requests.length
+                  ? { hint: "A human asked for more context on these cards. Call add_context for each card with a short explanation." }
+                  : {}),
               };
             }).catch((err: unknown) => {
               const request_id = logFailure(err, 500, req, res, "/mcp");
-              return { error: "internal error", request_id, unread_answers: [] };
+              return { error: "internal error", request_id, unread_answers: [], context_requests: [] };
             });
             return {
               content: [
@@ -377,6 +385,21 @@ export function mountMcp(
         "Read unread human answers only for cards owned by the supplied name. Without a name, only answers on unnamed cards are returned. Call at the start of each turn with your name.",
         { name: required(100).optional().describe("Your own bot name. sima returns only answers for cards owned by this name and tells you when your bot icon is missing. Without a name, it returns only answers on unnamed cards.") },
         async () => null,
+      );
+      tool(
+        "add_context",
+        "Add a short explanation to one of your cards. Use it when check_answers lists a context request. Write plain text, at most 600 characters. This clears the request.",
+        { workstream_id: id, name: required(100).optional(), text: required(600) },
+        async (db, a) => {
+          const card = (
+            await db.query(
+              "UPDATE cards SET context_text=$4,context_added_at=now(),context_requested_at=NULL,bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id",
+              [w, b, a.workstream_id, a.text, a.name ?? null],
+            )
+          ).rows[0];
+          if (!card) return;
+          return card;
+        },
       );
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

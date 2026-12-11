@@ -32,12 +32,12 @@ test("start stores a trimmed project and exposes it on the board", async () => {
     expect.objectContaining({ id: unlabeled.id, project: null }),
   ]));
   const html = await boardHtml(h);
-  expect(html).toContain('<article><p class="card-project">&lt;b&gt;&amp;&quot;x</p><h3>Labeled work</h3>');
-  const card = html.match(/<article><h3>Unlabeled work<\/h3>.*?<\/article>/s)?.[0];
+  expect(html).toContain('<article><p class="card-project">&lt;b&gt;&amp;&quot;x</p><div class="card-heading"><h3>Labeled work</h3>');
+  const card = html.match(/<article><div class="card-heading"><h3>Unlabeled work<\/h3>.*?<\/article>/s)?.[0];
   expect(card).toBeTruthy();
   expect(card).not.toContain("card-project");
   await f.pool.query("UPDATE cards SET project='' WHERE id=$1", [unlabeled.id]);
-  expect(await boardHtml(h)).toContain("<article><h3>Unlabeled work</h3>");
+  expect(await boardHtml(h)).toContain('<article><div class="card-heading"><h3>Unlabeled work</h3>');
 });
 
 test("update replaces the project when given and preserves it when omitted", async () => {

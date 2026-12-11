@@ -89,6 +89,19 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .board article button { max-width: 100%; overflow-wrap: anywhere; font-size: 13px; }
 .board article form:has(input:not([type=hidden])) button { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .board article form:has(input:not([type=hidden])) button:hover { background: var(--accent-hover); }
+.card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space); }
+.card-heading h3 { min-width: 0; }
+.board article .card-heading form { flex: none; margin: 0; }
+.board article .context-button { display: grid; place-items: center; flex: none; min-width: 24px; min-height: 24px;
+  padding: 3px; color: var(--text-muted); }
+.board article .context-button:disabled, .context-requested { background: var(--question-bg);
+  color: var(--question-text); border: 1px solid var(--status-input); }
+.board article .context-button:disabled { cursor: default; }
+.context-requested { display: inline-block; margin-top: 4px; padding: 2px 6px;
+  border-radius: var(--radius-card); font-size: 12px; font-weight: 600; }
+.context { margin-top: 8px; font-size: 13px; }
+.context summary { cursor: pointer; color: var(--text-muted); font-weight: 600; }
+.context p { margin: 4px 0 0; white-space: pre-wrap; }
 .board-details { flex: none; min-width: 0; margin-top: 8px; max-height: 40vh; max-height: 40dvh;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-strong) var(--bg); }
 .board-details summary { cursor: pointer; padding: 4px 6px; color: var(--text-muted); font-weight: 600; }
@@ -118,7 +131,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
   .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: 16px; }
-  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name) { font-size: 14px; }
+  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested) { font-size: 14px; }
   .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
     min-width: 44px; min-height: 44px;
   }

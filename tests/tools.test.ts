@@ -172,7 +172,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes six tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes seven tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -182,6 +182,7 @@ test("discovery exposes six tools, instructions, setup prompt and schema", async
   expect((await call(c, "check_answers")).rules).toContain(helperRule);
   const { tools } = await c.listTools();
   expect(tools.map((x) => x.name).sort()).toEqual([
+    "add_context",
     "ask",
     "check_answers",
     "set_avatar",
@@ -210,7 +211,7 @@ test("discovery exposes six tools, instructions, setup prompt and schema", async
     for (const tool of tools) {
       if (tool.name === "set_avatar") continue;
       if (line === "Always pass your own bot name in name." &&
-          tool.name !== "start_workstream" && tool.name !== "update") {
+          tool.name !== "start_workstream" && tool.name !== "update" && tool.name !== "add_context") {
         expect(tool.description).not.toContain(line);
       } else {
         expect(tool.description).toContain(line);

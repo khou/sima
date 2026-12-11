@@ -484,6 +484,60 @@ async function main() {
     const data = await call("check_answers");
     check(data.unread_answers.some(a => a.id === questionId && a.answer === "Yes"), "Missing answer");
   });
+  await step("Chrome requests and displays card context on mobile in all themes", async () => {
+    const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Chrome smoke test", exact: true }) });
+    const path = "/api/cards/" + workstream + "/context-request";
+    await page.setViewportSize({ width: 320, height: 844 });
+    for (const theme of ["Light", "Dark", "Glass"]) {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const dialog = page.locator("#settings-panel");
+      await dialog.getByRole("button", { name: theme, exact: true }).click();
+      await dialog.getByRole("button", { name: "Close settings" }).click();
+      check(await page.locator("html").getAttribute("data-theme") === theme.toLowerCase(), "Wrong context test theme");
+      const button = card.getByRole("button", { name: "Request context", exact: true });
+      await button.scrollIntoViewIfNeeded();
+      check(await button.evaluate(el => {
+        const icon = el.getBoundingClientRect();
+        const heading = el.closest(".card-heading")!.getBoundingClientRect();
+        const title = el.closest(".card-heading")!.querySelector("h3")!.getBoundingClientRect();
+        const card = el.closest("article")!.getBoundingClientRect();
+        const column = el.closest(".column-cards")!;
+        const innerRight = column.getBoundingClientRect().left + column.clientLeft + column.clientWidth;
+        return icon.width >= 44 && icon.height >= 44 && icon.left >= title.right &&
+          Math.abs(icon.top - heading.top) < 1 && Math.abs(icon.right - heading.right) < 1 &&
+          icon.right <= card.right && innerRight - card.right >= 8;
+      }), "Mobile context button overlaps title or card edge: " + theme);
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === base + path && r.request().method() === "POST"),
+        button.click(),
+      ]);
+      check(response.status() === 303, "Context request form failed");
+      await card.locator(".context-requested").waitFor();
+      check(await card.locator(".context-requested").textContent() === "Context requested", "Missing context request badge");
+      check(await card.getByRole("button", { name: "Context requested", exact: true }).isDisabled(), "Context request button still enabled");
+      check(await card.locator(".context-requested").evaluate(el => el.getBoundingClientRect().right <= el.closest("article")!.getBoundingClientRect().right), "Context badge overflows");
+      await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const text = "Explanation for " + theme + " theme";
+      check(await idCall("add_context", { workstream_id: workstream, name: "SIMA local e2e bot", text }) === workstream, "Wrong context card");
+      const details = card.locator("details.context");
+      await card.locator(".context-requested").waitFor({ state: "detached" });
+      check(await details.isVisible(), "Missing context panel");
+      check(!await details.locator("p").isVisible(), "Context panel not collapsed");
+      await details.locator("summary").click();
+      check(await details.locator("p").isVisible() && await details.locator("p").textContent() === text, "Missing context text");
+      check(await card.locator(".context-requested").count() === 0, "Context request not cleared");
+      check(await button.isEnabled(), "Context button not available");
+      check(await details.evaluate(el => el.scrollWidth <= el.clientWidth), "Context panel overflows");
+      await idCall("add_context", { workstream_id: workstream, name: "SIMA local e2e bot", text: text + " updated" });
+      await page.waitForFunction(() => pending && !running);
+      check(await details.evaluate(el => (el as HTMLDetailsElement).open), "Refresh closed the Context panel");
+      await details.locator("summary").click();
+      await page.waitForFunction(() => !pending && !running);
+      check(await details.locator("p").textContent() === text + " updated", "Context did not refresh after closing the panel");
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    check(cspViolations === 0 && boardErrors === 0, "Context board errors or CSP violations");
+  });
   await step("Fixed-height board scrolls cards independently", async () => {
     // The answered workstream is already in progress; add 29 local fixture cards.
     await pool.query(
@@ -706,7 +760,7 @@ async function main() {
     check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on landing");
     check(await page.locator(".landing-preview").evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing preview missing backdrop filter");
     check(cspViolations === 0, "Glass landing CSP violations");
-    check(posts.length === 5 && posts.filter(p => p.status === 303).length === 2 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, two 303 and two 403 form responses");
+    check(posts.length === 8 && posts.filter(p => p.status === 303).length === 5 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, five 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });
 

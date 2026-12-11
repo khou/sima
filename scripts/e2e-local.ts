@@ -111,7 +111,7 @@ async function main() {
     check(response.ok, "Board request failed");
     return await response.json() as {
       csrf_token: string;
-      cards: { id: string; status: string; subject: string; live_line: string; question_id: string | null; question: string; options: string[]; context: string }[];
+      cards: { id: string; status: string; subject: string; live_line: string; question_id: string | null; question: string; options: string[]; context: string; context_requested_at: string | null; context_text: string | null; context_added_at: string | null }[];
       bots: { name: string }[];
     };
   }
@@ -206,7 +206,7 @@ async function main() {
     const instructions = bot.getInstructions();
     check(instructions?.includes("check_answers"), "Missing instructions");
     const names = (await bot.listTools()).tools.map(t => t.name).sort();
-    check(names.join(",") === "ask,check_answers,set_avatar,set_status,start_workstream,update", "Unexpected tools");
+    check(names.join(",") === "add_context,ask,check_answers,set_avatar,set_status,start_workstream,update", "Unexpected tools");
     const schema = await bot.readResource({ uri: "sima://schema" });
     check(schema.contents.some(c => "text" in c && c.text.includes("Cards:")), "Missing schema");
     const prompt = await bot.getPrompt({ name: "sima_setup" });
@@ -214,7 +214,7 @@ async function main() {
     console.log("Server instructions:\n" + instructions);
     console.log("Tools: " + names.join(", "));
   });
-  type ToolData = { result: { id: string } | { id: string }[] | null; unread_answers: { id: string; answer: string }[] };
+  type ToolData = { result: { id: string } | { id: string }[] | null; unread_answers: { id: string; answer: string }[]; context_requests: { workstream_id: string; subject: string }[]; hint?: string };
   async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolData> {
     const response = await bot.callTool({ name, arguments: args });
     check(!response.isError && Array.isArray(response.content), "Tool failed");
@@ -256,6 +256,22 @@ async function main() {
   });
   await step("check_answers returns none", async () => {
     check((await call("check_answers")).unread_answers.length === 0, "Duplicate answer");
+  });
+  await step("Human requests context and bot adds it", async () => {
+    const data = await board();
+    const response = await browser("/api/cards/" + workstream + "/context-request", {
+      method: "POST",
+      headers: { origin: base, "x-csrf-token": data.csrf_token, "content-type": "application/json" },
+      body: "{}",
+    });
+    check(response.ok && (await response.json()).ok, "Context request failed");
+    const requests = await call("check_answers", { name: "SIMA local e2e bot" });
+    check(requests.context_requests.some(r => r.workstream_id === workstream && r.subject === "Local smoke test") && requests.hint, "Missing context request");
+    const text = "This is a local test.";
+    check(await idCall("add_context", { workstream_id: workstream, name: "SIMA local e2e bot", text }) === workstream, "Wrong context card");
+    check(!(await call("check_answers", { name: "SIMA local e2e bot" })).context_requests.some(r => r.workstream_id === workstream), "Context request not cleared");
+    const card = (await board()).cards.find(c => c.id === workstream);
+    check(card?.context_text === text && card.context_added_at && card.context_requested_at === null, "Missing context");
   });
   const followup = await step("start follow-up", () => idCall("start_workstream", { subject: "Follow-up smoke test" }));
   await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
