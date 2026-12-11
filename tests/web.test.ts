@@ -20,7 +20,7 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
     "Each answer comes back with the card it belongs to, so your bot knows which task to continue.",
     "Catch stalled tasks.",
     "After 30 minutes with no update, a task in progress is marked stale and shows up in your bot's list. Your bot updates it or marks what it is waiting on.",
-    "sima · for bots that handle many tasks",
+    `landing-footer"><span class="brand-mini"><span>sima</span></span> · for bots that handle many tasks</footer>`,
   ]) expect(html).toContain(content);
   expect(html.match(/<div class="landing-card">/g)).toHaveLength(4);
   for (const number of ["01", "02", "03", "04"])

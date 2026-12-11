@@ -157,7 +157,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             </div>
           </div>
         </main>
-        <footer class="landing-footer">sima · for bots that handle many tasks</footer>
+        <footer class="landing-footer"><span class="brand-mini"><span>sima</span></span> · for bots that handle many tasks</footer>
       `, true));
       return;
     }

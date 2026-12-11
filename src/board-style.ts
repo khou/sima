@@ -28,6 +28,7 @@ body.board > header { flex: none; }
 .landing-card h2 { margin: 12px 0 4px; font-size: calc(17px * var(--font-scale, 1)); letter-spacing: -.02em; }
 .landing-card p { margin: 0; color: var(--text-muted); }
 .landing-footer { padding: 20px 0; border-top: 1px solid var(--border); color: var(--text-muted); text-align: center; font-size: calc(13px * var(--font-scale, 1)); }
+.brand-mini { display: inline-block; padding: 0 calc(6px * var(--font-scale, 1)); line-height: 1.4; }
 main.board-columns { display: grid; flex: 1 1 auto; min-height: 0; min-width: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr);
   gap: 12px; margin: 20px 0 0; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; padding-bottom: 4px; }
 .board-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 10px; background: var(--panel);
