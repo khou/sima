@@ -86,15 +86,19 @@ test("discovery explains the four status meanings and owner rule", async () => {
   const schema = (await c.readResource({ uri: "sima://schema" })).contents[0];
   const meanings = [
     "progress (In progress): You are still working.",
-    "review (In review): You wait on a reviewer other than the board owner.",
-    "an agent reviewer, such as a Reviewer bot, or a human teammate",
+    "review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.",
     "input (Needs your input): You wait on the board owner.",
     "done (Done): Your work is complete.",
   ];
-  const rule = "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
-  for (const text of [c.getInstructions(), ...tools.filter(t => t.name !== "set_avatar").map(t => t.description)]) {
+  const rule = "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.";
+  for (const text of [c.getInstructions(), ...tools.filter(t => t.name !== "set_avatar").map(t => t.description), (await call(c, "check_answers")).rules]) {
     for (const line of [...meanings, rule]) expect(text).toContain(line);
   }
   for (const line of meanings) expect("text" in schema ? schema.text : undefined).toContain(line);
-  expect(tools.find(t => t.name === "set_status")?.inputSchema.properties).toHaveProperty("need");
+  const properties = tools.find(t => t.name === "set_status")?.inputSchema.properties;
+  expect(properties).toHaveProperty("need");
+  expect(properties?.status).toMatchObject({
+    enum: ["progress", "review", "input", "done"],
+    description: expect.stringContaining(meanings[1]),
+  });
 });

@@ -13,7 +13,7 @@ const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms
 test("board feed requires a session and CSP permits same-origin connections", async () => {
   expect((await f.req("/api/board/events")).status).toBe(401);
   expect((await f.req("/")).headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   expect(f.events.subscriberCount).toBe(0);
 });

@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { fixture, redirect, consentCallback, verifier, challenge } from "./helpers.js";
 import { hash } from "../src/db.js";
 const f = fixture();
+const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 test("bearer challenges and OAuth discovery", async () => {
   const response = await f.req("/mcp");
@@ -228,7 +229,7 @@ test("DCR limits, secret hashing, consent identity and SDK rate limits", async (
   const h = await f.human(15);
   const consent = await f.authorize(c.client_id, h);
   expect(consent.headers.get("ratelimit-limit")).toBeTruthy();
-  expect(consent.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  expect(consent.headers.get("content-security-policy")).toBe(csp);
   const consentHtml = await consent.text();
   expect(consentHtml).toContain("It can read and update your board cards.");
   expect(consentHtml).toContain("Client id: registered dynamically, unverified");
@@ -292,7 +293,7 @@ test("Cursor-like DCR consent survives parallel submits without issuing another 
   for (const [count, redirect_uri] of [[2, uri], [4, local]] as const) {
     const response = await f.authorize(client, h, { redirect_uri });
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    expect(response.headers.get("content-security-policy")).toBe(csp);
     const html = await response.text();
     expect(html.includes("Connect Cursor to your sima board?")).toBe(true);
     expect(html.includes("Client id: registered dynamically, unverified")).toBe(true);

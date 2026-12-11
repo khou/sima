@@ -14,6 +14,9 @@ class CheckError extends Error {}
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new CheckError(message);
 }
+declare const stream: EventSource;
+declare const pending: boolean;
+declare const running: boolean;
 async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
   try {
     const result = await run();
@@ -84,11 +87,18 @@ async function main() {
   const page = await chrome.newPage();
   page.setDefaultTimeout(10000);
   let boardErrors = 0;
+  let cspViolations = 0;
+  await page.exposeFunction("recordCspViolation", () => { cspViolations++; });
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", () => {
+      (window as unknown as { recordCspViolation: () => void }).recordCspViolation();
+    });
+  });
   page.on("console", msg => {
-    if (msg.type() === "error" && page.url() === base + "/") boardErrors++;
+    if (msg.type() === "error" && (page.url() === base + "/" || page.url().startsWith(base + "/authorize"))) boardErrors++;
   });
   page.on("pageerror", () => {
-    if (page.url() === base + "/") boardErrors++;
+    if (page.url() === base + "/" || page.url().startsWith(base + "/authorize")) boardErrors++;
   });
   const posts: { path: string; status: number }[] = [];
   page.on("response", response => {
@@ -98,12 +108,91 @@ async function main() {
   });
   await step("Chrome GitHub sign-in", async () => {
     await page.goto(base);
+    await page.evaluate(() => localStorage.setItem("sima-theme", "light"));
+    await page.reload();
+    check(await page.locator("html").getAttribute("data-theme") === "glass", "Landing did not ignore saved Light");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const dialog = page.locator("#settings-panel");
+    for (const name of ["Dark", "Light"]) {
+      await dialog.getByRole("button", { name, exact: true }).click();
+      check(await page.evaluate(() => localStorage.getItem("sima-theme")) === name.toLowerCase(), "Landing theme choice not saved for board");
+      check(await page.locator("html").getAttribute("data-theme") === "glass", "Landing theme changed away from Glass");
+      check(await dialog.getByRole("button", { name: "Glass", exact: true }).getAttribute("aria-pressed") === "true", "Glass should stay selected on landing");
+    }
+    await dialog.getByRole("button", { name: "Close settings" }).click();
+    const reviewHeading = page.locator(".preview-column.column-review h2");
+    check(await reviewHeading.textContent() === "In review / Blocked", "Missing landing review label");
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 540, 541, 900, 901, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      check(await reviewHeading.evaluate(el => el.scrollWidth <= el.clientWidth), "Landing review heading overflow at " + width);
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
+    check(await page.locator("html").getAttribute("data-theme") === "light", "Board did not honor saved Light from landing");
+    await page.evaluate(() => localStorage.removeItem("sima-theme"));
     check(await page.locator('header svg[aria-label="sima"]').count() === 1, "Missing inline logo");
-    check(await page.locator("header img, link[rel*=icon]").count() === 0, "Unexpected image fetch");
+    check(await page.locator("header img").count() === 0, "Unexpected header image");
+    check(await page.locator("link[rel*=icon]").count() === 4, "Missing favicon links");
     const response = await page.request.get(base);
-    console.log("Board CSP: " + response.headers()["content-security-policy"]);
+    check(response.headers()["content-security-policy"] === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
+    await page.waitForLoadState("load");
+    check(await page.evaluate(async () => {
+      await document.fonts.ready;
+      return document.fonts.check('16px Inter') &&
+        Array.from(document.fonts).some(font => font.family.replace(/["']/g, "") === "Inter" && font.status === "loaded");
+    }), "Inter font failed to load");
+    check(cspViolations === 0, "Board CSP violations");
+  });
+  await step("Theme defaults to Glass regardless of OS, ignores invalid storage, and persists explicit choices", async () => {
+    await page.evaluate(() => localStorage.removeItem("sima-theme"));
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    const cog = page.getByRole("button", { name: "Settings", exact: true });
+    const dialog = page.locator("#settings-panel");
+    const options = dialog.getByRole("group", { name: "Theme" });
+    const assertTheme = async (theme: "light" | "dark" | "glass") => {
+      check(await page.locator("html").getAttribute("data-theme") === theme, "Expected " + theme + " theme");
+      check(await options.getByRole("button").count() === 3, "Expected three theme options");
+      for (const name of ["Light", "Dark", "Glass"]) {
+        check(await options.getByRole("button", { name, exact: true }).getAttribute("aria-pressed") === String(name.toLowerCase() === theme), "Incorrect pressed state for " + name);
+      }
+    };
+    await cog.click();
+    await assertTheme("glass");
+    await page.emulateMedia({ colorScheme: "light" });
+    await assertTheme("glass");
+    await page.reload();
+    await cog.click();
+    await assertTheme("glass");
+    await page.evaluate(() => localStorage.setItem("sima-theme", "invalid"));
+    await page.reload();
+    await cog.click();
+    await assertTheme("glass");
+    await options.getByRole("button", { name: "Dark", exact: true }).click();
+    await assertTheme("dark");
+    check(await page.evaluate(() => localStorage.getItem("sima-theme")) === "dark", "Theme not stored");
+    await page.reload();
+    check(await page.locator("html").getAttribute("data-theme") === "dark", "Theme lost on reload");
+    await cog.click();
+    await assertTheme("dark");
+    await options.getByRole("button", { name: "Light", exact: true }).click();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await assertTheme("light");
+    await options.getByRole("button", { name: "Glass", exact: true }).click();
+    await assertTheme("glass");
+    check(await page.evaluate(() => localStorage.getItem("sima-theme")) === "glass", "Glass not stored");
+    await page.emulateMedia({ colorScheme: "light" });
+    await assertTheme("glass");
+    await page.reload();
+    check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on reload");
+    check(await page.locator(".board-column").first().evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass column missing backdrop filter");
+    await cog.click();
+    await assertTheme("glass");
+    await dialog.getByRole("button", { name: "Close settings" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    check(cspViolations === 0, "Glass board CSP violations");
   });
   const hopContext = await chrome.newContext();
   await hopContext.addCookies(await page.context().cookies());
@@ -171,8 +260,17 @@ async function main() {
   }
   await step("Board copy setup text and responsive layout", async () => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    const cog = page.getByRole("button", { name: "Settings", exact: true });
+    const dialog = page.locator("#settings-panel");
+    await cog.click();
+    check(await dialog.evaluate(el => (el as HTMLDialogElement).open), "Settings dialog did not open");
+    check(await cog.getAttribute("aria-expanded") === "true", "Settings button not expanded");
+    check(await dialog.getByRole("button", { name: "Close settings" }).evaluate(el => document.activeElement === el), "Settings did not receive focus");
+    const refresh = await (await page.request.get(base + "/refresh.js")).text();
+    check(refresh.includes("input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]"), "Incorrect refresh guard");
     const setup = await page.locator("#setup-text").textContent();
     check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
+    check(setup.includes("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party."), "Missing review status meaning");
     check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
     await page.getByRole("button", { name: "Copy setup text" }).click();
     await page.locator(".copy-button.copied").waitFor();
@@ -180,8 +278,12 @@ async function main() {
     check(copied === setup, "Clipboard text differs from setup");
     check(copied === copied.trim(), "Clipboard text has surrounding whitespace");
     check(await page.locator(".setup-block [role=status]").textContent() === "Copied", "Missing copied announcement");
-    for (const width of [320, 390, 1440]) {
+    for (const width of [320, 390, 900, 901, 1440]) {
       await page.setViewportSize({ width, height: 900 });
+      check(await dialog.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+      }), "Settings panel overflow at " + width);
       const layout = await page.locator("#setup-text").evaluate(code => {
         const pre = code.closest("pre")!.getBoundingClientRect();
         const button = document.querySelector(".copy-button")!.getBoundingClientRect();
@@ -199,10 +301,25 @@ async function main() {
       check(!layout.overlap, "Copy button overlaps setup text at " + width);
       check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Page overflow at " + width);
       check(await page.locator(".board-column").count() === 4, "Expected four columns");
-      check(await page.locator(".board-columns").evaluate(el => el.scrollWidth > el.clientWidth) === (width < 760), "Unexpected board scrolling at " + width);
+      const reviewHeading = page.locator(".board-column.column-review h2");
+      check((await reviewHeading.textContent())?.startsWith("In review / Blocked "), "Missing board review label");
+      check(await reviewHeading.evaluate(el => el.scrollWidth <= el.clientWidth), "Board review heading overflow at " + width);
+      check(await page.locator(".column-review .column-cards").getAttribute("aria-label") === "In review / Blocked cards", "Missing review cards accessible label");
+      check(await page.locator(".board-columns").evaluate(el => el.scrollWidth > el.clientWidth) === (width <= 900), "Unexpected board scrolling at " + width);
       check(await page.locator(".board-column + .board-column").evaluateAll(columns =>
         columns.every(column => getComputedStyle(column).borderLeftWidth === "1px")), "Missing column dividers");
     }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.querySelector(".settings-button")?.getAttribute("aria-expanded") === "false");
+    check(await cog.evaluate(el => document.activeElement === el), "Escape did not restore cog focus");
+    await cog.click();
+    await dialog.click({ position: { x: 6, y: 6 } });
+    check(await dialog.evaluate(el => (el as HTMLDialogElement).open), "Dialog padding click closed settings");
+    await page.mouse.click(1, 1);
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.querySelector(".settings-button")?.getAttribute("aria-expanded") === "false");
+    check(await cog.evaluate(el => document.activeElement === el), "Backdrop did not restore cog focus");
     await page.setViewportSize({ width: 1280, height: 720 });
   });
   await step("SDK OAuth public DCR, consent, PKCE and MCP connect", async () => {
@@ -233,6 +350,9 @@ async function main() {
         await page.route(redirectUrl + "**", route => route.fulfill({ body: "Connected" }));
         await page.goto(url.href);
         check(await page.getByRole("heading", { name: "Connect SIMA local e2e bot to your sima board?" }).isVisible(), "Missing consent title");
+        check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on consent");
+        check(await page.locator(".consent-layout main").evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass consent card missing backdrop filter");
+        check(cspViolations === 0, "Glass consent CSP violations");
         for (const width of [320, 390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Consent overflow at " + width);
@@ -240,6 +360,8 @@ async function main() {
         }
         await page.goto(base + "/consent");
         check(await page.getByText("Try connecting again from your bot.").isVisible(), "Missing friendly error");
+        check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on consent error");
+        check(cspViolations === 0, "Glass consent error CSP violations");
         for (const width of [320, 390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Consent error overflow at " + width);
@@ -361,11 +483,77 @@ async function main() {
       });
       check(row, "Answer controls must share a row");
     }
-    check(boardErrors === 0, "Signed-in board console errors");
+    check(boardErrors === 0, "Landing, board or consent console errors");
+    check(cspViolations === 0, "Landing, board or consent CSP violations");
     await page.locator('form[action="/api/questions/' + questionId + '/answer"]').getByRole("button", { name: "Yes" }).click();
     await page.waitForURL(base + "/");
     const data = await call("check_answers");
     check(data.unread_answers.some(a => a.id === questionId && a.answer === "Yes"), "Missing answer");
+  });
+  await step("Fixed-height board scrolls cards independently", async () => {
+    // The answered workstream is already in progress; add 29 local fixture cards.
+    await pool.query(
+      "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) SELECT workspace_id,kind,'Scroll fixture ' || n,'progress',bot_id,creator_kind,creator_name FROM cards CROSS JOIN generate_series(1,29) AS n WHERE id=$1",
+      [workstream],
+    );
+    for (const [width, height] of [[1440, 900], [390, 844], [320, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(base);
+      await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const cards = page.getByRole("region", { name: "In progress cards" });
+      check(await cards.locator("article").count() >= 30, "Expected at least 30 progress cards");
+      await cards.scrollIntoViewIfNeeded();
+      const heading = page.locator(".column-progress h2");
+      const before = await heading.boundingBox();
+      check(before && before.y >= 0 && before.y + before.height <= height / 3, "Column header outside top region");
+      check(await cards.evaluate(el => el.scrollHeight > el.clientHeight), "Cards do not overflow at " + width);
+      await cards.focus();
+      await page.keyboard.press("PageDown");
+      await page.waitForFunction(() => document.querySelector(".column-progress .column-cards")!.scrollTop > 0);
+      const after = await heading.boundingBox();
+      check(after && Math.abs(after.y - before.y) < 1, "Column header moved while scrolling");
+      check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth && scrollY === 0 && scrollX === 0), "Page overflow at " + width);
+      const details = page.locator(".board-details");
+      check(await details.evaluate(el => !(el as HTMLDetailsElement).open), "Connected apps not collapsed");
+      await details.locator("summary").click();
+      check(await details.getByRole("button", { name: "Remove" }).first().isVisible(), "Remove form unavailable");
+      check(await details.evaluate(el => el.clientHeight <= innerHeight * .4 + 1), "Connected apps exceeds max height");
+      check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth), "Expanded details overflow at " + width);
+      const detailsSubject = "Details live update " + randomUUID();
+      if (width === 1440) {
+        await idCall("start_workstream", { subject: detailsSubject });
+        await page.waitForFunction(() => pending && !running);
+        check(await details.evaluate(el => (el as HTMLDetailsElement).open), "Refresh closed Connected apps");
+        check(await page.getByRole("heading", { name: detailsSubject, exact: true }).count() === 0, "Refresh did not wait for Connected apps");
+      }
+      await details.locator("summary").click();
+      if (width === 1440) {
+        await page.getByRole("heading", { name: detailsSubject, exact: true }).waitFor();
+      }
+      await cards.focus();
+      await cards.evaluate(el => { el.scrollTop = 200; });
+      const scrollTop = await cards.evaluate(async el => {
+        let previous: number;
+        await new Promise<number>(requestAnimationFrame);
+        do {
+          previous = el.scrollTop;
+          await new Promise<number>(requestAnimationFrame);
+        } while (el.scrollTop !== previous);
+        return el.scrollTop;
+      });
+      const scrollLeft = await page.locator(".board-columns").evaluate(el => el.scrollLeft);
+      check(scrollTop > 0, "Expected scroll position before refresh");
+      if (width < 900) check(scrollLeft > 0, "Expected horizontal scroll position before refresh");
+      const subject = "Scroll live update " + randomUUID();
+      await page.evaluate(marker => { Reflect.set(window, "simaScrollMarker", marker); }, subject);
+      await idCall("start_workstream", { subject });
+      await page.getByRole("heading", { name: subject, exact: true }).waitFor();
+      check(await cards.evaluate((el, expected) => Math.abs(el.scrollTop - expected) <= 1, scrollTop), "Refresh lost column scroll position");
+      check(await page.locator(".board-columns").evaluate((el, expected) => Math.abs(el.scrollLeft - expected) <= 1, scrollLeft), "Refresh lost horizontal scroll position");
+      check(await page.evaluate(marker => Reflect.get(window, "simaScrollMarker") === marker, subject), "Navigation during scroll refresh");
+      check(await page.locator("html").getAttribute("data-theme") === "glass", "Live update changed the theme");
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
   });
   await step("Chrome refreshes bot icon and card border without CSP errors", async () => {
     await page.reload();
@@ -381,6 +569,24 @@ async function main() {
     check(await card.evaluate(el => getComputedStyle(el).borderLeftColor) === "rgb(32, 80, 144)", "Missing bot border color");
     check(before !== "rgb(32, 80, 144)", "Expected a changed border color");
     check(await page.locator(".board-panel .avatar-img").evaluate((img: HTMLImageElement) => img.naturalWidth > 0), "Connected bot image not loaded");
+    const dialog = page.locator("#settings-panel");
+    await page.locator(".board-details summary").click();
+    for (const theme of ["Light", "Dark", "Glass"]) {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await dialog.getByRole("button", { name: theme, exact: true }).click();
+      await dialog.getByRole("button", { name: "Close settings" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await card.hover();
+      check(await card.evaluate(el => getComputedStyle(el).borderLeftColor === "rgb(32, 80, 144)" &&
+        getComputedStyle(el).borderLeftWidth === "3px"), "Missing avatar border in " + theme);
+      for (const [image, size] of [[card.locator(".avatar-img"), "24px"], [page.locator(".board-panel .avatar-img"), "32px"]] as const) {
+        check(await image.evaluate((el, expected) => {
+          const style = getComputedStyle(el);
+          return style.width === expected && style.height === expected && style.objectFit === "cover";
+        }, size), "Incorrect avatar size in " + theme);
+      }
+    }
+    await page.locator(".board-details summary").click();
     check(boardErrors === 0, "Signed-in board console or CSP errors");
   });
   await step("Chrome updates an existing avatar color without navigation", async () => {
@@ -430,6 +636,10 @@ async function main() {
     check(await page.getByRole("button", { name: "Add", exact: true }).count() === 0, "Unexpected Add button");
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
+    await page.waitForLoadState("load");
+    check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on landing");
+    check(await page.locator(".landing-preview").evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing preview missing backdrop filter");
+    check(cspViolations === 0, "Glass landing CSP violations");
     check(posts.length === 5 && posts.filter(p => p.status === 303).length === 2 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, two 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });

@@ -11,9 +11,9 @@ import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 const statusMeanings =
-  "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
+  "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -289,7 +289,7 @@ export function mountMcp(
         "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Returns question pending for progress, review, or done if a question is open. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question.",
         {
           workstream_id: id,
-          status: z.enum(["progress", "review", "input", "done"]),
+          status: z.enum(["progress", "review", "input", "done"]).describe(statusMeanings),
           need: required(1000).optional().describe("Use ASD-STE100."),
         },
         async (db, a) => {

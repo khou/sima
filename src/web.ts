@@ -1,3 +1,4 @@
+import { logo, themeHead, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { logFailure } from "./log.js";
 import type { Request, Response } from "express";
@@ -13,14 +14,14 @@ export const escape = (s: unknown) =>
       ]!,
   );
 export const page = (body: string, landing: boolean | "board" = false) =>
-  '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width' +
-  (landing ? ", initial-scale=1" : "") +
-  '"><title>sima</title><link rel="stylesheet" href="/style.css">' +
+  '<!doctype html><html lang="en"' + (landing === "board" ? "" : ' data-theme-fixed="glass"') + '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>sima</title>' + themeHead + '<link rel="stylesheet" href="/style.css">' +
   (landing === "board" ? '<link rel="stylesheet" href="/avatar-colors.css">' : "") +
-  "<body" +
+  "</head><body" +
   (landing === "board" ? ' class="board"' : landing ? ' class="landing"' : "") +
   ">" +
+  (landing ? "" : '<header><div class="brand">' + logo + '<span>sima</span></div>' + settingsButtonHtml + "</header>") +
   body +
+  (landing === "board" ? "" : settingsPanelHtml()) +
   "</body></html>";
 const cookieName = (config: Config, name: string) =>
   (config.PUBLIC_URL.startsWith("https:") ? "__Host-" : "") + name;
@@ -159,7 +160,7 @@ export function loginRoutes(
       !code.trim() ||
       /\0/.test(code)
     ) {
-      res.sendStatus(400);
+      res.status(400).send(page('<main class="error-page"><h1>Bad Request</h1></main>'));
       return;
     }
     const [payload, signature, extra] = cookieValue(req, config, "login_state").split(".");
@@ -172,7 +173,7 @@ export function loginRoutes(
       }
     }
     if (!row || row.state !== state || row.expires <= Date.now()) {
-      res.sendStatus(400);
+      res.status(400).send(page('<main class="error-page"><h1>Bad Request</h1></main>'));
       return;
     }
     res.clearCookie(cookieName(config, "login_state"), cookie);
@@ -181,7 +182,7 @@ export function loginRoutes(
       return undefined;
     });
     if (!user) {
-      res.sendStatus(401);
+      res.status(401).send(page('<main class="error-page"><h1>Unauthorized</h1></main>'));
       return;
     }
     const raw = token();

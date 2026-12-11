@@ -132,6 +132,7 @@ async function main() {
   await step("Human GitHub sign-in", async () => {
     const response = await follow("/login");
     check(response.ok && cookies.has("session"), "Missing session");
+    check(response.headers.get("content-security-policy") === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
     await response.arrayBuffer();
     check((await board()).csrf_token, "Missing board CSRF");
   });
@@ -264,7 +265,7 @@ async function main() {
     // Filter to this run so repeated runs do not depend on old test cards.
     console.log("Final columns (this run):");
     check(cards.find(c => c.id === workstream)?.status === "done" && cards.find(c => c.id === followup)?.status === "progress", "Wrong final columns");
-    for (const [status, label] of [["input", "Needs your input"], ["progress", "In progress"], ["review", "In review"], ["done", "Done"]]) {
+    for (const [status, label] of [["input", "Needs your input"], ["progress", "In progress"], ["review", "In review / Blocked"], ["done", "Done"]]) {
       console.log(label + ": " + (cards.filter(c => c.status === status).map(c => c.subject).join(", ") || "(empty)"));
     }
   });

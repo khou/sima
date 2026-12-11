@@ -3,21 +3,67 @@ import { avatarClass } from "../src/board.js";
 import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
+const csp = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 test("signed-out landing explains SIMA and preserves the sign-in link and CSP", async () => {
   const response = await f.req("/");
   expect(response.status).toBe(200);
   const html = await response.text();
   for (const content of [
-    "One board for every agent you run",
-    "Agents post status.",
-    "Agents ask you questions.",
-    "You answer in one place.",
+    "Run many bots at once. See them in one place.",
+    "Bots post status.",
+    "Bots ask you questions.",
+    "You steer them from one place.",
+    "sima · one board for your bots",
   ]) expect(html).toContain(content);
   expect(html).toContain('href="/login">Sign in with GitHub</a>');
   expect(response.headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    csp,
   );
+});
+
+test("landing preview shows five distinct bots and four stages without interactive controls", async () => {
+  const response = await f.req("/");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const preview = html.match(/<section class="landing-preview"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? "";
+  expect(preview).toMatch(/role="img" aria-label="[^"]+"/);
+  const names = [...preview.matchAll(/class="bot-name">([^<]+)<\/span>/g)].map(match => match[1]);
+  expect(new Set(names).size).toBeGreaterThanOrEqual(5);
+  for (const label of ["In progress", "In review / Blocked", "Needs your input", "Done"])
+    expect(preview).toContain(label + "</h2>");
+  expect(html).not.toMatch(/\bin review\b(?! \/ blocked)/i);
+  expect(preview).toContain('<div class="preview-options"><span>Ship it</span><span>Wait</span></div>');
+  expect(preview).not.toMatch(/<(?:a|button|input)\b|\btabindex\s*=/i);
+  expect(html).not.toMatch(/\bstyle\s*=/i);
+
+  const cssResponse = await f.req("/style.css");
+  expect(cssResponse.status).toBe(200);
+  const css = await cssResponse.text();
+  const motion = css.match(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  expect(motion).toContain("@keyframes preview-enter");
+  expect(motion).toContain("animation: preview-enter 600ms");
+  expect(css.replace(motion, "")).not.toMatch(/@keyframes\b|\banimation\s*:/);
+});
+
+test("served web pages use bot terminology", async () => {
+  const h = await f.human(42);
+  const responses = [
+    await f.req("/"),
+    await f.authorize(await f.register(), h),
+    await f.req("/consent"),
+    await f.req("/", { headers: { cookie: h.cookie } }),
+  ];
+  expect(responses.map(response => response.status)).toEqual([200, 200, 404, 200]);
+  for (const [index, response] of responses.entries()) {
+    let html = await response.text();
+    // The board's #setup-text contains preserved MCP instructions, not web UI copy.
+    if (index === 3) {
+      expect(html).toContain('<code id="setup-text">');
+      html = html.replace(/(<code id="setup-text">)[\s\S]*?(<\/code>)/, "$1$2");
+    }
+    expect(html).not.toMatch(/agent/i);
+  }
 });
 
 test("body classes distinguish the board, landing and consent pages", async () => {
@@ -44,7 +90,15 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   expect(setup).toBeTruthy();
   expect(setup).toBe(setup?.trim());
   expect(setup).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client&#39;s saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
-  expect(html).toContain("Paste this to your bot(s).");
+  const dialog = html.match(/<dialog\b[^>]*>([\s\S]*?)<\/dialog>/)?.[1] ?? "";
+  expect(setup).toContain("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.");
+  expect(dialog).toContain('id="setup-text"');
+  expect(dialog).toContain("Paste this to your bot(s).");
+  expect(dialog).toContain('class="copy-button"');
+  expect(dialog).toContain('role="status"');
+  expect(html.split("<dialog")[0]).not.toContain("Bot setup");
+  expect(html.split("<dialog")[0]).toContain("Connected apps");
+  expect(await (await f.req("/refresh.js")).text()).toContain("input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]");
   expect(html).not.toContain("Paste this into each agent once.");
 });
 
@@ -114,7 +168,7 @@ test("board escapes subjects and sends security headers", async () => {
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(html).not.toContain("<script>alert(1)</script>");
   expect(response.headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    csp,
   );
   expect(response.headers.get("x-frame-options")).toBe("DENY");
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
@@ -359,26 +413,46 @@ test.each([
   expect(bytes).toEqual(await readFile("assets/" + name.replace("-precomposed", "")));
 });
 
-test("board uses inline branding and intentional empty columns without icon links", async () => {
+test("board uses inline branding, intentional empty columns and favicon links", async () => {
   const h = await f.human(43);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
   const html = await response.text();
+  expect(html).not.toMatch(/\bin review\b(?! \/ blocked| or blocked)/i);
   const header = html.match(/<header>.*?<\/header>/s)?.[0];
   expect(header).toContain((await readFile("assets/logo.svg", "utf8")).trim());
   expect(header).toContain('role="img" aria-label="sima"');
-  expect(html).not.toMatch(/<img\b|<link[^>]*rel="[^"]*icon/i);
-  expect(await (await f.req("/")).text()).not.toMatch(/<link[^>]*rel="[^"]*icon/i);
+  expect(html).not.toMatch(/<img\b/i);
+  for (const markup of [html, await (await f.req("/")).text()]) {
+    expect(markup.match(/<link[^>]*rel="[^"]*icon[^"]*"/gi)).toHaveLength(4);
+    for (const path of ["/logo.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png", "/theme.css"])
+      expect(markup).toContain('href="' + path + '"');
+    expect(markup).toContain('<script src="/theme.js"></script>');
+  }
   for (const [key, label] of [
     ["input", "Cards appear here when a bot asks you something."],
-    ["progress", "No active work"], ["review", "Nothing in review"],
+    ["progress", "No active work"], ["review", "Nothing in review or blocked"],
     ["done", "Nothing finished yet"],
   ]) expect(html).toContain('class="column-empty empty-' + key + '">' + label);
+  for (const [key, label] of [
+    ["input", "Needs your input"], ["progress", "In progress"],
+    ["review", "In review / Blocked"], ["done", "Done"],
+  ]) {
+    const column = html.match(new RegExp('<section class="board-column column-' + key + '">([\\s\\S]*?)</section>'))?.[1];
+    expect(column).toContain('</span>' + label + ' <span class="count">');
+    expect(column).toContain('</h2><div class="column-cards" tabindex="0" role="region" aria-label="' + label + ' cards"><p class="column-empty');
+    expect(column).toMatch(/<\/p><\/div>$/);
+  }
+  expect(html).toContain('<details class="board-details"><summary>Connected apps (0)</summary>');
   expect(html).toContain("No apps connected yet.");
   const bot = await f.bot(h, "Codex");
   await call(bot.client, "start_workstream", { subject: "Visible work" });
   const populated = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
   expect(populated).toContain('class="column-empty empty-input">Nothing needs you');
   expect(populated).not.toContain("empty-progress");
+  expect(populated).toContain('In progress <span class="count">1</span></h2>');
+  expect(populated).toContain('aria-label="In progress cards"><article>');
+  expect(populated).toContain('<details class="board-details"><summary>Connected apps (1)</summary>');
+  expect(populated.match(/<details class="board-details">[\s\S]*?<\/details>/)?.[0]).toContain("<button>Remove</button>");
   expect(populated).not.toContain("Creator: Codex");
   expect(populated.match(new RegExp('class="avatar ' + avatarClass("Codex") + '"', "g"))).toHaveLength(2);
 });

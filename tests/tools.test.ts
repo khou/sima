@@ -10,7 +10,7 @@ const rule = [
   "Always pass your own bot name in name.",
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers.",
-  "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
+  "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.",
   helperRule,
   noRoutinesRule,
   steRule,

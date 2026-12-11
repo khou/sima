@@ -35,7 +35,7 @@ The consent POST returns a 200 interstitial with a Continue link and automatic n
 
 There is one bot per (workspace, OAuth client).
 
-Each connected bot appears on the board by name, with a remove button that revokes its access.
+Each connected bot appears in Connected apps on the board by name, with a remove button that revokes its access.
 
 sima supports Client ID Metadata Documents (CIMD) and Dynamic Client Registration (DCR) for OAuth clients. The MCP spec of 2026-07-28 deprecates DCR and recommends CIMD. All three clients support CIMD.
 
@@ -78,7 +78,7 @@ The core rules are:
 - Ask the human a question with options only through the `ask` tool.
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
-- When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.
+- When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
 - Do not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.
 - Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.
@@ -98,20 +98,20 @@ The workstream rename changes the MCP and board API names; the old names are no 
 | `/api/board` card `kind`: `thread` | `workstream` |
 
 The signed-in board receives workspace-scoped change signals from `/api/board/events` and refreshes in place.
-Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected bots must reconnect and replace their saved rules text with the updated rules.
+Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected apps must reconnect and replace their saved rules text with the updated rules.
 
-**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected bots must reconnect and refresh their tool lists and saved rules.
+**Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden and do not count toward the open-card limit. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden and do not count toward the open-card limit. Connected apps must reconnect and refresh their tool lists and saved rules.
 
 ## MCP tools
 
 - `start_workstream(subject, name?, project?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name. Optional `project` (1 to 40 characters after trimming, no NUL) shows as a small label above the card title.
 - `update(workstream_id, line, name?, project?)`: update the required current status sentence on a notable change on a workstream the bot owns. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to update the displayed bot name. For a bot-created card, this also updates the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Returns `question pending` for progress, review, or done if a question is open. Returns `card limit reached` if reopening a done card would exceed the open-card limit. See the Columns table for status meanings. For input, it returns the question.
-- `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
+- `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review when you wait on someone other than the board owner.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
 - `check_answers(name?)`: read unread human answers at the start of each turn. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted.
 
-Migration 007 adds the `bot_avatars` table with columns `workspace_id`, `bot_name`, `png`, `sha256`, `color` and `updated_at`. The primary key is `(workspace_id, bot_name)`. The index is `(workspace_id, sha256)`. sima stores avatars by workspace and bot name. A bot can set the avatar for any bot name in its workspace. This is by design. `GET /avatars/<sha256>.png` requires a web session. It serves only the PNG from the caller's workspace. It sends these headers: `Content-Type: image/png`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, max-age=31536000, immutable`. `GET /avatar-colors.css` requires a web session. It serves one `.avatar-c-<color>` rule per color in the caller's workspace. The page CSP includes `img-src 'self'`. The full CSP is `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. The `set_avatar` description does not include the core rules. The `set_avatar` response still includes the rules. This is the only tool description exception.
+Migration 007 adds the `bot_avatars` table with columns `workspace_id`, `bot_name`, `png`, `sha256`, `color` and `updated_at`. The primary key is `(workspace_id, bot_name)`. The index is `(workspace_id, sha256)`. sima stores avatars by workspace and bot name. A bot can set the avatar for any bot name in its workspace. This is by design. `GET /avatars/<sha256>.png` requires a web session. It serves only the PNG from the caller's workspace. It sends these headers: `Content-Type: image/png`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, max-age=31536000, immutable`. `GET /avatar-colors.css` requires a web session. It serves one `.avatar-c-<color>` rule per color in the caller's workspace. The page CSP includes `img-src 'self'`. The full CSP is `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. The `set_avatar` description does not include the core rules. The `set_avatar` response still includes the rules. This is the only tool description exception.
 
 ## Answers back to bots
 
@@ -138,7 +138,7 @@ Each card shows:
 |---|---|
 | In progress | The bot is still working (progress). A human answer moves the card here. |
 | Needs your input | The bot waits on the board owner (input). Use `set_status` input with a need text or use `ask`. |
-| In review | The bot waits on a reviewer other than the board owner (review). This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that the bot opened. |
+| In review / Blocked | The bot waits on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party (review). |
 | Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". sima deletes a done workstream card and its questions 7 days after it becomes done. |
 
 - Needs your input holds requests for the board owner.
@@ -157,8 +157,8 @@ The human writes answers to questions on the board.
 
 - The Fly app with the API, the board and the remote MCP endpoint.
 - GitHub sign-in, and one workspace per person.
-- OAuth for bots, and the list of connected bots with a remove button.
-- The five MCP tools, the rules, and answers in tool responses.
+- OAuth for bots, and the list of Connected apps with a remove button.
+- The six MCP tools, the rules, and answers in tool responses.
 - The four columns.
 
 ## Storage

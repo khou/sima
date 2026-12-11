@@ -240,6 +240,7 @@ export function fixture(publicUrl?: string) {
   }
   return {
     pool,
+    gh,
     get events() { return app.boardEvents; },
     get base() {
       return base;
