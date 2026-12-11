@@ -138,7 +138,7 @@ Each card shows:
 
 - Needs your input holds requests for the board owner.
 - The card in Needs your input shows the question, the options and short context.
-- Give Needs your input priority over every other column. Sort these cards by the oldest open question first.
+- Give Needs your input priority over every other column. Every column lists the newest activity first.
 - Use no progress bars.
 
 ## Who writes what
