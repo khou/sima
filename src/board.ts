@@ -163,8 +163,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
               },
             )
             .join("") +
-          '</main><div class="board-details"><div class="board-panel"><h2>Connected bots</h2>' +
-          (bots.length ? "" : "<p>No bots connected yet.</p>") +
+          '</main><div class="board-details"><div class="board-panel"><h2>Connected apps</h2>' +
+          (bots.length ? "" : "<p>No apps connected yet.</p>") +
           bots
             .map((b) =>
               form("/api/bots/" + b.id, botBadge(b.name) + " <button>Remove</button>"),

@@ -376,7 +376,7 @@ test("board uses inline branding and intentional empty columns without icon link
     ["progress", "No active work"], ["review", "Nothing in review"],
     ["done", "Nothing finished yet"],
   ]) expect(html).toContain('class="column-empty empty-' + key + '">' + label);
-  expect(html).toContain("No bots connected yet.");
+  expect(html).toContain("No apps connected yet.");
   const bot = await f.bot(h, "Codex");
   await call(bot.client, "start_workstream", { subject: "Visible work" });
   const populated = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
