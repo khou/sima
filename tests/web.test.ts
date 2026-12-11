@@ -91,8 +91,11 @@ test("landing hero shows the demo video in place of the static board preview", a
   expect(hero.match(/<video\b/g)).toHaveLength(1);
   expect(html).not.toMatch(/landing-preview|preview-(?:column|card|avatar|options)|Check invoices/);
   expect(html).not.toMatch(/\bstyle\s*=/i);
-  const css = await (await f.req("/style.css")).text();
-  expect(css).not.toMatch(/preview/);
+  for (const file of ["/style.css", "/theme.css"]) {
+    const css = await f.req(file);
+    expect(css.status, file).toBe(200);
+    expect(await css.text(), file).not.toMatch(/preview/);
+  }
 });
 
 test("served web pages use bot terminology", async () => {
