@@ -263,10 +263,6 @@ test("theme foregrounds meet AA contrast", () => {
     for (const bg of ["accent", "accent-hover"])
       expect(contrast(tokens["accent-contrast"], tokens[bg])).toBeGreaterThanOrEqual(4.5);
     expect(contrast(tokens["question-text"], tokens["question-bg"])).toBeGreaterThanOrEqual(4.5);
-    if (mode !== "dark") {
-      for (const bot of ["billing", "data", "docs", "release", "triage"])
-        expect(contrast(tokens["preview-avatar-text"], tokens["preview-" + bot]), bot).toBeGreaterThanOrEqual(4.5);
-    }
     if (mode === "glass") {
       for (let i = 0; i < 8; i++)
         expect(contrast(tokens["avatar-text"], tokens["avatar-" + i]), "avatar " + i).toBeGreaterThanOrEqual(4.5);

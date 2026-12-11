@@ -81,28 +81,18 @@ test("landing demo does not cache a 500 when the video file goes missing", async
   expect(restored.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 });
 
-test("landing preview shows five distinct bots and four stages without interactive controls", async () => {
+test("landing hero shows the demo video in place of the static board preview", async () => {
   const response = await f.req("/");
   expect(response.status).toBe(200);
   const html = await response.text();
-  const preview = html.match(/<section class="landing-preview"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? "";
-  expect(preview).toMatch(/role="img" aria-label="[^"]+"/);
-  const names = [...preview.matchAll(/class="bot-name">([^<]+)<\/span>/g)].map(match => match[1]);
-  expect(new Set(names).size).toBeGreaterThanOrEqual(5);
-  for (const label of ["In progress", "In review / Blocked", "Needs your input", "Done"])
-    expect(preview).toContain(label + "</h2>");
-  expect(html).not.toMatch(/\bin review\b(?! \/ blocked)/i);
-  expect(preview).toContain('<div class="preview-options"><span>Ship it</span><span>Wait</span></div>');
-  expect(preview).not.toMatch(/<(?:a|button|input)\b|\btabindex\s*=/i);
+  const hero = html.match(/<div class="landing-hero">[\s\S]*?<\/div>/)?.[0] ?? "";
+  expect(hero).toContain("Run many bots at once. See them in one place.");
+  expect(hero).toContain('href="/login">Sign in with GitHub</a>');
+  expect(hero.match(/<video\b/g)).toHaveLength(1);
+  expect(html).not.toMatch(/landing-preview|preview-(?:column|card|avatar|options)|Check invoices/);
   expect(html).not.toMatch(/\bstyle\s*=/i);
-
-  const cssResponse = await f.req("/style.css");
-  expect(cssResponse.status).toBe(200);
-  const css = await cssResponse.text();
-  const motion = css.match(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-  expect(motion).toContain("@keyframes preview-enter");
-  expect(motion).toContain("animation: preview-enter 600ms");
-  expect(css.replace(motion, "")).not.toMatch(/@keyframes\b|\banimation\s*:/);
+  const css = await (await f.req("/style.css")).text();
+  expect(css).not.toMatch(/preview/);
 });
 
 test("served web pages use bot terminology", async () => {

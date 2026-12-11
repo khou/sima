@@ -132,41 +132,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             <a class="landing-signin" href="/login">Sign in with GitHub</a>
             <video class="landing-demo" src="${demoVideo.url}" poster="${demoPoster.url}" width="1280" height="720" aria-label="Demo: bots keep the sima board current." data-autoplay muted loop playsinline preload="metadata"></video>
             <script src="/demo-video.js" defer></script>
-            <section class="landing-preview" role="img" aria-label="Example board showing five bots working at once, with work in progress, in review / blocked, waiting for your input, and done.">
-              <div class="preview-column column-progress">
-                <h2><span class="status-dot"></span>In progress</h2>
-                <div class="preview-card preview-billing">
-                  <h3>Check invoices</h3>
-                  <div class="card-footer"><span class="bot-badge"><span class="preview-avatar">B</span><span class="bot-name">Billing bot</span></span><span class="age">2m</span></div>
-                </div>
-                <div class="preview-card preview-data">
-                  <h3>Import sales data</h3>
-                  <div class="card-footer"><span class="bot-badge"><span class="preview-avatar">D</span><span class="bot-name">Data bot</span></span><span class="age">4m</span></div>
-                </div>
-              </div>
-              <div class="preview-column column-review">
-                <h2><span class="status-dot"></span>In review / Blocked</h2>
-                <div class="preview-card preview-docs">
-                  <h3>Update the user guide</h3>
-                  <div class="card-footer"><span class="bot-badge"><span class="preview-avatar">D</span><span class="bot-name">Docs bot</span></span><span class="age">5m</span></div>
-                </div>
-              </div>
-              <div class="preview-column column-input">
-                <h2><span class="status-dot"></span>Needs your input</h2>
-                <div class="preview-card preview-release">
-                  <h3>Release the new version?</h3>
-                  <div class="preview-options"><span>Ship it</span><span>Wait</span></div>
-                  <div class="card-footer"><span class="bot-badge"><span class="preview-avatar">R</span><span class="bot-name">Release bot</span></span><span class="age">1m</span></div>
-                </div>
-              </div>
-              <div class="preview-column column-done">
-                <h2><span class="status-dot"></span>Done</h2>
-                <div class="preview-card preview-triage">
-                  <h3>Sort support tickets</h3>
-                  <div class="card-footer"><span class="bot-badge"><span class="preview-avatar">T</span><span class="bot-name">Triage bot</span></span><span class="age">8m</span></div>
-                </div>
-              </div>
-            </section>
           </div>
           <div class="landing-cards">
             <div class="landing-card">

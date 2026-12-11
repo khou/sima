@@ -117,8 +117,6 @@ export const themeCss = `
   --avatar-text: #fff;
   --avatar-0: #48577b; --avatar-1: #79506a; --avatar-2: #36665e; --avatar-3: #785238;
   --avatar-4: #5e527e; --avatar-5: #426778; --avatar-6: #65613d; --avatar-7: #794b4d;
-  --preview-billing: #285b9b; --preview-data: #276653; --preview-docs: #71449b;
-  --preview-release: #93501e; --preview-triage: #a13e65; --preview-avatar-text: #fff;
   --question-bg: #fff2e1; --question-text: #82400d;
 }
 :root[data-theme="light"] { ${light} }
@@ -158,16 +156,16 @@ button.primary:hover, a.primary:hover, .landing-signin:hover { background: var(-
 .theme-option[aria-pressed="true"] { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
 .theme-option[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 ${glassRoot} body { background-attachment: fixed; }
-${glassRoot} :is(header, .board-column, .landing-preview, .preview-column) { background: var(--panel); }
-${glassRoot} :is(.board article, .preview-card, .landing-card, .board-panel, .settings-panel, .consent-layout main, .error-page) { background: var(--card); }
-${glassRoot} :is(header, .board-column, .landing-preview, .preview-column, .board article, .preview-card, .landing-card, .board-panel, .settings-panel, .consent-layout main, .error-page) {
+${glassRoot} :is(header, .board-column) { background: var(--panel); }
+${glassRoot} :is(.board article, .landing-card, .board-panel, .settings-panel, .consent-layout main, .error-page) { background: var(--card); }
+${glassRoot} :is(header, .board-column, .board article, .landing-card, .board-panel, .settings-panel, .consent-layout main, .error-page) {
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   backdrop-filter: blur(18px) saturate(140%);
   border-radius: var(--radius-column); box-shadow: var(--shadow);
 }
 ${glassRoot} header { border: 1px solid var(--border); padding-inline: 12px; }
-${glassRoot} :is(.board article, .preview-card) { border-radius: var(--radius-card); }
-${glassRoot} :is(.board article, .preview-card):hover { background: var(--card-hover); }
+${glassRoot} .board article { border-radius: var(--radius-card); }
+${glassRoot} .board article:hover { background: var(--card-hover); }
 ${glassRoot} .settings-panel::backdrop {
   background: rgba(28,27,41,.14); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
 }

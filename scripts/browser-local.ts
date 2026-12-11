@@ -152,12 +152,13 @@ async function main() {
       check(await dialog.getByRole("button", { name: "Glass", exact: true }).getAttribute("aria-pressed") === "true", "Glass should stay selected on landing");
     }
     await dialog.getByRole("button", { name: "Close settings" }).click();
-    const reviewHeading = page.locator(".preview-column.column-review h2");
-    check(await reviewHeading.textContent() === "In review / Blocked", "Missing landing review label");
+    const heroHeading = page.locator(".landing-hero h1");
+    check(await heroHeading.textContent() === "Run many bots at once. See them in one place.", "Missing landing headline");
+    check(await page.locator(".landing-preview").count() === 0, "Static landing preview still present");
     await page.evaluate(() => document.fonts.ready);
     for (const width of [320, 540, 541, 900, 901, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      check(await reviewHeading.evaluate(el => el.scrollWidth <= el.clientWidth), "Landing review heading overflow at " + width);
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Landing overflow at " + width);
     }
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
@@ -911,7 +912,7 @@ async function main() {
     await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
     await page.waitForLoadState("load");
     check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on landing");
-    check(await page.locator(".landing-preview").evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing preview missing backdrop filter");
+    check(await page.locator(".landing-card").first().evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing card missing backdrop filter");
     check(cspViolations === 0, "Glass landing CSP violations");
     check(posts.length === 8 && posts.filter(p => p.status === 303).length === 5 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, five 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
