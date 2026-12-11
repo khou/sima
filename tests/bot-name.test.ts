@@ -131,5 +131,5 @@ test("update sets the name and live line on an existing owned workstream", async
 
   await f.pool.query("UPDATE cards SET creator_kind='human',creator_name='Human' WHERE id=$1", [workstream_id]);
   await call(client, "update", { workstream_id, line: "Another line", name: "Renamed" });
-  expect(await stored()).toMatchObject({ bot_name: "Renamed", creator_name: "Human" });
+  expect(await stored()).toMatchObject({ bot_name: '<b>&"x', creator_name: "Human", live_line: "Another line" });
 });

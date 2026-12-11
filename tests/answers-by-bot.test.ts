@@ -183,3 +183,83 @@ test("identical card owner names on different connections remain isolated", asyn
   ]);
   expect(await delivery(second.id)).toEqual(otherDelivery);
 });
+
+test("updating another bot's named card preserves its owner and both answer deliveries", async () => {
+  const h = await f.human(906);
+  const { client } = await f.bot(h, "ChatGPT");
+  const card = await askOnCard(client, "BotA");
+  await answer(h, card.id, "BotA answer");
+
+  const update = await call(client, "update", { workstream_id: card.workstream, name: "BotB", line: "Working" });
+  expect(update.result).toEqual({ id: card.workstream });
+  expect(update.unread_answers).toEqual([]);
+  expect((await f.pool.query("SELECT bot_name,live_line FROM cards WHERE id=$1", [card.workstream])).rows[0])
+    .toEqual({ bot_name: "BotA", live_line: "Working" });
+  expect(await delivery(card.id)).toEqual(undelivered);
+
+  const first = await call(client, "check_answers", { name: "BotA" });
+  expect(first.unread_answers).toEqual([
+    expect.objectContaining({ id: card.id, answer: "BotA answer" }),
+  ]);
+  const firstDelivery = await delivery(card.id);
+  expect(firstDelivery).toEqual({ sent_call: expect.any(String), delivered_at: null });
+
+  const later = await call(client, "update", { workstream_id: card.workstream, name: "BotB", line: "Still working" });
+  expect(later.result).toEqual({ id: card.workstream });
+  expect(later.unread_answers).toEqual([]);
+  expect(await delivery(card.id)).toEqual(firstDelivery);
+  expect((await call(client, "check_answers", { name: "BotA" })).unread_answers).toEqual(first.unread_answers);
+  expect(await delivery(card.id)).toMatchObject({ delivered_at: expect.any(Date) });
+});
+
+test("update claims a legacy card for a named bot on the connection", async () => {
+  const h = await f.human(907);
+  const { client } = await f.bot(h, "ChatGPT");
+  const card = await askOnCard(client);
+  const stored = async () => (await f.pool.query("SELECT bot_name FROM cards WHERE id=$1", [card.workstream])).rows[0];
+  expect(await stored()).toEqual({ bot_name: null });
+  await answer(h, card.id, "Legacy answer");
+
+  const update = await call(client, "update", { workstream_id: card.workstream, name: "Scout", line: "Working" });
+  expect(update.result).toEqual({ id: card.workstream });
+  expect(await stored()).toEqual({ bot_name: "Scout" });
+  expect(update.unread_answers).toEqual([
+    expect.objectContaining({ id: card.id, answer: "Legacy answer" }),
+  ]);
+  expect((await call(client, "check_answers", { name: "Scout" })).unread_answers).toEqual(update.unread_answers);
+});
+
+test("a different named caller does not receive unnamed-card answers", async () => {
+  const h = await f.human(908);
+  const { client } = await f.bot(h, "ChatGPT");
+  const card = await askOnCard(client);
+  await answer(h, card.id, "Unnamed answer");
+
+  expect((await call(client, "check_answers", { name: "Other" })).unread_answers).toEqual([]);
+  expect(await delivery(card.id)).toEqual(undelivered);
+});
+
+test("unnamed calls do not receive named-card answers even when the name matches the connection", async () => {
+  const h = await f.human(909);
+  const { client } = await f.bot(h, "Scout");
+  const card = await askOnCard(client, "Scout");
+  await answer(h, card.id, "Scout answer");
+
+  const noName = await call(client, "check_answers");
+  expect(noName.unread_answers).toEqual([]);
+  expect(noName.answers_need_name).toBe(true);
+  expect(await delivery(card.id)).toEqual(undelivered);
+});
+
+test("answer delivery matches bot names case-sensitively", async () => {
+  const h = await f.human(910);
+  const { client } = await f.bot(h, "ChatGPT");
+  const card = await askOnCard(client, "Scout");
+  await answer(h, card.id, "Scout answer");
+
+  expect((await call(client, "check_answers", { name: "scout" })).unread_answers).toEqual([]);
+  expect(await delivery(card.id)).toEqual(undelivered);
+  expect((await call(client, "check_answers", { name: "Scout" })).unread_answers).toEqual([
+    expect.objectContaining({ id: card.id, answer: "Scout answer" }),
+  ]);
+});

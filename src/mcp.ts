@@ -225,7 +225,7 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to update the displayed bot name; omitting name keeps the stored name. Optional short project name, so cards show their project.",
+        "Update the live line: one current status sentence on a workstream you own, only on a notable change. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project.",
         {
           workstream_id: id,
           name: required(100).optional(),
@@ -240,7 +240,7 @@ export function mountMcp(
         async (db, a) =>
           (
             await db.query(
-              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE($5,bot_name),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              "UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' THEN COALESCE($5,creator_name) ELSE creator_name END,project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null],
             )
           ).rows[0],
