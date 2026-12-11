@@ -134,7 +134,7 @@ Each card shows:
 | In progress | The bot is still working (progress). A human answer moves the card here. |
 | Needs your input | The bot waits on the board owner (input). Use `set_status` input with a need text or use `ask`. |
 | In review | The bot waits on a reviewer other than the board owner (review). This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that the bot opened. |
-| Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". |
+| Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". sima deletes a done workstream card and its questions 7 days after it becomes done. |
 
 - Needs your input holds requests for the board owner.
 - The card in Needs your input shows the question, the options and short context.

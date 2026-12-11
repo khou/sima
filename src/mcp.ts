@@ -100,7 +100,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status.\n" + statusMeanings,
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings,
             },
           ],
         }),
@@ -238,7 +238,7 @@ export function mountMcp(
           return "card limit reached";
         const card = (
           await db.query(
-            "UPDATE cards SET status='input',updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+            "UPDATE cards SET status='input',done_at=NULL,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
             [w, b, a.workstream_id],
           )
         ).rows[0];
@@ -311,7 +311,7 @@ export function mountMcp(
             return "question pending";
           const result = (
             await db.query(
-              "UPDATE cards SET status=$4,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
+              "UPDATE cards SET status=$4,done_at=CASE WHEN $4='done' THEN CASE WHEN status='done' THEN done_at ELSE now() END ELSE NULL END,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
               [w, b, a.workstream_id, a.status],
             )
           ).rows[0];

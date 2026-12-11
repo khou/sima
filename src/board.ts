@@ -490,7 +490,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         [w, req.params.id],
       );
       await db.query(
-        "UPDATE cards SET status='done',live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
+        "UPDATE cards SET status='done',done_at=now(),live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
         [w, req.params.id],
       );
       return true;
