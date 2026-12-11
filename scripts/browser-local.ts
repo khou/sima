@@ -645,12 +645,20 @@ async function main() {
       await details.locator("summary").click();
       await columns.nth(1).scrollIntoViewIfNeeded();
       check(await board.evaluate(el => el.scrollLeft > 0 && Math.abs(el.children[1].getBoundingClientRect().left - el.getBoundingClientRect().left) < 1), "Second column did not snap into view");
-      check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
-        el.scrollTop = 0;
-        const tops = els.map(other => other.scrollTop);
-        el.scrollTop = 100;
-        return el.scrollTop > 0 && els.every((other, i) => other === el || other.scrollTop === tops[i]);
-      })), "Columns do not scroll independently: " + theme);
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
+          if (el.scrollHeight <= el.clientHeight) return true;
+          const innerRight = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth;
+          return Array.from(el.querySelectorAll("article")).every(card => innerRight - card.getBoundingClientRect().right >= 4);
+        })), "Mobile scrollbar overlaps cards: " + theme + " at " + width);
+        check(await page.locator(".column-cards").evaluateAll(els => els.every(el => {
+          el.scrollTop = 0;
+          const tops = els.map(other => other.scrollTop);
+          el.scrollTop = 100;
+          return el.scrollTop > 0 && els.every((other, i) => other === el || other.scrollTop === tops[i]);
+        })), "Columns do not scroll independently: " + theme + " at " + width);
+      }
       check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth && scrollX === 0), "Mobile page overflow: " + theme);
     }
     await page.setViewportSize({ width: 320, height: 844 });

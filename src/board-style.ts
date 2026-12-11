@@ -116,6 +116,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 @media (max-width: 640px) {
   body.board { padding-inline: 12px; }
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
+  .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
   .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: 16px; }
   .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name) { font-size: 14px; }
   .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
