@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
-const helperRule = "Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers.";
+const helperRule = "Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.";
 const rule = [
   "Keep your workstream cards current.",
   "Update a card only on a notable change.",
@@ -165,7 +165,7 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
   const response = await f.req("/", { headers: { cookie: h.cookie } });
   expect(response.status).toBe(200);
   const setup = (await response.text()).match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
-  expect(setup).toContain(helperRule.replace("'", "&#39;"));
+  expect(setup).toContain(helperRule.replaceAll("'", "&#39;"));
   expect((await call(c, "check_answers")).rules).toContain(helperRule);
   const { tools } = await c.listTools();
   expect(tools.map((x) => x.name).sort()).toEqual([
