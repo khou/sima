@@ -79,6 +79,7 @@ The core rules are:
 - At the start of each turn, call `check_answers`.
 - An answer can appear in two consecutive tool responses; handle each answer once.
 - When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.
+- Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers.
 
 Schema resource: the server serves the data schema as a readable resource.
 
