@@ -59,7 +59,7 @@ npm start
 | `PORT` | no | Listen port. Default `8080`. | `8080` |
 | `DATABASE_URL_TEST` | tests only | A disposable database whose name ends in `_test`. Tests reset its schema. | `postgres://sima@localhost:5432/sima_test` |
 
-`POSTGRES_PASSWORD` and `SIMA_HOST_PORT` in `.env.example` are read only by `docker-compose.yml`.
+`POSTGRES_PASSWORD`, `SIMA_HOST_PORT` and `SIMA_BIND` in `.env.example` are read only by `docker-compose.yml`. The port binds to `127.0.0.1` by default, so only this machine can connect. Put a reverse proxy on the same host in front of it. Set `SIMA_BIND=0.0.0.0` only if a firewall or proxy blocks direct access to the port.
 
 ## GitHub OAuth app
 

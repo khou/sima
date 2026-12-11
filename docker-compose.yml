@@ -30,7 +30,7 @@ services:
       SIMA_COOKIE_KEY: ${SIMA_COOKIE_KEY:?Set SIMA_COOKIE_KEY in .env}
       PORT: "8080"
     ports:
-      - "${SIMA_HOST_PORT:-8080}:8080"
+      - "${SIMA_BIND:-127.0.0.1}:${SIMA_HOST_PORT:-8080}:8080"
 
 volumes:
   sima-db:
