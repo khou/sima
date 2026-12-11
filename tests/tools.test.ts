@@ -183,7 +183,14 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
   }
   for (const line of rule) {
     expect(c.getInstructions()).toContain(line);
-    for (const tool of tools) expect(tool.description).toContain(line);
+    for (const tool of tools) {
+      if (line === "Always pass your own bot name in name." &&
+          tool.name !== "start_workstream" && tool.name !== "update") {
+        expect(tool.description).not.toContain(line);
+      } else {
+        expect(tool.description).toContain(line);
+      }
+    }
   }
   expect((await c.listPrompts()).prompts).toEqual([
     expect.objectContaining({ name: "sima_setup" }),

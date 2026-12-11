@@ -14,6 +14,7 @@ const statusMeanings =
 const coreRules =
   "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.";
 export const rules = statusMeanings + "\n\n" + coreRules;
+const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
   "sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
@@ -124,7 +125,7 @@ export function mountMcp(
       ) {
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
-          { description: description + " " + rules, inputSchema: input },
+          { description: description + " " + (name === "start_workstream" || name === "update" ? rules : rulesWithoutName), inputSchema: input },
           async (args) => {
             const result = await tx(pool, async (db) => {
               await db.query(

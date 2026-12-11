@@ -20,7 +20,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 
 Use `start_workstream(subject, name?)` to start a workstream. Always pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name.
 
-Use `update(workstream_id, line, name?)` to update the required live line on a workstream you own and optionally set its displayed bot name, including on existing cards. The same name validation applies (no NUL characters). Omitting `name` preserves the stored name. The creator name is also updated on bot-created cards. Status and questions do not change.
+Use `update(workstream_id, line, name?)` to update the required live line on a workstream you own. You can also set the displayed bot name on existing cards. The same name validation applies (no NUL characters). Omitting `name` preserves the stored name. The creator name is also updated on bot-created cards. Status and questions do not change.
 
 ## Workstream status
 

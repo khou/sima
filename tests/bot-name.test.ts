@@ -2,6 +2,12 @@ import { expect, test } from "vitest";
 import { fixture, call, type Human } from "./helpers.js";
 
 const f = fixture();
+const invalidNames = [
+  ["a".repeat(101), "Too big"],
+  ["", "Too small"],
+  ["   ", "Too small"],
+  ["a\0b", "Invalid input at name"],
+];
 
 async function boardHtml(h: Human) {
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -56,12 +62,15 @@ test("bot names are trimmed and invalid names do not create cards", async () => 
   expect((await f.pool.query("SELECT bot_name FROM cards WHERE id=$1", [result.id])).rows[0])
     .toEqual({ bot_name: name });
   const before = await f.board(h);
-  for (const name of ["a".repeat(101), "", "   ", "a\0b"]) {
+  for (const [name, message] of invalidNames) {
     const response = await client.callTool({
       name: "start_workstream",
       arguments: { subject: "Invalid name", name },
     });
     expect(response.isError).toBe(true);
+    const text = (response.content as { text: string }[])[0].text;
+    expect(text).toContain(message);
+    expect(text).not.toContain("internal error");
   }
   expect(await f.board(h)).toEqual(before);
 });
@@ -106,12 +115,15 @@ test("update sets the name and live line on an existing owned workstream", async
   expect(card).not.toContain("Creator:");
   const updated = await stored();
   expect(updated).toMatchObject({ bot_name: '<b>&"x', creator_name: '<b>&"x', status: before.status });
-  for (const name of ["a".repeat(101), "", "   ", "a\0b"]) {
+  for (const [name, message] of invalidNames) {
     const response = await client.callTool({
       name: "update",
       arguments: { workstream_id, line: "Invalid line", name },
     });
     expect(response.isError).toBe(true);
+    const text = (response.content as { text: string }[])[0].text;
+    expect(text).toContain(message);
+    expect(text).not.toContain("internal error");
   }
   expect(await stored()).toEqual(updated);
   await call(client, "update", { workstream_id, line: "Later line" });
