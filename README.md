@@ -60,6 +60,12 @@ npm start
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
 | `SIMA_COOKIE_KEY` | yes | Signs login state. Base64, at least 32 decoded bytes. The server refuses weak keys. | `openssl rand -base64 48` |
 | `PORT` | no | Listen port. Default `8080`. | `8080` |
+| `SIMA_MAX_AVATARS_PER_WORKSPACE` | no | Avatar images per workspace. Default `50`. | `50` |
+| `SIMA_MCP_INFLIGHT_PER_BOT` | no | Concurrent `/mcp` POST requests per bot. More get 429. Default `5`. | `5` |
+| `SIMA_MCP_INFLIGHT_TOTAL` | no | Concurrent `/mcp` POST requests per process. Default `50`. | `50` |
+| `SIMA_MCP_REQUESTS_PER_BOT_PER_MINUTE` | no | `/mcp` requests per bot per minute. Default `120`. | `120` |
+| `SIMA_STREAMS_PER_WORKSPACE` | no | Open live board streams per workspace. Default `10`. | `10` |
+| `SIMA_STREAMS_TOTAL` | no | Open live board streams per process. Default `100`. | `100` |
 | `DATABASE_URL_TEST` | tests only | A disposable database whose name ends in `_test`. Tests reset its schema. | `postgres://sima@localhost:5432/sima_test` |
 
 `POSTGRES_PASSWORD`, `SIMA_HOST_PORT` and `SIMA_BIND` in `.env.example` are read only by `docker-compose.yml`. The port binds to `127.0.0.1` by default, so only this machine can connect. Put a reverse proxy on the same host in front of it. Set `SIMA_BIND=0.0.0.0` only if a firewall or proxy blocks direct access to the port.
