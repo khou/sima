@@ -64,7 +64,7 @@ Rules delivery also differs by client:
 - ChatGPT reads server instructions.
 - We did not verify Claude's support for MCP prompts.
 
-So sima puts the core rules in the tool descriptions and in every tool response. The server instructions and the setup prompt add the same rules for clients that show them.
+So sima puts the core rules in the tool descriptions and in every tool response. The set_avatar description is the exception. The server instructions and the setup prompt add the same rules for clients that show them.
 
 ## Rules
 
@@ -109,6 +109,8 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review only when you wait on another reviewer.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
 - `check_answers(name?)`: read unread human answers at the start of each turn. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted.
+
+Migration 007 adds the `bot_avatars` table with columns `workspace_id`, `bot_name`, `png`, `sha256`, `color` and `updated_at`. The primary key is `(workspace_id, bot_name)`. The index is `(workspace_id, sha256)`. sima stores avatars by workspace and bot name. A bot can set the avatar for any bot name in its workspace. This is by design. `GET /avatars/<sha256>.png` requires a web session. It serves only the PNG from the caller's workspace. It sends these headers: `Content-Type: image/png`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, max-age=31536000, immutable`. `GET /avatar-colors.css` requires a web session. It serves one `.avatar-c-<color>` rule per color in the caller's workspace. The page CSP includes `img-src 'self'`. The full CSP is `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. The `set_avatar` description does not include the core rules. The `set_avatar` response still includes the rules. This is the only tool description exception.
 
 ## Answers back to bots
 

@@ -53,10 +53,9 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
   app.get("/consent.css", (_req, res) => res.type("css").send(consentCss));
   app.post("/token", tokenLogging);
   const json = express.json({ limit: "64kb" });
-  const mcpJson = express.json({ limit: "512kb" });
   app.use(
     cookieParser(),
-    (req, res, next) => (req.path === "/mcp" ? mcpJson : json)(req, res, next),
+    (req, res, next) => (req.path === "/mcp" ? next() : json(req, res, next)),
     express.urlencoded({ extended: false, limit: "64kb" }),
   );
   app.use((req, res, next) => {

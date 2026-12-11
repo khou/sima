@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { inflateSync } from "node:zlib";
+import { crc32, inflateSync } from "node:zlib";
 
 const fallback = "#6b7280";
 const magic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -18,6 +18,8 @@ export function parseAvatar(base64: string) {
   if (png.length < 33 || !png.subarray(0, 8).equals(magic) ||
       png.readUInt32BE(8) !== 13 || png.toString("ascii", 12, 16) !== "IHDR")
     return "Invalid PNG header";
+  if (crc32(png.subarray(12, 29)) !== png.readUInt32BE(29))
+    return "Invalid PNG chunk";
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
   if (!width || !height || width > 1024 || height > 1024)
     return "PNG dimensions must be between 1 and 1024 pixels";
@@ -29,6 +31,8 @@ export function parseAvatar(base64: string) {
     const end = offset + length + 12;
     if (end > png.length) return "Invalid PNG chunk";
     const type = png.toString("ascii", offset + 4, offset + 8);
+    if (crc32(png.subarray(offset + 4, end - 4)) !== png.readUInt32BE(end - 4) || type === "IHDR")
+      return "Invalid PNG chunk";
     const data = png.subarray(offset + 8, end - 4);
     if (type === "IDAT") chunks.push(data);
     if (type === "PLTE") palette = data;
@@ -48,7 +52,7 @@ export function parseAvatar(base64: string) {
       const raw = inflateSync(Buffer.concat(chunks), { maxOutputLength: width * height * 8 + height + 1024 });
       color = dominant(raw, width, height, colorType, channels, palette, transparency);
     } catch {
-      // Unsupported or malformed pixel data cannot prevent the upload.
+      return "Invalid PNG data";
     }
   }
   return { png, sha256: createHash("sha256").update(png).digest("hex"), color };

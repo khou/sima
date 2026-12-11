@@ -33,16 +33,101 @@ test.each([0, 1, 2, 3, 4])("unfilters scanlines using filter %s", filter => {
   })))).toMatchObject({ color: "#404040" });
 });
 
-test("unsupported encodings and bounded inflation use the default color", () => {
+test("unsupported encodings use the default color", () => {
   for (const png of [
     testPng(0, 0, 0, { depth: 16 }),
     testPng(0, 0, 0, { interlace: 1 }),
-    testPng(0, 0, 0, { raw: Buffer.alloc(1024 * 1024) }),
   ]) expect(parseAvatar(encode(png))).toMatchObject({ color: "#6b7280" });
+});
+
+test("rejects PNG data that exceeds the inflate cap", () => {
+  expect(parseAvatar(encode(testPng(0, 0, 0, { raw: Buffer.alloc(1024 * 1024) })))).toBe("Invalid PNG data");
+});
+
+function badHeaderCrc() {
+  const png = testPng();
+  png[32] ^= 1;
+  return png;
+}
+
+test("rejects a bad IHDR CRC", () => {
+  expect(parseAvatar(encode(badHeaderCrc()))).toBe("Invalid PNG chunk");
+});
+
+test("rejects a bad IDAT CRC", () => {
+  const png = testPng();
+  png[33 + png.readUInt32BE(33) + 11] ^= 1;
+  expect(parseAvatar(encode(png))).toBe("Invalid PNG chunk");
+});
+
+test("rejects a second IHDR chunk", () => {
+  const png = testPng();
+  expect(parseAvatar(encode(Buffer.concat([png.subarray(0, 33), png.subarray(8, 33), png.subarray(33)])))).toBe("Invalid PNG chunk");
+});
+
+test("rejects non-zlib IDAT data", () => {
+  expect(parseAvatar(encode(testPng(0, 0, 0, { idat: Buffer.from("not zlib") })))).toBe("Invalid PNG data");
 });
 
 describe("workspace avatars", () => {
   const f = fixture();
+  test("check_answers name describes the avatar reminder", async () => {
+    const h = await f.human(808);
+    const { client } = await f.bot(h);
+    const { tools } = await client.listTools();
+    expect(tools.find(tool => tool.name === "check_answers")?.inputSchema.properties?.name).toHaveProperty(
+      "description", "Your own bot name. sima uses it to tell you when your bot icon is missing, so pass it on every call.",
+    );
+  });
+
+  test("board avatars do not cross workspaces with the same bot name", async () => {
+    const a = await f.human(806), b = await f.human(807);
+    const name = "Shared bot";
+    const { client } = await f.bot(a, name);
+    const { client: otherClient } = await f.bot(b, name);
+    const png = testPng();
+    expect((await call(client, "set_avatar", { name, image_base64: encode(png) })).result).toEqual({ message: "Avatar saved" });
+    await call(client, "start_workstream", { subject: "Workspace A", name });
+    const card = (await call(otherClient, "start_workstream", { subject: "Workspace B", name })).result.id;
+    const html = await (await f.req("/", { headers: { cookie: b.cookie } })).text();
+    expect(html).toContain("<article><h3>Workspace B</h3>");
+    expect(html).not.toContain('<img class="avatar-img"');
+    expect(html).not.toContain('class="avatar-c-');
+    expect(html).toMatch(/<span class="avatar avatar-\d" aria-hidden="true">S<\/span>/);
+    const board = await f.board(b);
+    expect(board.cards).toEqual([expect.objectContaining({ id: card, bot_name: name, avatar_hash: null })]);
+    expect(board.bots).toEqual([expect.objectContaining({ name, avatar_hash: null })]);
+    expect(await (await f.req("/", { headers: { cookie: a.cookie } })).text()).toContain(
+      '<img class="avatar-img" src="/avatars/' + digest(png) + '.png" alt="Shared bot">',
+    );
+  });
+
+  test("set_avatar rejects a bad CRC without storing an avatar", async () => {
+    const h = await f.human(809);
+    const { client } = await f.bot(h);
+    const name = "Invalid CRC bot";
+    expect((await call(client, "set_avatar", { name, image_base64: encode(badHeaderCrc()) })).error).toBe("Invalid PNG chunk");
+    expect((await f.pool.query("SELECT * FROM bot_avatars WHERE bot_name=$1", [name])).rowCount).toBe(0);
+  });
+
+  test("MCP authenticates before parsing JSON and returns JSON parse errors", async () => {
+    const h = await f.human(810);
+    const { tokens } = await f.bot(h);
+    const post = (body: string, authenticated = false) => f.req("/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(authenticated ? { authorization: "Bearer " + tokens.access_token } : {}),
+      },
+      body,
+    });
+    for (const size of [70, 513])
+      expect((await post(JSON.stringify({ padding: "a".repeat(size * 1024) }))).status).toBe(401);
+    const malformed = await post("{", true);
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({ error: "bad request" });
+  });
+
   test("check_answers requests an avatar only for a missing named bot in this workspace", async () => {
     const h = await f.human(804), other = await f.human(805);
     const { client } = await f.bot(h);

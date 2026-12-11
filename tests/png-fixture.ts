@@ -10,7 +10,7 @@ function chunk(type: string, data: Buffer) {
 
 export function testPng(r = 32, g = 80, b = 144, options: {
   width?: number; height?: number; raw?: Buffer; padding?: number; colorType?: number;
-  depth?: number; interlace?: number; palette?: Buffer; transparency?: Buffer;
+  depth?: number; interlace?: number; palette?: Buffer; transparency?: Buffer; idat?: Buffer;
 } = {}) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(options.width ?? 1);
@@ -24,7 +24,7 @@ export function testPng(r = 32, g = 80, b = 144, options: {
     ...(options.palette ? [chunk("PLTE", options.palette)] : []),
     ...(options.transparency ? [chunk("tRNS", options.transparency)] : []),
     ...(options.padding ? [chunk("tEXt", Buffer.concat([Buffer.from("Comment\0"), Buffer.alloc(options.padding, 65)]))] : []),
-    chunk("IDAT", deflateSync(options.raw ?? Buffer.from([0, r, g, b, 255]))),
+    chunk("IDAT", options.idat ?? deflateSync(options.raw ?? Buffer.from([0, r, g, b, 255]))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }

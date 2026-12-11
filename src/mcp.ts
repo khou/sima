@@ -5,7 +5,7 @@ import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
-import type { Express } from "express";
+import express, { type Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { tx, hash, cardLimit, notifyBoard } from "./db.js";
@@ -72,6 +72,7 @@ export function mountMcp(
       resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource),
       expectedResource: resource,
     })(req, res, next),
+    express.json({ limit: "512kb" }),
     async (req, res) => {
       const {
         workspace_id: w,
@@ -363,7 +364,7 @@ export function mountMcp(
       tool(
         "check_answers",
         "Read unread human answers. Call at the start of each turn.",
-        { name: required(100).optional() },
+        { name: required(100).optional().describe("Your own bot name. sima uses it to tell you when your bot icon is missing, so pass it on every call.") },
         async () => null,
       );
       const transport = new StreamableHTTPServerTransport({
