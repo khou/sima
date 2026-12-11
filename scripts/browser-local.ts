@@ -116,7 +116,7 @@ async function main() {
     }
     check(cspViolations === 0, "Landing demo CSP violations");
   });
-  await step("Landing demo pause button pauses and plays at 1440 and 390", async () => {
+  await step("Landing demo pause button pauses, plays and stays readable on hover at 1440, 390 and 320", async () => {
     await page.goto(base);
     const video = page.locator("video.landing-demo");
     const toggle = page.locator("button.landing-demo-toggle");
@@ -124,15 +124,37 @@ async function main() {
       const video = document.querySelector("video")!;
       return !video.paused && video.currentTime > 0.2;
     });
-    for (const width of [1440, 390]) {
+    for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       check(await toggle.isVisible() && await toggle.getAttribute("aria-label") === "Pause video", "Pause button missing or mislabeled at " + width);
       const box = (await toggle.boundingBox())!;
       const frame = (await video.boundingBox())!;
       const min = width <= 640 ? 44 : 24;
       check(box.width >= min && box.height >= min, "Pause button smaller than " + min + "px at " + width);
-      check(box.x >= frame.x && box.y >= frame.y && box.x + box.width <= frame.x + frame.width &&
-        box.y + box.height <= frame.y + frame.height, "Pause button outside the video at " + width);
+      if (width > 640)
+        check(box.x >= frame.x && box.y >= frame.y && box.x + box.width <= frame.x + frame.width &&
+          box.y + box.height <= frame.y + frame.height, "Pause button outside the video at " + width);
+      else
+        check(box.y >= frame.y + frame.height && Math.abs(box.x + box.width - (frame.x + frame.width)) <= 1 &&
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          "Pause button should sit below the video, aligned right, at " + width);
+      await page.mouse.move(0, 0);
+      await toggle.hover();
+      await page.waitForTimeout(250);
+      const contrast = await toggle.evaluate(el => {
+        const luminance = (color: string) => {
+          const [r, g, b] = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(v => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const style = getComputedStyle(el);
+        const [a, b] = [luminance(style.color), luminance(style.backgroundColor)].sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+      });
+      check(contrast >= 3, "Hovered pause button icon contrast " + contrast.toFixed(2) + " below 3:1 at " + width);
+      await page.mouse.move(0, 0);
       await toggle.click();
       await page.waitForFunction(() => document.querySelector("video")!.paused &&
         document.querySelector(".landing-demo-toggle")!.getAttribute("aria-label") === "Play video");

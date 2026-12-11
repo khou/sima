@@ -83,7 +83,7 @@ test("landing demo does not cache a 500 when the video file goes missing", async
 
 test("landing demo has a hidden pause button that the page script reveals", async () => {
   const html = await (await f.req("/")).text();
-  const button = html.match(/<button\b[^>]*class="landing-demo-toggle"[^>]*>/)?.[0] ?? "";
+  const button = html.match(/<button\b[^>]*class="landing-demo-toggle primary"[^>]*>/)?.[0] ?? "";
   expect(button).toContain('type="button"');
   expect(button).toContain('aria-label="Pause video"');
   expect(button).toMatch(/\shidden\b/);

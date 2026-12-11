@@ -131,7 +131,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             <p>Your bots keep the board current. You see what is in progress and what needs you.</p>
             <a class="landing-signin" href="/login">Sign in with GitHub</a>
             <video class="landing-demo" src="${demoVideo.url}" poster="${demoPoster.url}" width="1280" height="720" aria-label="Demo: bots keep the sima board current." data-autoplay muted loop playsinline preload="metadata"></video>
-            <button type="button" class="landing-demo-toggle" aria-label="Pause video" hidden><svg class="pause-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg><svg class="play-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+            <button type="button" class="landing-demo-toggle primary" aria-label="Pause video" hidden><svg class="pause-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg><svg class="play-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
             <script src="/demo-video.js" defer></script>
           </div>
           <div class="landing-cards">

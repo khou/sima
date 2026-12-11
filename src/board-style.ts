@@ -110,7 +110,8 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   main.board-columns { grid-template-columns: repeat(4, max(260px, 85vw)); }
 }
 @media (max-width: 640px) {
-  .landing-demo-toggle { width: 44px; height: 44px; right: 8px; bottom: 8px; }
+  .landing-demo-toggle { position: static; display: grid; width: 44px; height: 44px; margin: 8px 0 0 auto; }
+  .landing-demo-toggle[hidden] { display: none; }
   body.board { padding-inline: 12px; }
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
