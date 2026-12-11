@@ -37,7 +37,8 @@ export function validJwks(value: unknown): value is { keys: unknown[] } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const keys = (value as { keys?: unknown }).keys;
   return Array.isArray(keys) && keys.length > 0 && keys.length <= 10 &&
-    !keys.some(key => key && typeof key === "object" && privateJwkMembers.some(member => Object.hasOwn(key, member)));
+    keys.every(key => key && typeof key === "object" && !Array.isArray(key) && typeof key.kty === "string" &&
+      !privateJwkMembers.some(member => Object.hasOwn(key, member)));
 }
 
 export function boundedFetchCache<T extends object>(valid: (value: T) => boolean, active: { count: number }) {

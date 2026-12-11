@@ -110,8 +110,8 @@ import express from "express";
 import { oauth } from "../src/oauth.js";
 import { fixture } from "./helpers.js";
 const f = fixture();
-test("metadata fetches are deduplicated and failures cached", async () => {
-  const provider = oauth(express(), f.pool, {
+function metadataProvider() {
+  return oauth(express(), f.pool, {
     PUBLIC_URL: "https://sima.example",
     DATABASE_URL: "",
     GITHUB_CLIENT_ID: "",
@@ -119,6 +119,9 @@ test("metadata fetches are deduplicated and failures cached", async () => {
     SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
     PORT: 8080,
   });
+}
+test("metadata fetches are deduplicated and failures cached", async () => {
+  const provider = metadataProvider();
   serve(JSON.stringify(doc));
   const clients = await Promise.all(
     Array.from({ length: 5 }, () => provider.clientsStore.getClient(id)),
@@ -133,11 +136,53 @@ test("metadata fetches are deduplicated and failures cached", async () => {
   expect(mocks.get).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  ["positive", true, 300_000],
+  ["negative", false, 60_000],
+] as const)("metadata cache respects the %s TTL", async (kind, good, ttl) => {
+  const provider = metadataProvider();
+  const id = "https://client.example/ttl-" + kind;
+  serve(JSON.stringify(good ? { ...doc, client_id: id } : {}));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    expect((await provider.clientsStore.getClient(id))?.client_id).toBe(good ? id : undefined);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    clock.mockReturnValue(now + ttl - 1_000);
+    expect((await provider.clientsStore.getClient(id))?.client_id).toBe(good ? id : undefined);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    clock.mockReturnValue(now + ttl + 1_000);
+    expect((await provider.clientsStore.getClient(id))?.client_id).toBe(good ? id : undefined);
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+  } finally { clock.mockRestore(); }
+});
+
+test.each([
+  ["normal clock", 301_000],
+  ["clock moves back during refresh", 299_000],
+] as const)("expired metadata is not served after a failed refresh (%s)", async (_name, refreshTime) => {
+  const provider = metadataProvider();
+  const id = "https://client.example/expired-" + refreshTime;
+  const clientDoc = { ...doc, client_id: id };
+  serve(JSON.stringify(clientDoc));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    expect(await provider.clientsStore.getClient(id)).toMatchObject(clientDoc);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    clock.mockReturnValue(now + 301_000);
+    serve("{}");
+    mocks.lookup.mockImplementationOnce(async () => {
+      clock.mockReturnValue(now + refreshTime);
+      return [{ address: "8.8.8.8", family: 4 }];
+    });
+    expect(await provider.clientsStore.getClient(id)).toBeUndefined();
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+  } finally { clock.mockRestore(); }
+});
+
 test("global metadata concurrency cap and client ID length", async () => {
-  const provider = oauth(express(), f.pool, {
-    PUBLIC_URL: "https://sima.example", DATABASE_URL: "",
-    GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "", SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"), PORT: 8080,
-  });
+  const provider = metadataProvider();
   let release!: (value: unknown) => void;
   const blocked = new Promise(resolve => { release = resolve; });
   mocks.lookup.mockReturnValue(blocked);
@@ -171,6 +216,7 @@ test.each([
   { token_endpoint_auth_method: "client_secret_basic" },
   { token_endpoint_auth_method: "private_key_jwt" },
   { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: [] } },
+  { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: ["not-a-jwk"] } },
   { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: Array(11).fill({ kty: "RSA" }) } },
   { token_endpoint_auth_method: "private_key_jwt", jwks: { keys: [{}] }, jwks_uri: "https://client.example/jwks" },
   { token_endpoint_auth_method: "private_key_jwt", jwks_uri: "http://client.example/jwks" },

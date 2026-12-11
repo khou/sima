@@ -112,6 +112,10 @@ test.each(["d", "p", "q", "dp", "dq", "qi", "oth", "k"])("rejects JWK member %s"
   expect(matches(key, "RS256")).toBe(false);
 });
 
+test.each([["not-a-jwk"], [null], [[]], [{}], [{ kty: 1 }]])("rejects malformed JWK %#", key => {
+  expect(validJwks({ keys: [jwk("EdDSA"), key] })).toBe(false);
+});
+
 test("bounded fetch cache applies both TTLs and the LRU limit", async () => {
   const { cache, fetch } = boundedFetchCache<{ ok: boolean }>(value => value.ok, { count: 0 });
   const good = (await fetch("good", async () => ({ ok: true })))!;
@@ -325,6 +329,11 @@ describe("review findings", () => {
     await rejected(await revoke(jwt(id)));
   });
 
+  test("inline JWKS with a malformed key is rejected", async () => {
+    const id = client("EdDSA", { jwks: { keys: ["not-a-jwk"] } });
+    await rejected(await revoke(jwt(id)));
+  });
+
   test("fetched JWKS with a private member is rejected", async () => {
     const uri = "https://keys.example/jwks";
     const id = client("EdDSA", { jwks: undefined, jwks_uri: uri });
@@ -332,12 +341,16 @@ describe("review findings", () => {
     await rejected(await revoke(jwt(id)));
   });
 
-  test("failed JWKS refetch retains good keys until their original expiry", async () => {
+  test.each([
+    ["failed", { status: 500 }, { keys: [jwk("EdDSA")] }],
+    ["malformed", { status: 200 }, { keys: ["not-a-jwk"] }],
+  ] as const)("%s JWKS refetch retains good keys until their original expiry", async (_name, reply, body) => {
     const uri = "https://keys.example/jwks";
     const id = client("EdDSA", { jwks: undefined, jwks_uri: uri });
     docs.set(uri, { keys: [jwk("EdDSA")] });
     expect((await revoke(jwt(id))).status).toBe(200);
-    replies.set(uri, { status: 500 });
+    docs.set(uri, body);
+    replies.set(uri, reply);
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
     try {
