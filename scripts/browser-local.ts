@@ -116,6 +116,62 @@ async function main() {
     }
     check(cspViolations === 0, "Landing demo CSP violations");
   });
+  await step("Landing demo pause button pauses and plays at 1440 and 390", async () => {
+    await page.goto(base);
+    const video = page.locator("video.landing-demo");
+    const toggle = page.locator("button.landing-demo-toggle");
+    await page.waitForFunction(() => {
+      const video = document.querySelector("video")!;
+      return !video.paused && video.currentTime > 0.2;
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      check(await toggle.isVisible() && await toggle.getAttribute("aria-label") === "Pause video", "Pause button missing or mislabeled at " + width);
+      const box = (await toggle.boundingBox())!;
+      const frame = (await video.boundingBox())!;
+      const min = width <= 640 ? 44 : 24;
+      check(box.width >= min && box.height >= min, "Pause button smaller than " + min + "px at " + width);
+      check(box.x >= frame.x && box.y >= frame.y && box.x + box.width <= frame.x + frame.width &&
+        box.y + box.height <= frame.y + frame.height, "Pause button outside the video at " + width);
+      await toggle.click();
+      await page.waitForFunction(() => document.querySelector("video")!.paused &&
+        document.querySelector(".landing-demo-toggle")!.getAttribute("aria-label") === "Play video");
+      const pausedAt = await video.evaluate((el: HTMLVideoElement) => el.currentTime);
+      await page.waitForTimeout(400);
+      check(await video.evaluate((el: HTMLVideoElement, t) => el.paused && el.currentTime === t, pausedAt), "Video kept playing after pause at " + width);
+      await toggle.click();
+      await page.waitForFunction(t => {
+        const video = document.querySelector("video")!;
+        return !video.paused && video.currentTime !== t;
+      }, pausedAt);
+      await page.waitForFunction(() => document.querySelector(".landing-demo-toggle")!.getAttribute("aria-label") === "Pause video");
+    }
+    await toggle.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    check(await toggle.evaluate(el => el === document.activeElement && el.matches(":focus-visible") &&
+      getComputedStyle(el).outlineStyle !== "none"), "Pause button focus not visible");
+    check(cspViolations === 0, "Pause button CSP violations");
+  });
+  await step("Landing demo shows Play when autoplay is blocked", async () => {
+    const context = await chrome!.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const blocked = await context.newPage();
+      await watchCsp(blocked);
+      // Headless Chrome ignores autoplay policy flags, so make play() reject and ignore the autoplay property.
+      await blocked.addInitScript(() => {
+        Object.defineProperty(HTMLMediaElement.prototype, "autoplay", { get: () => false, set: () => {} });
+        HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("blocked", "NotAllowedError"));
+      });
+      await blocked.goto(base);
+      const toggle = blocked.locator("button.landing-demo-toggle");
+      await blocked.waitForFunction(() => document.querySelector(".landing-demo-toggle")!.getAttribute("aria-label") === "Play video");
+      check(await toggle.isVisible() && await blocked.locator("video.landing-demo").evaluate((el: HTMLVideoElement) => el.paused), "Blocked autoplay should show Play");
+      check(cspViolations === 0, "Blocked autoplay CSP violations");
+    } finally {
+      await context.close();
+    }
+  });
   await step("Landing demo respects reduced motion", async () => {
     const context = await chrome!.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
     try {
@@ -126,6 +182,7 @@ async function main() {
       await reduced.waitForFunction(() => document.querySelector("video")!.readyState >= 1);
       check(await video.evaluate((el: HTMLVideoElement) => el.paused && el.currentTime === 0 && !el.autoplay &&
         el.controls && el.poster !== ""), "Reduced motion demo should stay on poster with controls");
+      check(await reduced.locator("button.landing-demo-toggle").isHidden(), "Pause button should be hidden under reduced motion");
       await reduced.emulateMedia({ reducedMotion: "no-preference" });
       await reduced.waitForFunction(() => document.querySelector("video")!.currentTime > 0.2);
       await reduced.emulateMedia({ reducedMotion: "reduce" });

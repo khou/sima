@@ -81,6 +81,21 @@ test("landing demo does not cache a 500 when the video file goes missing", async
   expect(restored.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 });
 
+test("landing demo has a hidden pause button that the page script reveals", async () => {
+  const html = await (await f.req("/")).text();
+  const button = html.match(/<button\b[^>]*class="landing-demo-toggle"[^>]*>/)?.[0] ?? "";
+  expect(button).toContain('type="button"');
+  expect(button).toContain('aria-label="Pause video"');
+  expect(button).toMatch(/\shidden\b/);
+  expect(html.indexOf(button)).toBeGreaterThan(html.indexOf("<video"));
+  expect(html).toContain('<script src="/demo-video.js" defer></script>');
+  const js = await f.req("/demo-video.js");
+  expect(js.status).toBe(200);
+  const script = await js.text();
+  for (const text of ['Pause video', 'Play video', 'toggle.hidden = !autoplay', 'video.play().catch(sync)'])
+    expect(script).toContain(text);
+});
+
 test("landing hero shows the demo video in place of the static board preview", async () => {
   const response = await f.req("/");
   expect(response.status).toBe(200);

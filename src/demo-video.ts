@@ -17,18 +17,30 @@ export const demoPoster = media("poster.jpg", "image/jpeg");
 
 const demoVideoJs = `(() => {
   const video = document.querySelector('video[data-autoplay]');
+  const toggle = document.querySelector('.landing-demo-toggle');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const sync = () => {
+    toggle.setAttribute('aria-label', video.paused ? 'Play video' : 'Pause video');
+  };
+  toggle.addEventListener('click', () => {
+    if (video.paused) video.play().catch(sync);
+    else video.pause();
+  });
+  video.addEventListener('play', sync);
+  video.addEventListener('pause', sync);
   const update = () => {
     const autoplay = !motion.matches;
     const wasAutoplay = video.autoplay;
     video.autoplay = autoplay;
     video.controls = !autoplay;
+    toggle.hidden = !autoplay;
     if (autoplay) {
-      video.play().catch(() => { video.controls = true; });
+      video.play().catch(sync);
     } else if (wasAutoplay) {
       video.pause();
       video.load();
     }
+    sync();
   };
   motion.addEventListener('change', update);
   update();
