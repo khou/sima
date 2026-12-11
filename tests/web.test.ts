@@ -113,11 +113,8 @@ test("board escapes subjects and sends security headers", async () => {
   const html = await response.text();
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(html).not.toContain("<script>alert(1)</script>");
-  expect(response.headers.get("content-security-policy")).toContain(
-    "default-src 'none'",
-  );
-  expect(response.headers.get("content-security-policy")).toContain(
-    "frame-ancestors 'none'",
+  expect(response.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   expect(response.headers.get("x-frame-options")).toBe("DENY");
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");

@@ -372,7 +372,7 @@ async function main() {
     const card = page.locator("article").filter({ hasText: "Chrome smoke test" });
     const before = await card.evaluate(el => getComputedStyle(el).borderLeftColor);
     await call("set_avatar", { name: "SIMA local e2e bot", image_base64: testPng().toString("base64") });
-    // The board's 15-second refresh reloads the external no-store stylesheet.
+    // The live board refresh reloads the external no-store stylesheet.
     await page.waitForFunction(() => {
       const image = document.querySelector<HTMLImageElement>(".card-footer .avatar-img");
       const connected = document.querySelector<HTMLImageElement>(".board-panel .avatar-img");
@@ -381,6 +381,18 @@ async function main() {
     check(await card.evaluate(el => getComputedStyle(el).borderLeftColor) === "rgb(32, 80, 144)", "Missing bot border color");
     check(before !== "rgb(32, 80, 144)", "Expected a changed border color");
     check(await page.locator(".board-panel .avatar-img").evaluate((img: HTMLImageElement) => img.naturalWidth > 0), "Connected bot image not loaded");
+    check(boardErrors === 0, "Signed-in board console or CSP errors");
+  });
+  await step("Chrome updates an existing avatar color without navigation", async () => {
+    const card = page.locator("article").filter({ hasText: "Chrome smoke test" });
+    check(await card.evaluate(el => getComputedStyle(el).borderLeftColor) === "rgb(32, 80, 144)", "Missing original bot border color");
+    await page.evaluate(() => { document.documentElement.dataset.liveMarker = "avatar-preserved"; });
+    await call("set_avatar", { name: "SIMA local e2e bot", image_base64: testPng(160, 48, 80).toString("base64") });
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("article")).some(card =>
+      card.querySelector("h3")?.textContent === "Chrome smoke test" &&
+      getComputedStyle(card).borderLeftColor === "rgb(160, 48, 80)"));
+    check(await page.evaluate(() => document.documentElement.dataset.liveMarker === "avatar-preserved" &&
+      performance.getEntriesByType("navigation").length === 1), "Navigation during avatar color update");
     check(boardErrors === 0, "Signed-in board console or CSP errors");
   });
   await step("Chrome rejects foreign-origin form submissions", async () => {

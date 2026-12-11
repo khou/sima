@@ -4,6 +4,7 @@ import pg from "pg";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app.js";
 import { call, database, fixture, question } from "./helpers.js";
+import { testPng } from "./png-fixture.js";
 
 const f = fixture();
 const changed = "event: changed\ndata: {}\n\n";
@@ -12,12 +13,12 @@ const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms
 test("board feed requires a session and CSP permits same-origin connections", async () => {
   expect((await f.req("/api/board/events")).status).toBe(401);
   expect((await f.req("/")).headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
   expect(f.events.subscriberCount).toBe(0);
 });
 
-test("board stream is scoped, reconnects and cleans up", async () => {
+test("board stream is scoped, includes avatar writes, reconnects and cleans up", async () => {
   const a = await f.human(901);
   const b = await f.human(902);
   const botA = await f.bot(a, "A");
@@ -50,6 +51,7 @@ test("board stream is scoped, reconnects and cleans up", async () => {
     await expect.poll(() => body).toContain(changed);
     body = "";
     await call(botB.client, "start_workstream", { subject: "Other workspace" });
+    expect((await call(botB.client, "set_avatar", { name: "B", image_base64: testPng().toString("base64") })).result).toEqual({ message: "Avatar saved" });
     await f.pool.query("SELECT pg_notify('sima_board', $1)", ["not-a-uuid"]);
     await wait(350);
     expect(body).not.toContain("changed");
@@ -57,6 +59,9 @@ test("board stream is scoped, reconnects and cleans up", async () => {
     await expect.poll(() => body).toContain(changed);
     expect(body).toBe(changed);
     expect(body).not.toContain("Private card subject");
+    body = "";
+    expect((await call(botA.client, "set_avatar", { name: "A", image_base64: testPng().toString("base64") })).result).toEqual({ message: "Avatar saved" });
+    await expect.poll(() => body).toBe(changed);
 
     const { rows: [listener] } = await f.pool.query(
       "SELECT pid FROM pg_stat_activity WHERE application_name='sima_board_listener' AND datname=current_database()",
@@ -151,12 +156,15 @@ test.each(["deleted", "expired", "valid"])("board stream rechecks a %s session",
   }
 }, 10000);
 
-test("board fallback reloads only when the event stream is down and input is not blocked", async () => {
+test("board refresh reloads avatar colors, queues resync and only reloads the page when the stream is down and input is not blocked", async () => {
   const h = await f.human(905);
   const html = await f.req("/", { headers: { cookie: h.cookie } });
   expect(await html.text()).toContain('<script src="/refresh.js"></script>');
-  const script = await f.req("/refresh.js");
-  expect(await script.text()).toContain("stream.readyState !== EventSource.OPEN && !blocked()");
+  const script = await (await f.req("/refresh.js")).text();
+  expect(script).toContain("stream.readyState !== EventSource.OPEN && !blocked()");
+  expect(script).toContain('link[href^="/avatar-colors.css"]');
+  expect(script).toContain("colors.href = '/avatar-colors.css?v=' + Date.now()");
+  expect(script).toContain("setInterval(signal, 300000)");
 });
 
 test("all board writes notify on commit, but rejected and read-only calls do not", async () => {

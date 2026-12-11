@@ -207,7 +207,11 @@ describe("workspace avatars", () => {
     await f.pool.query("UPDATE bot_avatars SET color='red}body{display:none' WHERE bot_name='Invalid color'");
     const css = await get("/avatar-colors.css");
     expect(css.headers.get("content-type")).toContain("text/css");
-    expect(await css.text()).toBe(".avatar-c-a03050{border-left-color:#a03050}");
+    const rules = await css.text();
+    expect(rules).toBe(".avatar-c-a03050{border-left-color:#a03050}");
+    const cacheBusted = await get("/avatar-colors.css?v=1");
+    expect(cacheBusted.status).toBe(200);
+    expect(await cacheBusted.text()).toBe(rules);
   });
 
   test("rejects bad base64, non-PNG, oversize and invalid dimensions", async () => {

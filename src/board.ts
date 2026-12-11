@@ -78,7 +78,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       "SELECT DISTINCT color FROM bot_avatars WHERE workspace_id=$1 ORDER BY color",
       [s.workspace_id],
     );
-    // Global no-store makes the stylesheet refresh with the board’s page reload.
+    // The live board requests this no-store stylesheet again with each refresh.
     res.type("css").send(rows.filter(r => avatarColor.test(r.color)).map(r =>
       ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + "}"
     ).join("\n"));
@@ -261,6 +261,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               location.reload();
               return;
             }
+            const colors = document.querySelector('link[href^="/avatar-colors.css"]');
+            if (colors) await new Promise(resolve => {
+              const done = () => {
+                clearTimeout(timeout);
+                colors.removeEventListener('load', done);
+                colors.removeEventListener('error', done);
+                resolve();
+              };
+              const timeout = setTimeout(done, 3000);
+              colors.addEventListener('load', done);
+              colors.addEventListener('error', done);
+              colors.href = '/avatar-colors.css?v=' + Date.now();
+            });
+            if (blocked()) {
+              pending = true;
+              return;
+            }
             document.querySelector('main.board-columns').replaceChildren(...columns.childNodes);
             document.querySelector('.board-panel').replaceChildren(...bots.childNodes);
           } catch {
@@ -283,7 +300,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         setInterval(() => {
           if (stream.readyState !== EventSource.OPEN && !blocked()) location.reload();
         }, 60000);
-        setInterval(() => { if (!blocked()) signal(); }, 300000);`,
+        setInterval(signal, 300000);`,
       ),
   );
   app.get("/style.css", (_req, res) =>
