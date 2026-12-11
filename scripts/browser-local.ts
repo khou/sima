@@ -44,6 +44,7 @@ const pool = new pg.Pool({ connectionString: database });
 const appServer = createServer();
 const mock = createServer();
 const foreign = createServer();
+let app: ReturnType<typeof createApp> | undefined;
 let chrome: Browser | undefined;
 let client: Client | undefined;
 let transport: StreamableHTTPClientTransport | undefined;
@@ -66,14 +67,15 @@ async function main() {
       callback.search = new URLSearchParams({ code: String(++nextCode), state }).toString();
       res.writeHead(302, { location: callback.href }).end();
     });
-    appServer.on("request", createApp(pool, {
+    app = createApp(pool, {
       DATABASE_URL: database, PUBLIC_URL: base, PORT: port,
       GITHUB_CLIENT_ID: "local-test", GITHUB_CLIENT_SECRET: "local-test",
       SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
     }, {
       url: (state) => mockBase + "/login/oauth/authorize?" + new URLSearchParams({ state }),
       user: async () => ({ id: Date.now(), login: "e2e-human" }),
-    }));
+    });
+    appServer.on("request", app);
     return { base, port };
   });
 
@@ -290,6 +292,25 @@ async function main() {
   const questionId = await step("ask", () => idCall("ask", {
     workstream_id: workstream, question: "Proceed?", options: ["Yes", "No"], context: "Browser decision",
   }));
+  await step("Live board updates without navigation", async () => {
+    await Promise.all([
+      page.waitForResponse(response => response.url() === base + "/api/board/events" && response.ok()),
+      page.goto(base),
+    ]);
+    await page.evaluate(() => {
+      document.documentElement.dataset.liveMarker = "preserved";
+      document.addEventListener("securitypolicyviolation", () => {
+        document.documentElement.dataset.cspViolation = "true";
+      });
+    });
+    const subject = "Live board " + randomUUID();
+    await idCall("start_workstream", { subject });
+    await page.getByRole("heading", { name: subject, exact: true }).waitFor({ timeout: 3000 });
+    check(await page.evaluate(() => document.documentElement.dataset.liveMarker === "preserved" &&
+      performance.getEntriesByType("navigation").length === 1 &&
+      !document.documentElement.dataset.cspViolation), "Navigation or CSP violation during live update");
+    check(boardErrors === 0, "Live board console errors");
+  });
   await step("Chrome answers question", async () => {
     await page.goto(base);
     check(await page.locator(".question").isVisible(), "Missing highlighted question");
@@ -361,6 +382,7 @@ try {
     await client?.close();
     await transport?.close();
   } finally {
+    await app?.boardEvents.close();
     await Promise.all([close(appServer), close(mock), close(foreign)]);
     await pool.end();
   }

@@ -18,12 +18,15 @@ export async function startServer(config: Config) {
       logFailure(err, 500, undefined, undefined, "cleanup"),
     );
   }, 3600000).unref();
-  const server = createApp(pool, config).listen(config.PORT, "0.0.0.0");
+  const app = createApp(pool, config);
+  const server = app.listen(config.PORT, "0.0.0.0");
   let stopping: Promise<void> | undefined;
   function shutdown() {
     return (stopping ??= (async () => {
       clearInterval(timer);
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      await app.boardEvents.close();
+      await closed;
       await pool.end();
     })());
   }

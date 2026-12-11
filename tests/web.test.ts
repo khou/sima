@@ -16,7 +16,7 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   ]) expect(html).toContain(content);
   expect(html).toContain('href="/login">Sign in with GitHub</a>');
   expect(response.headers.get("content-security-policy")).toBe(
-    "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   );
 });
 

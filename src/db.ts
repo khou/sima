@@ -5,6 +5,9 @@ export const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 export const token = () => randomBytes(32).toString("base64url");
 export type DB = pg.Pool | pg.PoolClient;
+export async function notifyBoard(db: DB, workspaceId: string) {
+  await db.query("SELECT pg_notify('sima_board', $1)", [workspaceId]);
+}
 export async function tx<T>(
   pool: pg.Pool,
   fn: (db: pg.PoolClient) => Promise<T>,

@@ -9,6 +9,7 @@ import type { Config } from "./config.js";
 import { github, loginRoutes } from "./web.js";
 import { oauth, tokenLogging } from "./oauth.js";
 import { mountMcp } from "./mcp.js";
+import { BoardEvents } from "./events.js";
 import { mountBoard } from "./board.js";
 export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
   const app = express();
@@ -20,7 +21,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
       res.set("Strict-Transport-Security", "max-age=31536000");
     res.set({
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "X-Frame-Options": "DENY",
       "Cache-Control": "no-store",
       "Referrer-Policy": "same-origin",
@@ -95,7 +96,8 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
   const provider = oauth(app, pool, config);
   app.all(["/consent", "/authorize"], (_req, res) => res.sendStatus(404));
   mountMcp(app, pool, provider, config.PUBLIC_URL);
-  mountBoard(app, pool, config);
+  const boardEvents = new BoardEvents(config.DATABASE_URL);
+  mountBoard(app, pool, config, boardEvents);
   app.use(
     (
       err: unknown,
@@ -121,5 +123,5 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config)) {
       if (!res.headersSent) res.status(500).json({ error: "internal error", request_id });
     },
   );
-  return app;
+  return Object.assign(app, { boardEvents });
 }

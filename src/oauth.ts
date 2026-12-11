@@ -17,7 +17,7 @@ import {
   mcpAuthRouter,
   createOAuthMetadata,
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
-import { hash, token, tx } from "./db.js";
+import { hash, token, tx, notifyBoard } from "./db.js";
 import { csrf, escape, session } from "./web.js";
 import { metadata, validRedirect } from "./cimd.js";
 import { consentPage } from "./consent-page.js";
@@ -370,6 +370,7 @@ export function oauth(app: Express, pool: pg.Pool, config: Config) {
             [s.workspace_id, client.client_id, name(client)],
           )
         ).rows[0];
+        await notifyBoard(db, s.workspace_id);
         await db.query(
           "INSERT INTO oauth_codes VALUES($1,$2,$3,$4,$5,$6,now()+interval '10 minutes')",
           [hash(code), s.workspace_id, bot.id, params.codeChallenge, params.redirectUri, params.resource ?? null],

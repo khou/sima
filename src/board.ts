@@ -3,7 +3,8 @@ import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
 import { setup, required } from "./mcp.js";
-import { tx } from "./db.js";
+import type { BoardEvents } from "./events.js";
+import { tx, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
 import { icons } from "./assets.js";
 
@@ -46,7 +47,7 @@ async function board(pool: pg.Pool, w: string) {
   ).rows;
   return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
-export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
+export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents) {
   for (const [name, bytes] of Object.entries({
     ...icons,
     "apple-touch-icon-precomposed.png": icons["apple-touch-icon.png"],
@@ -213,11 +214,50 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
             status.textContent = 'Setup text selected. Copy it manually.';
           }
         });
-        setInterval(()=>{
-          if(!document.querySelector('input:focus,button:focus-visible,.copy-button.copied') &&
-             !window.getSelection()?.toString() &&
-             !Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value))location.reload()
-        },15000)`,
+        const blocked = () => document.querySelector('input:focus,button:focus-visible,.copy-button.copied') ||
+          window.getSelection()?.toString() ||
+          Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value);
+        let pending = false;
+        let running = false;
+        const refresh = async () => {
+          if (!pending || running || blocked()) return;
+          pending = false;
+          running = true;
+          try {
+            const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const columns = doc.querySelector('main.board-columns');
+            const bots = doc.querySelector('.board-panel');
+            if (blocked()) {
+              pending = true;
+              return;
+            }
+            if (!response.ok || (response.redirected && new URL(response.url).pathname === '/login') || !columns || !bots) {
+              location.reload();
+              return;
+            }
+            document.querySelector('main.board-columns').replaceChildren(...columns.childNodes);
+            document.querySelector('.board-panel').replaceChildren(...bots.childNodes);
+          } catch {
+            pending = true;
+            return;
+          } finally {
+            running = false;
+          }
+          if (pending) void refresh();
+        };
+        const signal = () => {
+          pending = true;
+          void refresh();
+        };
+        const stream = new EventSource('/api/board/events');
+        stream.addEventListener('changed', signal);
+        // Refresh on initial connection and after EventSource reconnects.
+        stream.addEventListener('open', signal);
+        setInterval(refresh, 500);
+        setInterval(() => {
+          if (!blocked()) location.reload();
+        }, 60000);`,
       ),
   );
   app.get("/style.css", (_req, res) =>
@@ -424,6 +464,33 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
     res.locals.s = s;
     next();
   });
+  app.get("/api/board/events", (req, res) => {
+    if (res.destroyed) return;
+    res.set({
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    res.write("retry: 3000\n\n: connected\n\n");
+    let changed: NodeJS.Timeout | undefined;
+    const keepalive = setInterval(() => res.write(": keepalive\n\n"), 25000).unref();
+    const unsubscribe = events.subscribe(res.locals.s.workspace_id, () => {
+      if (changed) return;
+      changed = setTimeout(() => {
+        changed = undefined;
+        res.write("event: changed\ndata: {}\n\n");
+      }, 100).unref();
+    }, () => res.end());
+    const cleanup = () => {
+      clearTimeout(changed);
+      clearInterval(keepalive);
+      unsubscribe();
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+  });
   app.get("/api/board", async (_req, res) =>
     res.json({
       ...(await board(pool, res.locals.s.workspace_id)),
@@ -460,6 +527,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         "UPDATE cards SET status='progress',updated_at=now() WHERE workspace_id=$1 AND id=$2 AND status='input'",
         [w, q.card_id],
       );
+      await notifyBoard(db, w);
       return true;
     });
     finish(req, res, ok);
@@ -493,6 +561,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config) {
         "UPDATE cards SET status='done',done_at=now(),live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
         [w, req.params.id],
       );
+      await notifyBoard(db, w);
       return true;
     });
     finish(req, res, ok);

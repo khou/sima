@@ -26,6 +26,7 @@ export function fixture(publicUrl?: string) {
   const pool = new pg.Pool({ connectionString: database });
   let server: ReturnType<typeof createServer>;
   let base: string;
+  let app: ReturnType<typeof createApp>;
   const clients: Client[] = [];
   const gh = {
     url: (state: string) => "https://github.example/?state=" + state,
@@ -39,26 +40,25 @@ export function fixture(publicUrl?: string) {
       server.listen(0, "127.0.0.1", resolve),
     );
     base = "http://127.0.0.1:" + (server.address() as { port: number }).port;
-    server.on(
-      "request",
-      createApp(
-        pool,
-        {
-          DATABASE_URL: database,
-          PUBLIC_URL: publicUrl ?? base,
-          GITHUB_CLIENT_ID: "test",
-          GITHUB_CLIENT_SECRET: "test",
-          SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
-          PORT: 8080,
-        },
-        gh,
-      ),
+    app = createApp(
+      pool,
+      {
+        DATABASE_URL: database,
+        PUBLIC_URL: publicUrl ?? base,
+        GITHUB_CLIENT_ID: "test",
+        GITHUB_CLIENT_SECRET: "test",
+        SIMA_COOKIE_KEY: Buffer.from("Fixed public SIMA test fixture: 0123456789 ABCDE").toString("base64"),
+        PORT: 8080,
+      },
+      gh,
     );
+    server.on("request", app);
   });
   afterAll(async () => {
     try {
       await Promise.all(clients.map((c) => c.close()));
     } finally {
+      await app?.boardEvents.close();
       server?.closeAllConnections();
       server?.close();
       await pool.end();
@@ -240,6 +240,7 @@ export function fixture(publicUrl?: string) {
   }
   return {
     pool,
+    get events() { return app.boardEvents; },
     get base() {
       return base;
     },
