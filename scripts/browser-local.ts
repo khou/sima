@@ -984,6 +984,40 @@ async function main() {
     check(JSON.stringify(await after.json()) === JSON.stringify(board), "Board changed after rejected forms");
     await page.goto(base);
   });
+  await step("Failed answer shows the banner and matches main's draft behavior", async () => {
+    const cardA = await idCall("start_workstream", { subject: "Closed answer fixture" });
+    const cardB = await idCall("start_workstream", { subject: "Draft answer fixture" });
+    const questionA = await idCall("ask", {
+      workstream_id: cardA, question: "Proceed with card A?", options: ["Yes", "No"], context: "Stale answer fixture",
+    });
+    const questionB = await idCall("ask", {
+      workstream_id: cardB, question: "Proceed with card B?", options: ["Yes", "No"], context: "Draft answer fixture",
+    });
+    const answerPath = "/api/questions/" + questionA + "/answer";
+    const draft = page.locator('form[action="/api/questions/' + questionB + '/answer"]')
+      .getByRole("textbox", { name: "Your answer" });
+    await page.goto(base);
+    await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+    await draft.fill("draft in card B");
+    await call("set_status", { workstream_id: cardA, status: "progress" });
+    await page.waitForFunction(() => pending && !running);
+
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === base + answerPath && r.request().method() === "POST"),
+      page.locator('form[action="' + answerPath + '"]').getByRole("button", { name: "Yes" }).click(),
+    ]);
+    check(response.status() === 303 && response.request().isNavigationRequest(), "Expected a native POST redirect");
+    const banner = page.locator("#answer-banner");
+    await banner.waitFor({ state: "visible" });
+    await page.waitForLoadState("load");
+    check(page.url() === base + "/", "Expected the answer flag to be removed from the URL");
+    check(await banner.locator(".answer-banner-text").textContent() ===
+      "This question is closed. The bot moved on or asked a newer question.", "Wrong answer banner text");
+    // Main loses drafts on any answer submit because the native form POST navigates.
+    check(await draft.inputValue() === "", "Expected card B's draft to be empty after navigation");
+    await banner.getByRole("button", { name: "Dismiss" }).click();
+    check(await banner.isHidden(), "Expected the answer banner to be hidden after dismissal");
+  });
   await step("Chrome has no add-todo form and signs out", async () => {
     check(await page.getByPlaceholder("New to-do").count() === 0, "Unexpected new to-do input");
     check(await page.getByRole("button", { name: "Add", exact: true }).count() === 0, "Unexpected Add button");
@@ -993,7 +1027,8 @@ async function main() {
     check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on landing");
     check(await page.locator(".landing-card").first().evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing card missing backdrop filter");
     check(cspViolations === 0, "Glass landing CSP violations");
-    check(posts.length === 8 && posts.filter(p => p.status === 303).length === 5 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, five 303 and two 403 form responses");
+    // Submitting the stale answer form adds one POST with a 303 response.
+    check(posts.length === 9 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, six 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });
 

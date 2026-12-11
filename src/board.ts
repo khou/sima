@@ -332,11 +332,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         setInterval(updateStaleMarks, 30000);
         let pending = false;
         let running = false;
-        let answerRefresh = false;
         const refresh = async () => {
-          if (!pending || running || (!answerRefresh && blocked())) return;
-          const force = answerRefresh;
-          answerRefresh = false;
+          if (!pending || running || blocked()) return;
           pending = false;
           running = true;
           try {
@@ -345,7 +342,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const columns = doc.querySelector('main.board-columns');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (!force && blocked()) {
+            if (blocked()) {
               pending = true;
               return;
             }
@@ -373,7 +370,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.addEventListener('error', done);
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
-            if (!force && blocked()) {
+            if (blocked()) {
               pending = true;
               return;
             }
@@ -392,7 +389,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               column.scrollTop = scrollTops.get(label) || 0;
             });
           } catch {
-            answerRefresh ||= force;
             pending = true;
             return;
           } finally {
@@ -424,42 +420,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           url.searchParams.delete('answer');
           history.replaceState(history.state, '', url);
         }
-        document.addEventListener('submit', async event => {
-          const form = event.target;
-          if (!form.matches('form[action^="/api/questions/"][action$="/answer"]')) return;
-          event.preventDefault();
-          const submitter = event.submitter;
-          const body = new URLSearchParams(new FormData(form, submitter));
-          const response = await fetch(form.action, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {accept: 'application/json'},
-            body,
-          }).catch(() => null);
-          if (response?.ok) {
-            location.assign('/');
-          } else if (response?.status === 404 || response?.status === 409) {
-            const error = await response.json().catch(() => null);
-            const reason = error?.reason;
-            showAnswerBanner(Object.hasOwn(answerMessages, reason) ? reason : 'missing');
-            answerRefresh = true;
-            signal();
-          } else {
-            const fallback = document.createElement('form');
-            fallback.method = 'post';
-            fallback.action = form.action;
-            fallback.hidden = true;
-            for (const [name, value] of body) {
-              const input = document.createElement('input');
-              input.type = 'hidden';
-              input.name = name;
-              input.value = value;
-              fallback.append(input);
-            }
-            document.body.append(fallback);
-            fallback.submit();
-          }
-        });
         const stream = new EventSource('/api/board/events');
         stream.addEventListener('changed', signal);
         // Refresh on initial connection and after EventSource reconnects.
@@ -607,12 +567,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       await notifyBoard(db, w);
       return true;
     });
-    const boardFetch = req.is("application/x-www-form-urlencoded") && req.get("accept") === "application/json";
-    if (!ok && (browserForm || boardFetch)) {
+    if (!ok && browserForm) {
       const state = await questionState(w, req.params.id);
       const reason = state === "open" ? "missing" : state;
-      if (browserForm) res.redirect(303, "/?answer=" + reason);
-      else res.status(404).json({ error: "not found", reason });
+      res.redirect(303, "/?answer=" + reason);
       return;
     }
     finish(req, res, ok);

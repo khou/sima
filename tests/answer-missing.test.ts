@@ -67,15 +67,15 @@ test("non-browser GET falls through to the default 404 body", async () => {
   expect(await response.text()).toBe((await baseline.text()).replace(unknownPath, answerPath(open)));
 });
 
-test("failed answer POSTs report the reason only for browser navigation and board fetch", async () => {
+test("failed answer POSTs report the reason only for browser navigation", async () => {
   for (const [id, reason] of [
     [closed, "closed"], [answered, "answered"], [missing, "missing"], [foreign, "missing"],
   ]) {
     await expectRedirect(await postForm(id, htmlAccept), "/?answer=" + reason);
 
-    const boardFetch = await postForm(id, "application/json");
-    expect(boardFetch.status).toBe(404);
-    expect(await boardFetch.json()).toEqual({ error: "not found", reason });
+    const jsonForm = await postForm(id, "application/json");
+    expect(jsonForm.status).toBe(404);
+    expect(await jsonForm.json()).toEqual({ error: "not found" });
 
     const form = await f.form(h, answerPath(id), { answer: "yes" });
     const api = await f.api(h, "/questions/" + id + "/answer", { answer: "yes" });
