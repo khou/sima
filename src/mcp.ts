@@ -12,7 +12,7 @@ import { tx, hash, cardLimit } from "./db.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review): You wait on a reviewer other than the board owner. This can be an agent reviewer, such as a Reviewer bot, or a human teammate. For example, a teammate can review a PR that you opened. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -189,7 +189,7 @@ export function mountMcp(
       tool(
         "start_workstream",
         "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project.",
-        { subject, name: required(100).optional(), project: required(40).optional().describe("Optional short project name, so cards show their project.") },
+        { subject: subject.describe("Use ASD-STE100."), name: required(100).optional(), project: required(40).optional().describe("Optional short project name, so cards show their project.") },
         async (db, a) =>
           (
             await db.query(
@@ -209,7 +209,8 @@ export function mountMcp(
             .string()
             .refine((s) => !/[\r\n\0\u2028\u2029]/.test(s))
             .transform((s) => s.trim())
-            .pipe(z.string().min(1).max(280)),
+            .pipe(z.string().min(1).max(280))
+            .describe("Use ASD-STE100."),
         },
         async (db, a) =>
           (
@@ -275,7 +276,7 @@ export function mountMcp(
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]),
-          need: required(1000).optional(),
+          need: required(1000).optional().describe("Use ASD-STE100."),
         },
         async (db, a) => {
           if (a.status === "input") {
@@ -322,7 +323,7 @@ export function mountMcp(
         "Ask the board owner a question on a workstream. This moves the card to input (Needs your input). A human answer moves the card back to progress (In progress). Use set_status input with a need text when you only need the owner to act.",
         {
           workstream_id: id,
-          question: required(1000),
+          question: required(1000).describe("Use ASD-STE100."),
           options: z.array(required(200)).max(10),
           context: clean.pipe(z.string().max(2000)),
         },

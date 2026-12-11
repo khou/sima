@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { fixture, call, question } from "./helpers.js";
 const f = fixture();
 const helperRule = "Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.";
+const steRule = "Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 const rule = [
   "Keep your workstream cards current.",
   "Update a card only on a notable change.",
@@ -10,6 +11,7 @@ const rule = [
   "At the start of each turn, call check_answers.",
   "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on another reviewer.",
   helperRule,
+  steRule,
 ];
 
 test("all five tools change or read the expected board state", async () => {
@@ -219,6 +221,29 @@ test("discovery exposes five tools, instructions, setup prompt and schema", asyn
     uri: "sima://schema",
     text: expect.stringContaining("kind (workstream)"),
   });
+});
+
+test("STE rule reaches the rules, the setup text and the update tool description", async () => {
+  const h = await f.human(30),
+    { client: c } = await f.bot(h);
+  expect((await call(c, "check_answers")).rules).toContain(steRule);
+  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  expect(response.status).toBe(200);
+  const setup = (await response.text()).match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
+  expect(setup).toContain(steRule);
+  const { tools } = await c.listTools();
+  expect(tools.find((tool) => tool.name === "update")?.description).toContain(steRule);
+  const described = tools.flatMap((tool) =>
+    Object.entries(tool.inputSchema.properties ?? {})
+      .filter(([, schema]) => (schema as { description?: string }).description === "Use ASD-STE100.")
+      .map(([parameter]) => `${tool.name}.${parameter}`),
+  );
+  expect(described.sort()).toEqual([
+    "ask.question",
+    "set_status.need",
+    "start_workstream.subject",
+    "update.line",
+  ]);
 });
 
 test("replaces open questions, prevents status changes, and closes removed bot cards", async () => {
