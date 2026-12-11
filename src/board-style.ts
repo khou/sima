@@ -12,6 +12,9 @@ body.board > header { flex: none; }
   line-height: 1.08; font-weight: 700; letter-spacing: -.04em; text-wrap: balance; }
 .landing-hero p { max-width: 480px; margin: 0 auto 28px; color: var(--text-muted); font-size: calc(16px * var(--font-scale, 1)); }
 .landing-signin { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 24px; }
+.landing-demo { display: block; width: 100%; max-width: 820px; height: auto; aspect-ratio: 16 / 9;
+  margin: clamp(24px, 4vw, 44px) auto 0; border: 1px solid var(--border);
+  border-radius: var(--radius-column); box-shadow: var(--shadow); }
 .landing-preview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
   margin: clamp(24px, 4vw, 44px) 0 0; padding: 12px; text-align: left; background: var(--bg);
   border: 1px solid var(--border); border-radius: var(--radius-column); }

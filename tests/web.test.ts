@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { avatarClass } from "../src/board.js";
 import { expect, test } from "vitest";
 import { fixture, call, question, expectedCsp } from "./helpers.js";
@@ -19,6 +20,48 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   expect(response.headers.get("content-security-policy")).toBe(
     expectedCsp,
   );
+});
+
+test("landing demo uses versioned media, immutable caching and byte ranges", async () => {
+  const landing = await f.req("/");
+  const markup = (await landing.text()).match(/<video\b[^>]*>/)?.[0] ?? "";
+  for (const attribute of ["data-autoplay", "muted", "loop", "playsinline", 'width="1280"', 'height="720"', 'preload="metadata"', 'aria-label="Demo: bots keep the sima board current."'])
+    expect(markup).toContain(attribute);
+  expect(markup).not.toMatch(/\sautoplay\b|\scontrols\b/);
+  expect(landing.headers.get("content-security-policy")).toContain("media-src 'self'");
+
+  for (const [file, extension, type, attribute, length] of [
+    ["sima-demo.mp4", ".mp4", "video/mp4", "src", 1050670],
+    ["poster.jpg", ".jpg", "image/jpeg", "poster", 19495],
+  ] as const) {
+    const bytes = await readFile("assets/" + file);
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
+    const path = "/media/sima-demo-" + hash + extension;
+    expect(markup).toContain(attribute + '="' + path + '"');
+    const response = await f.req(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.get("content-length")).toBe(String(length));
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+    const head = await f.req(path, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBe(String(length));
+    expect(await head.text()).toBe("");
+    if (extension === ".mp4") {
+      const range = await f.req(path, { headers: { range: "bytes=0-99" } });
+      expect(range.status).toBe(206);
+      expect(range.headers.get("content-range")).toBe(`bytes 0-99/${length}`);
+      expect(range.headers.get("accept-ranges")).toBe("bytes");
+      expect(range.headers.get("content-length")).toBe("100");
+      expect(Buffer.from(await range.arrayBuffer())).toEqual(bytes.subarray(0, 100));
+      const invalid = await f.req(path, { headers: { range: `bytes=${length}-` } });
+      expect(invalid.status).toBe(416);
+      expect(invalid.headers.get("content-range")).toBe(`bytes */${length}`);
+    }
+  }
+  expect((await f.req("/media/unknown.mp4")).status).toBe(404);
+  expect((await f.req("/media/sima-demo.mp4")).status).toBe(404);
 });
 
 test("landing preview shows five distinct bots and four stages without interactive controls", async () => {

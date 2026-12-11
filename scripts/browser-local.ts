@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { createServer } from "node:http";
 import { randomUUID, createHash, randomBytes } from "node:crypto";
 import pg from "pg";
@@ -71,12 +71,15 @@ async function main() {
   page.setDefaultTimeout(10000);
   let boardErrors = 0;
   let cspViolations = 0;
-  await page.exposeFunction("recordCspViolation", () => { cspViolations++; });
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", () => {
-      (window as unknown as { recordCspViolation: () => void }).recordCspViolation();
+  const watchCsp = async (page: Page) => {
+    await page.exposeFunction("recordCspViolation", () => { cspViolations++; });
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", () => {
+        (window as unknown as { recordCspViolation: () => void }).recordCspViolation();
+      });
     });
-  });
+  };
+  await watchCsp(page);
   page.on("console", msg => {
     if (msg.type() === "error" && (page.url() === base + "/" || page.url().startsWith(base + "/authorize"))) boardErrors++;
   });
@@ -88,6 +91,52 @@ async function main() {
     if (response.request().method() === "POST") posts.push({
       path: new URL(response.url()).pathname, status: response.status(),
     });
+  });
+  await step("Landing demo plays and fits desktop and mobile", async () => {
+    const mediaResponse = page.waitForResponse(response => /\/media\/sima-demo-[a-f0-9]{8}\.mp4$/.test(response.url()));
+    const posterResponse = page.waitForResponse(response => /\/media\/sima-demo-[a-f0-9]{8}\.jpg$/.test(response.url()));
+    await page.goto(base);
+    const media = await mediaResponse, poster = await posterResponse;
+    check([200, 206].includes(media.status()) && media.headers()["content-type"] === "video/mp4", "Demo video failed to load");
+    check(poster.status() === 200 && poster.headers()["content-type"] === "image/jpeg", "Demo poster failed to load");
+    const video = page.locator("video.landing-demo");
+    check(await video.evaluate((el: HTMLVideoElement) => el.autoplay && el.muted && el.hasAttribute("muted") &&
+      el.loop && el.playsInline && !el.controls && el.poster !== "" && el.width === 1280 && el.height === 720), "Unexpected demo video attributes");
+    await page.waitForFunction(() => {
+      const video = document.querySelector("video")!;
+      return !video.paused && video.currentTime > 0.2;
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      check(await video.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth &&
+          Math.abs(rect.width / rect.height - 16 / 9) < 0.01;
+      }), "Demo video overflow or incorrect aspect ratio at " + width);
+    }
+    check(cspViolations === 0, "Landing demo CSP violations");
+  });
+  await step("Landing demo respects reduced motion", async () => {
+    const context = await chrome!.newContext({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    try {
+      const reduced = await context.newPage();
+      await watchCsp(reduced);
+      await reduced.goto(base);
+      const video = reduced.locator("video.landing-demo");
+      await reduced.waitForFunction(() => document.querySelector("video")!.readyState >= 1);
+      check(await video.evaluate((el: HTMLVideoElement) => el.paused && el.currentTime === 0 && !el.autoplay &&
+        el.controls && el.poster !== ""), "Reduced motion demo should stay on poster with controls");
+      await reduced.emulateMedia({ reducedMotion: "no-preference" });
+      await reduced.waitForFunction(() => document.querySelector("video")!.currentTime > 0.2);
+      await reduced.emulateMedia({ reducedMotion: "reduce" });
+      await reduced.waitForFunction(() => {
+        const video = document.querySelector("video")!;
+        return video.paused && video.currentTime === 0 && !video.autoplay && video.controls;
+      });
+      check(cspViolations === 0, "Reduced motion demo CSP violations");
+    } finally {
+      await context.close();
+    }
   });
   await step("Chrome GitHub sign-in", async () => {
     await page.goto(base);
@@ -119,7 +168,7 @@ async function main() {
     check(await page.locator("header img").count() === 0, "Unexpected header image");
     check(await page.locator("link[rel*=icon]").count() === 4, "Missing favicon links");
     const response = await page.request.get(base);
-    check(response.headers()["content-security-policy"] === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
+    check(response.headers()["content-security-policy"] === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
     await page.waitForLoadState("load");
     check(await page.evaluate(async () => {
       await document.fonts.ready;

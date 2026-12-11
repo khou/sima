@@ -11,6 +11,7 @@ import { boardCss } from "./board-style.js";
 import { boardThemeCss, boardThemeSettings, boardThemeVersion, readBoardTheme } from "./board-theme.js";
 import { icons } from "./assets.js";
 import { interFont, interFontUrl, interLicense } from "./font.js";
+import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
 import { STALE_AFTER_MS } from "./stale.js";
@@ -63,6 +64,7 @@ async function board(pool: pg.Pool, w: string) {
   return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number } = {}) {
+  mountDemoVideo(app);
   for (const [name, bytes] of Object.entries({
     ...icons,
     "apple-touch-icon-precomposed.png": icons["apple-touch-icon.png"],
@@ -128,6 +130,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             <h1>Run many bots at once. See them in one place.</h1>
             <p>Your bots keep the board current. You see what is in progress and what needs you.</p>
             <a class="landing-signin" href="/login">Sign in with GitHub</a>
+            <video class="landing-demo" src="${demoVideo.url}" poster="${demoPoster.url}" width="1280" height="720" aria-label="Demo: bots keep the sima board current." data-autoplay muted loop playsinline preload="metadata"></video>
+            <script src="/demo-video.js" defer></script>
             <section class="landing-preview" role="img" aria-label="Example board showing five bots working at once, with work in progress, in review / blocked, waiting for your input, and done.">
               <div class="preview-column column-progress">
                 <h2><span class="status-dot"></span>In progress</h2>

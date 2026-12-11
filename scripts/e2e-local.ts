@@ -132,7 +132,7 @@ async function main() {
   await step("Human GitHub sign-in", async () => {
     const response = await follow("/login");
     check(response.ok && cookies.has("session"), "Missing session");
-    check(response.headers.get("content-security-policy") === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
+    check(response.headers.get("content-security-policy") === "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", "Unexpected board CSP");
     await response.arrayBuffer();
     check((await board()).csrf_token, "Missing board CSRF");
   });
