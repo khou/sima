@@ -34,11 +34,15 @@ test("post_item creates one input card and one question per open key and owner",
     "Needs your input", 'class="bot-name">Marketing', 'class="card-project">Daily scan',
     'class="artifact-type">draft', '<h3>Use this draft?</h3>', "<strong>Draft</strong>",
     '<ul><li><a href="https://example.com/post"', 'href="https://example.org/info?filter[]=*"',
-    'name="note"', 'value="Okay"', 'value="Dismiss"',
+    'aria-label="Your answer"', 'aria-label="Request context"', 'value="Okay"', 'value="Dismiss"',
   ]) expect(input.includes(part), part).toBe(true);
-  expect(input.match(/<form /g)).toHaveLength(1);
-  expect(/Your answer|context-request/.test(input)).toBe(false);
-  expect((await f.api(h, "/cards/" + item_id + "/context-request")).status).toBe(404);
+  expect(input).not.toContain('name="note"');
+  expect((await f.api(h, "/cards/" + item_id + "/context-request")).status).toBe(200);
+  expect((await call(client, "get_decisions", { name })).context_requests).toEqual([
+    { workstream_id: item_id, subject: item.ask },
+  ]);
+  expect((await call(client, "add_context", { name, workstream_id: item_id, text: "More detail" })).context_requests).toEqual([]);
+  expect((await f.board(h)).cards[0]).toMatchObject({ context_text: "More detail", status: "input" });
   expect((await call(client, "post_item", { ...item, name: "Sales" })).result.item_id).not.toBe(item_id);
   const other = await f.bot(h, "Second");
   expect((await call(other.client, "post_item", item)).result.item_id).not.toBe(item_id);
@@ -53,8 +57,7 @@ test("Okay with a note travels from MCP to the board and back until acknowledged
   expect((await call(client, "ack_decision", ack)).error).toBe("not found");
   expect((await call(client, "get_decisions", { name })).result).toEqual([]);
   const path = "/questions/" + (await f.board(h)).cards[0].question_id + "/answer";
-  for (const body of [{ answer: "yes" }, { answer: "Okay\n\nforged" }, { answer: "Dismiss", note: "x".repeat(2001) }])
-    expect((await f.api(h, path, body)).status).toBe(400);
+  expect((await f.api(h, path, { answer: "Dismiss", note: "x".repeat(2001) })).status).toBe(400);
   const note = "Looks good.\n\nKeep the link.";
   expect((await f.form(h, "/api" + path, { answer: "Okay", note })).status).toBe(303);
   expect((await f.api(h, path, { answer: "Dismiss" })).status).toBe(404);
@@ -85,6 +88,21 @@ test("Okay with a note travels from MCP to the board and back until acknowledged
   expect((await call(client, "get_decisions", { name })).result).toEqual([]);
 });
 
+test("free text completes an item with a note only, even if it starts with a choice", async () => {
+  const h = await f.human(5);
+  const { client } = await f.bot(h);
+  const { item_id } = (await call(client, "post_item", item)).result;
+  const path = "/questions/" + (await f.board(h)).cards[0].question_id + "/answer";
+  const note = "Okay\n\nWait until Friday.";
+  expect((await f.api(h, path, { answer: note })).status).toBe(200);
+  expect((await f.board(h)).cards[0]).toMatchObject({ status: "done", done_at: expect.any(String), question_id: null });
+  const poll = await call(client, "get_decisions", { name });
+  expect(poll.unread_answers).toEqual([]);
+  expect(poll.result).toEqual([{ item_id, decision: null, note, decided_at: expect.any(String) }]);
+  expect((await call(client, "ack_decision", { name, item_id })).result).toEqual({ item_id });
+  expect((await call(client, "get_decisions", { name })).result).toEqual([]);
+});
+
 test("Dismiss without a note completes the card and frees its key for a revision", async () => {
   const h = await f.human(4);
   const { client } = await f.bot(h);
@@ -96,19 +114,6 @@ test("Dismiss without a note completes the card and frees its key for a revision
   expect((await call(client, "get_decisions", { name })).result).toEqual([
     { item_id, decision: "dismiss", note: null, decided_at: expect.any(String) },
   ]);
-});
-
-test("items neither consume workstream capacity nor require a free slot", async () => {
-  const h = await f.human(5);
-  const { client, id } = await f.bot(h);
-  await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT workspace_id,'thread','Work','progress','bot','bot' FROM bots CROSS JOIN generate_series(1,1999) WHERE id=$1",
-    [id],
-  );
-  expect((await call(client, "post_item", item)).result.item_id).toBeTruthy();
-  expect((await call(client, "start_workstream", { subject: "Last slot" })).result.id).toBeTruthy();
-  expect((await call(client, "start_workstream", { subject: "Overflow" })).error).toBe("card limit reached");
-  expect((await call(client, "post_item", { ...item, dedupe_key: "second" })).result.item_id).toBeTruthy();
 });
 
 test("a stale Okay cannot beat expiry even before polling or refreshing the board", async () => {
@@ -186,17 +191,20 @@ test.runIf(existsSync(chrome))("Enter in a note cannot approve an item, but keyb
     const page = await browser.newPage();
     const [key, value] = h.cookie.split("=");
     await page.context().addCookies([{ name: key, value, url: f.base }]);
-    for (const choice of ["Dismiss", "Okay"]) {
+    for (const choice of [null, "Dismiss", "Okay"]) {
       const { item_id } = (await call(client, "post_item", item)).result;
       await page.goto(f.base);
-      const note = page.getByRole("textbox", { name: "Optional note" });
-      await note.fill("Check the link");
-      await note.press("Enter");
-      expect(await note.count()).toBe(1);
-      await page.locator(".column-input").getByRole("button", { name: choice, exact: true }).press("Enter");
-      await page.locator(".column-done article").filter({ hasText: choice + " Check the link" }).waitFor();
+      const input = page.locator(".column-input");
+      if (choice) {
+        await input.getByRole("button", { name: choice, exact: true }).press("Enter");
+      } else {
+        const answer = input.getByRole("textbox", { name: "Your answer" });
+        await answer.fill("Okay");
+        await answer.press("Enter");
+      }
+      await input.locator("article").waitFor({ state: "detached" });
       expect((await call(client, "get_decisions", { name })).result).toContainEqual({
-        item_id, decision: choice.toLowerCase(), note: "Check the link", decided_at: expect.any(String),
+        item_id, decision: choice?.toLowerCase() ?? null, note: choice ? null : "Okay", decided_at: expect.any(String),
       });
     }
   } finally {

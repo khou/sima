@@ -206,7 +206,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                     (c) => {
                       const pendingContext = c.context_requested_at !== null;
                       const item = c.kind === "item";
-                      const canRequestContext = !item && c.bot_id !== null && !c.bot_removed;
+                      const canRequestContext = c.bot_id !== null && !c.bot_removed;
                       return (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
                       (c.project ? '<p class="card-project">' + e(c.project) +
                         (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
@@ -226,7 +226,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                       (c.question_id
                         ? form(
                             "/api/questions/" + c.question_id + "/answer",
-                            (item ? '<input type="submit" hidden disabled><input name="note" aria-label="Optional note" maxlength="2000" placeholder="Optional note">' : '') +
                             c.options
                               .map(
                                 (o: string) =>
@@ -238,10 +237,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                               )
                               .join(""),
                           ) +
-                          (item ? "" : form(
+                          form(
                             "/api/questions/" + c.question_id + "/answer",
-                            '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
-                          ))
+                            '<input type="hidden" name="freeText" value="1"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
+                          )
                         : "") +
                       (c.context_text !== null
                         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
@@ -533,7 +532,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const ok = await tx(pool, async (db) => {
       await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
       const r = await db.query(
-        "UPDATE cards SET context_requested_at=COALESCE(context_requested_at, now()) WHERE workspace_id=$1 AND id=$2 AND kind='thread' AND EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=cards.workspace_id AND b.id=cards.bot_id AND NOT b.removed)",
+        "UPDATE cards SET context_requested_at=COALESCE(context_requested_at, now()) WHERE workspace_id=$1 AND id=$2 AND kind IN ('thread','item') AND EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=cards.workspace_id AND b.id=cards.bot_id AND NOT b.removed)",
         [w, req.params.id],
       );
       if (!r.rowCount) return false;
@@ -581,9 +580,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       if (!card) return false;
       const item = card.kind === "item";
       let answer = a.data;
-      if (item) {
+      if (item && (req.body.freeText || (answer !== "Okay" && answer !== "Dismiss"))) {
+        answer = "Note\n\n" + answer;
+      } else if (item) {
         const note = clean.pipe(z.string().max(2000)).optional().safeParse(req.body.note);
-        if (!note.success || (answer !== "Okay" && answer !== "Dismiss")) return "invalid";
+        if (!note.success) return "invalid";
         if (note.data) answer += "\n\n" + note.data;
       }
       const result = await db.query(

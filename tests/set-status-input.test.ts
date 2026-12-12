@@ -95,19 +95,6 @@ test.each([[47, "progress", "Proceed?"], [48, "review", "a".repeat(1000)], [49, 
   },
 );
 
-test("input cannot reopen a done card at the card limit", async () => {
-  const h = await f.human(43), { client: c } = await f.bot(h);
-  const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
-  await call(c, "set_status", { workstream_id, status: "done" });
-  const w = (await f.board(h)).cards[0].workspace_id;
-  await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'thread','Work','progress','bot','bot' FROM generate_series(1,2000)",
-    [w],
-  );
-  expect((await call(c, "set_status", { workstream_id, status: "input", need: "Approve." })).error).toBe("card limit reached");
-  expect((await f.board(h)).cards.find((x: { id: string }) => x.id === workstream_id)).toMatchObject({ status: "done", question_id: null });
-});
-
 test("only the owning bot can change status or close the open question", async () => {
   const h = await f.human(44), { client: c } = await f.bot(h);
   const { client: other } = await f.bot(h, "Other bot");

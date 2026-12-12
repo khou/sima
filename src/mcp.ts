@@ -9,7 +9,7 @@ import express, { type Express } from "express";
 import { rateLimit } from "express-rate-limit";
 import type pg from "pg";
 import { z } from "zod";
-import { tx, hash, cardLimit, expireItems, notifyBoard } from "./db.js";
+import { tx, hash, expireItems, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 import { STALE_AFTER_MS } from "./stale.js";
@@ -139,7 +139,7 @@ export function mountMcp(
             {
               uri: "sima://schema",
               text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
-                "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. Okay, Dismiss or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
+                "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. An answer or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
             },
           ],
         }),
@@ -189,11 +189,6 @@ export function mountMcp(
                 ).rowCount
               )
                 return { error: "auth error", unread_answers: [], context_requests: [] };
-              if (
-                name === "start_workstream" &&
-                (await cardLimit(db, w))
-              )
-                return { error: "card limit reached", unread_answers: [], context_requests: [] };
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
@@ -223,7 +218,7 @@ export function mountMcp(
                 )
               ).rowCount;
               const context_requests = (await db.query(
-                `SELECT c.id AS workstream_id,c.subject FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND c.kind='thread' AND c.context_requested_at IS NOT NULL AND ${cardOwnerScope(3)} ORDER BY c.context_requested_at,c.id LIMIT 50`,
+                `SELECT c.id AS workstream_id,c.subject FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND c.kind IN ('thread','item') AND c.context_requested_at IS NOT NULL AND ${cardOwnerScope(3)} ORDER BY c.context_requested_at,c.id LIMIT 50`,
                 [w, b, callerName ?? null],
               )).rows;
               const staleCards = name === "check_answers" && callerName !== undefined ? (
@@ -308,16 +303,6 @@ export function mountMcp(
         options: string[];
         context: string;
       }) {
-        if (
-          (await cardLimit(db, w)) &&
-          (
-            await db.query(
-              "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
-              [w, b, a.workstream_id],
-            )
-          ).rowCount
-        )
-          return "card limit reached";
         const card = (
           await db.query(
             "UPDATE cards SET status='input',done_at=NULL,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
@@ -350,7 +335,7 @@ export function mountMcp(
       }
       tool(
         "set_status",
-        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Do not move a card on while the owner has not answered its question. Returns card limit reached if reopening a done card would exceed the open-card limit. For input, it returns the question. " + markdown,
+        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Do not move a card on while the owner has not answered its question. For input, it returns the question. " + markdown,
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]).describe(statusMeanings),
@@ -367,17 +352,6 @@ export function mountMcp(
             });
           }
           if (a.need !== undefined) return "need only with input";
-          if (
-            a.status !== "done" &&
-            (await cardLimit(db, w)) &&
-            (
-              await db.query(
-                "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND status='done'",
-                [w, b, a.workstream_id],
-              )
-            ).rowCount
-          )
-            return "card limit reached";
           const result = (
             await db.query(
               "UPDATE cards SET status=$4,done_at=CASE WHEN $4='done' THEN CASE WHEN status='done' THEN done_at ELSE now() END ELSE NULL END,updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id",
@@ -416,7 +390,7 @@ export function mountMcp(
       const timestamp = z.iso.datetime({ offset: true });
       tool(
         "post_item",
-        "Post a routine result for an Okay or Dismiss decision. Returns item_id. Reuse a dedupe_key to get the same open item. " + markdown,
+        "Post an artifact from a routine for a decision. Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Returns item_id. Reuse a dedupe_key to get the same open item. " + markdown,
         {
           name: required(100),
           routine: required(40),
@@ -456,7 +430,7 @@ export function mountMcp(
         AND q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NOT NULL AND q.answer<>'bot removed'`;
       tool(
         "get_decisions",
-        "Read your unacknowledged item decisions, optionally after an ISO timestamp. Each has item_id, decision (okay, dismiss or expired), note and decided_at.",
+        "Read your unacknowledged item decisions, optionally after an ISO timestamp. Each has item_id, decision (okay, dismiss, expired or null), note and decided_at. A free-text answer sets decision to null and puts the text in note. A context request on an item arrives in context_requests; call add_context with the item_id as workstream_id.",
         { name: required(100), since: timestamp.optional() },
         async (db, a) => {
           await expireItems(db, w);
@@ -468,7 +442,7 @@ export function mountMcp(
           );
           return rows.map(({ item_id, answer, decided_at }) => {
             const [decision, ...note] = answer.split("\n\n");
-            return { item_id, decision: decision.toLowerCase(), note: note.join("\n\n") || null, decided_at };
+            return { item_id, decision: decision === "Note" ? null : decision.toLowerCase(), note: note.join("\n\n") || null, decided_at };
           });
         },
       );
@@ -521,7 +495,7 @@ export function mountMcp(
         async (db, a) => {
           const card = (
             await db.query(
-              `UPDATE cards SET context_text=$4,context_added_at=now(),context_requested_at=NULL,${claimCardName} WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' RETURNING id`,
+              `UPDATE cards SET context_text=$4,context_added_at=now(),context_requested_at=NULL,${claimCardName} WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind IN ('thread','item') RETURNING id`,
               [w, b, a.workstream_id, a.text, a.name ?? null],
             )
           ).rows[0];

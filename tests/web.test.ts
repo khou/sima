@@ -282,7 +282,7 @@ test("board has four columns and hides stored legacy cards", async () => {
   expect(await f.board(h)).toEqual(before);
 });
 
-test("legacy open cards of removed bots stay stored but hidden and outside the card cap", async () => {
+test("legacy open cards of removed bots stay stored but hidden", async () => {
   const h = await f.human(42);
   const active = await f.bot(h, "Active");
   const removed = await f.bot(h, "Removed");
@@ -303,12 +303,6 @@ test("legacy open cards of removed bots stay stored but hidden and outside the c
   expect(html).not.toContain("Legacy progress");
   expect(html).not.toContain("Legacy review");
 
-  await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name) SELECT $1,'thread','Work','progress',$2,'bot','bot' FROM generate_series(1,1998)",
-    [w, active.id],
-  );
-  expect((await call(active.client, "start_workstream", { subject: "At limit" })).error).toBeUndefined();
-  expect((await call(active.client, "start_workstream", { subject: "Over limit" })).error).toBe("card limit reached");
   expect((await f.pool.query(
     "SELECT status FROM cards WHERE workspace_id=$1 AND id IN ($2,$3) ORDER BY status",
     [w, ...legacy.map(row => row.id)],

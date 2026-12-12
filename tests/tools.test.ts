@@ -230,7 +230,7 @@ test("discovery exposes eleven tools, instructions, setup prompt and schema", as
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );
   expect(tools.find((tool) => tool.name === "set_status")?.description).toContain(
-    'Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question. Returns card limit reached if reopening a done card would exceed the open-card limit.',
+    'Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question.',
   );
   const theme = tools.find(tool => tool.name === "set_board_theme");
   expect(theme?.inputSchema.required).toEqual(["name"]);
@@ -393,25 +393,12 @@ test("replaces open questions, prevents status changes, and closes removed bot c
   });
 });
 
-test("card cap and all pending answers", async () => {
+test("recent Done cards and all pending answers", async () => {
   const h = await f.human(26),
     b = await f.bot(h),
     c = b.client;
   const id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
   const w = (await f.board(h)).cards[0].workspace_id;
-  await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'todo','Task','todo','human','human' FROM generate_series(1,1999)",
-    [w],
-  );
-  expect((await f.board(h)).cards).toHaveLength(1);
-  expect((await call(c, "start_workstream", { subject: "Visible" })).error).toBeUndefined();
-  await f.pool.query(
-    "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'thread','Work','progress','bot','bot' FROM generate_series(1,1998)",
-    [w],
-  );
-  expect((await call(c, "start_workstream", { subject: "Overflow" })).error).toBe(
-    "card limit reached",
-  );
   await f.pool.query(
     "INSERT INTO cards(workspace_id,kind,subject,status,creator_kind,creator_name) SELECT $1,'thread','Done','done','human','human' FROM generate_series(1,101)",
     [w],

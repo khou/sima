@@ -82,8 +82,6 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .board article form:has(input:not([type=hidden])) { flex-wrap: nowrap; }
 .artifact-type { display: inline-block; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
-.board article form:has(input[name=note]) { flex-wrap: wrap; }
-.board article input[name=note] { flex-basis: 100%; }
 .board article input { flex: 1; width: 0; font-size: calc(13px * var(--font-scale, 1)); padding: 8px; }
 .board article button { max-width: 100%; overflow-wrap: anywhere; font-size: calc(13px * var(--font-scale, 1)); }
 .board article form:has(input:not([type=hidden])) button { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }

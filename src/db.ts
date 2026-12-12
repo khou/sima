@@ -48,18 +48,6 @@ export async function migrate(pool: pg.Pool) {
     }
   });
 }
-export async function cardLimit(db: DB, w: string) {
-  return (
-    Number(
-      (
-        await db.query(
-          "SELECT count(*) FROM cards c WHERE c.workspace_id=$1 AND c.kind<>'item' AND c.status IN ('progress','input','review') AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=c.workspace_id AND b.id=c.bot_id AND b.removed)",
-          [w],
-        )
-      ).rows[0].count,
-    ) >= 2000
-  );
-}
 export async function expireItems(db: DB, workspaceId?: string) {
   const { rows } = await db.query(
     `WITH expired AS (
