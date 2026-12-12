@@ -423,7 +423,7 @@ export function mountMcp(
           ask: subject.refine(value => !/[\r\n\u2028\u2029]/.test(value)),
           artifact: required(2000),
           artifact_type: required(40).optional(),
-          links: z.array(required(2000).pipe(z.url()).refine(url => /^https?:\/\/[^\s]+$/i.test(url))).max(10).optional(),
+          links: z.array(required(2000).pipe(z.url()).refine(url => /^https?:\/\/[^\s]+$/i.test(url) && !/&(?:#|[a-z][a-z0-9]*;)/i.test(url))).max(10).optional(),
           expires_at: timestamp.optional(),
           dedupe_key: required(200).optional(),
         },

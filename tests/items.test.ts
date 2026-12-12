@@ -154,7 +154,7 @@ test("post_item rejects oversized fields, multiline asks, unsafe links and inval
   const { client } = await f.bot(h);
   for (const invalid of [
     { name: " " }, { routine: "x".repeat(41) }, { ask: "one\ntwo" }, { artifact: "x".repeat(2001) },
-    { links: ["javascript:alert(1)"] }, { links: ["no"] }, { expires_at: "tomorrow" },
+    { links: ["javascript:alert(1)"] }, { links: ["no"] }, { links: ["https://example.org/p?a=1&#s"] }, { links: ["https://example.org/p?x&copy;"] }, { expires_at: "tomorrow" },
   ]) {
     const response = await client.callTool({ name: "post_item", arguments: { ...item, ...invalid } });
     expect(response.isError).toBe(true);

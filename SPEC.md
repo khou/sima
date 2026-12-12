@@ -199,7 +199,7 @@ The human writes answers to questions on the board.
 - One server with the API, the board and the remote MCP endpoint.
 - GitHub sign-in, and one workspace per person.
 - OAuth for bots, and the list of Connected apps with a remove button.
-- The eight MCP tools, the rules, and answers in tool responses.
+- The MCP tools, the rules, and answers in tool responses.
 - The four columns.
 
 ## Storage
