@@ -185,3 +185,14 @@ test("list_stale_cards leaves unread answers untouched for check_answers", async
   expect((await call(client, "check_answers", { name: "Chief" })).unread_answers)
     .toMatchObject([{ question_id: q, answer: "yes" }]);
 });
+
+test("list_stale_cards skips cards of removed bots", async () => {
+  const h = await f.human(927);
+  const reader = await f.bot(h, "Chief");
+  const gone = await f.bot(h, "Gone connection");
+  const card = await age(await start(gone.client, "Old work", "Gone"), "45 minutes");
+  expect((await listStale(reader.client)).stale_cards).toHaveLength(1);
+  await f.pool.query("UPDATE bots SET removed=true WHERE id=(SELECT bot_id FROM cards WHERE id=$1)", [card.workstream_id]);
+  expect(await f.pool.query("SELECT status FROM cards WHERE id=$1", [card.workstream_id]).then(r => r.rows[0].status)).toBe("progress");
+  expect(await listStale(reader.client)).toEqual({ stale_cards: [] });
+});

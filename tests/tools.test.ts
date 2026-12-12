@@ -204,7 +204,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes eleven tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes the tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });

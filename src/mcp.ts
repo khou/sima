@@ -492,7 +492,7 @@ export function mountMcp(
         async (db) => (await db.query(
           `SELECT c.id AS workstream_id,c.subject,COALESCE(c.bot_name,b.name) AS bot_name,c.status,c.updated_at AS last_update_at
            FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
-           WHERE c.workspace_id=$1 AND c.status='progress' AND c.updated_at<=now()-$2*interval '1 millisecond'
+           WHERE c.workspace_id=$1 AND NOT b.removed AND c.status='progress' AND c.updated_at<=now()-$2*interval '1 millisecond'
            ORDER BY c.updated_at,c.id`,
           [w, STALE_AFTER_MS],
         )).rows,
