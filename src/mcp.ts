@@ -162,19 +162,21 @@ export function mountMcp(
           args: z.output<z.ZodObject<S>>,
         ) => Promise<unknown>,
       ) {
+        const readOnly = name === "list_stale_cards";
+        const lock = readOnly ? "" : " FOR UPDATE";
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
-          { description: name === "set_avatar" ? description : description + " " + (name === "start_workstream" || name === "update" || name === "add_context" ? rules : rulesWithoutName), inputSchema: input },
+          { description: name === "set_avatar" ? description : description + " " + (name === "start_workstream" || name === "update" || name === "add_context" ? rules : rulesWithoutName), inputSchema: input, ...(readOnly ? { annotations: { readOnlyHint: true } } : {}) },
           async (args) => {
             const result = await tx(pool, async (db) => {
               await db.query(
-                "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
+                "SELECT id FROM workspaces WHERE id=$1" + lock,
                 [w],
               );
               if (
                 !(
                   await db.query(
-                    "SELECT id FROM bots WHERE workspace_id=$1 AND id=$2 AND NOT removed FOR UPDATE",
+                    "SELECT id FROM bots WHERE workspace_id=$1 AND id=$2 AND NOT removed" + lock,
                     [w, b],
                   )
                 ).rowCount
@@ -192,6 +194,7 @@ export function mountMcp(
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
+              if (readOnly) return { stale_cards: data };
               if (!["check_answers", "get_decisions", "ack_decision"].includes(name)) await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
@@ -253,7 +256,7 @@ export function mountMcp(
             });
             return {
               content: [
-                { type: "text", text: JSON.stringify({ ...result, rules }) },
+                { type: "text", text: JSON.stringify(readOnly ? result : { ...result, rules }) },
               ],
               isError: "error" in result,
             };
@@ -481,6 +484,18 @@ export function mountMcp(
           }
           return { message: "Avatar saved" };
         },
+      );
+      tool(
+        "list_stale_cards",
+        "List every stale card from all bots in this workspace so any bot can see where work stopped. This read-only tool does not mark answers as read.",
+        { name: required(100).optional() },
+        async (db) => (await db.query(
+          `SELECT c.id AS workstream_id,c.subject,COALESCE(c.bot_name,b.name) AS bot_name,c.status,c.updated_at AS last_update_at
+           FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
+           WHERE c.workspace_id=$1 AND c.status='progress' AND c.updated_at<=now()-$2*interval '1 millisecond'
+           ORDER BY c.updated_at,c.id`,
+          [w, STALE_AFTER_MS],
+        )).rows,
       );
       tool(
         "check_answers",

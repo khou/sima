@@ -219,6 +219,7 @@ test("discovery exposes eleven tools, instructions, setup prompt and schema", as
     "ask",
     "check_answers",
     "get_decisions",
+    "list_stale_cards",
     "post_item",
     "set_avatar",
     "set_board_theme",

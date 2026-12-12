@@ -135,3 +135,53 @@ test("named stale cards are isolated by owner, connection and workspace", async 
     expect(data).not.toHaveProperty("stale_hint");
   }
 });
+
+async function listStale(client: BotClient, name?: string) {
+  const response = await client.callTool({
+    name: "list_stale_cards",
+    ...(name ? { arguments: { name } } : {}),
+  });
+  expect(response.isError).toBeFalsy();
+  return JSON.parse((response.content as { text: string }[])[0].text);
+}
+
+test("list_stale_cards shows all workspace owners with or without a caller name", async () => {
+  const h = await f.human(924);
+  const { client } = await f.bot(h, "Shared connection");
+  const other = await f.bot(h, "Chief");
+  const foreign = await f.bot(await f.human(925), "Chief");
+  expect(await listStale(other.client)).toEqual({ stale_cards: [] });
+
+  const sales = await age(await start(client, "Sales work", "Sales"), "45 minutes");
+  const legacy = await age(await start(client, "Legacy work"), "30 minutes");
+  const own = await age(await start(other.client, "Other work", "Ops"), "35 minutes");
+  await start(client, "Fresh", "Sales");
+  const review = await start(client, "Waiting", "Sales");
+  await call(client, "set_status", { workstream_id: review, status: "review" });
+  await age(review, "60 minutes");
+
+  const expected = {
+    stale_cards: [
+      { ...sales, bot_name: "Sales", status: "progress" },
+      { ...own, bot_name: "Ops", status: "progress" },
+      { ...legacy, bot_name: "Shared connection", status: "progress" },
+    ],
+  };
+  expect(await listStale(other.client, "Chief")).toEqual(expected);
+  expect(await listStale(other.client)).toEqual(expected);
+  expect(await listStale(foreign.client)).toEqual({ stale_cards: [] });
+});
+
+test("list_stale_cards leaves unread answers untouched for check_answers", async () => {
+  const h = await f.human(926);
+  const { client } = await f.bot(h, "Chief");
+  const id = await start(client, "Decision", "Chief");
+  const q = (await call(client, "ask", question(id))).result.id;
+  expect((await f.api(h, "/questions/" + q + "/answer", { answer: "yes" })).status).toBe(200);
+
+  expect(await listStale(client, "Chief")).toEqual({ stale_cards: [] });
+  expect((await f.pool.query("SELECT sent_call,delivered_at FROM questions WHERE id=$1", [q])).rows)
+    .toEqual([{ sent_call: null, delivered_at: null }]);
+  expect((await call(client, "check_answers", { name: "Chief" })).unread_answers)
+    .toMatchObject([{ question_id: q, answer: "yes" }]);
+});
