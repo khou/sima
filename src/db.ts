@@ -53,14 +53,30 @@ export async function cardLimit(db: DB, w: string) {
     Number(
       (
         await db.query(
-          "SELECT count(*) FROM cards c WHERE c.workspace_id=$1 AND c.status IN ('progress','input','review') AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=c.workspace_id AND b.id=c.bot_id AND b.removed)",
+          "SELECT count(*) FROM cards c WHERE c.workspace_id=$1 AND c.kind<>'item' AND c.status IN ('progress','input','review') AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=c.workspace_id AND b.id=c.bot_id AND b.removed)",
           [w],
         )
       ).rows[0].count,
     ) >= 2000
   );
 }
+export async function expireItems(db: DB, workspaceId?: string) {
+  const { rows } = await db.query(
+    `WITH expired AS (
+       UPDATE questions q SET answer='expired',answered_at=statement_timestamp()
+       FROM cards c WHERE c.workspace_id=q.workspace_id AND c.id=q.card_id
+         AND ($1::uuid IS NULL OR c.workspace_id=$1) AND c.kind='item' AND c.status='input'
+         AND c.expires_at<=statement_timestamp() AND q.answered_at IS NULL
+       RETURNING q.card_id, q.answered_at
+     )
+     UPDATE cards c SET status='done',done_at=e.answered_at,updated_at=e.answered_at
+     FROM expired e WHERE c.id=e.card_id RETURNING c.workspace_id`,
+    [workspaceId ?? null],
+  );
+  for (const w of new Set(rows.map(c => c.workspace_id))) await notifyBoard(db, w);
+}
 export async function cleanup(pool: pg.Pool) {
+  await expireItems(pool);
   for (const sql of [
     "DELETE FROM web_sessions WHERE expires_at<=now()",
     "DELETE FROM consents WHERE expires_at<=now()",
@@ -73,7 +89,7 @@ export async function cleanup(pool: pg.Pool) {
   await tx(pool, async (db) => {
     const expired = (
       await db.query(
-        "SELECT id,workspace_id FROM cards WHERE status='done' AND kind='thread' AND done_at < now() - interval '7 days' FOR UPDATE LIMIT 500",
+        "SELECT id,workspace_id FROM cards WHERE status='done' AND kind IN ('thread','item') AND done_at < now() - interval '7 days' FOR UPDATE LIMIT 500",
       )
     ).rows;
     if (!expired.length) return;

@@ -204,7 +204,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes eight tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes eleven tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -214,9 +214,12 @@ test("discovery exposes eight tools, instructions, setup prompt and schema", asy
   expect((await call(c, "check_answers")).rules).toContain(helperRule);
   const { tools } = await c.listTools();
   expect(tools.map((x) => x.name).sort()).toEqual([
+    "ack_decision",
     "add_context",
     "ask",
     "check_answers",
+    "get_decisions",
+    "post_item",
     "set_avatar",
     "set_board_theme",
     "set_status",

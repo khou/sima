@@ -2,9 +2,9 @@ import type { Express } from "express";
 import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
-import { setup, required } from "./mcp.js";
+import { setup, clean, required } from "./mcp.js";
 import type { BoardEvents } from "./events.js";
-import { tx, notifyBoard } from "./db.js";
+import { tx, expireItems, notifyBoard } from "./db.js";
 import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { renderMarkdown } from "./markdown.js";
@@ -51,9 +51,10 @@ function botBadge(name: string | null, hash?: string | null): string {
 const contextIcon = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".5"/></svg>';
 
 async function board(pool: pg.Pool, w: string) {
+  await expireItems(pool, w);
   const cards = (
     await pool.query(
-      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,q.id AS question_id,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NULL WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
+      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,CASE WHEN q.answered_at IS NULL THEN q.id END AS question_id,q.answer,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND (q.answered_at IS NULL OR c.kind='item') WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
       [w],
     )
   ).rows;
@@ -63,7 +64,7 @@ async function board(pool: pg.Pool, w: string) {
       [w],
     )
   ).rows;
-  return { cards: cards.map(c => ({ ...c, kind: "workstream" })), bots };
+  return { cards: cards.map(c => ({ ...c, kind: c.kind === "item" ? "item" : "workstream" })), bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number; limits: Limits }) {
   mountDemoVideo(app);
@@ -204,9 +205,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                 (stageCards.length ? stageCards.map(
                     (c) => {
                       const pendingContext = c.context_requested_at !== null;
-                      const canRequestContext = c.bot_id !== null && !c.bot_removed;
+                      const item = c.kind === "item";
+                      const canRequestContext = !item && c.bot_id !== null && !c.bot_removed;
                       return (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
-                      (c.project ? '<p class="card-project">' + e(c.project) + "</p>" : "") +
+                      (c.project ? '<p class="card-project">' + e(c.project) +
+                        (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
                       '<div class="card-heading"><h3>' +
                       e(c.subject) +
                       "</h3>" +
@@ -217,14 +220,13 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                       '</div>' +
                       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
                       (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
+                      (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
+                      (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
+                      (item && c.answer && !c.live_line ? '<div class="live-line">' + e(c.answer) + '</div>' : '') +
                       (c.question_id
-                        ? '<div class="question">' +
-                          renderMarkdown(c.question) +
-                          '</div><div class="question-context">' +
-                          renderMarkdown(c.context ?? "") +
-                          "</div>" +
-                          form(
+                        ? form(
                             "/api/questions/" + c.question_id + "/answer",
+                            (item ? '<input type="submit" hidden disabled><input name="note" aria-label="Optional note" maxlength="2000" placeholder="Optional note">' : '') +
                             c.options
                               .map(
                                 (o: string) =>
@@ -236,10 +238,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                               )
                               .join(""),
                           ) +
-                          form(
+                          (item ? "" : form(
                             "/api/questions/" + c.question_id + "/answer",
                             '<input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
-                          )
+                          ))
                         : "") +
                       (c.context_text !== null
                         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
@@ -541,11 +543,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     finish(req, res, ok);
   });
   const questionState = async (workspaceId: string, id: string) => {
-    const q = (await pool.query<{ answer: string | null; answered_at: Date | null }>(
-      "SELECT answer,answered_at FROM questions WHERE workspace_id=$1 AND id=$2",
+    const q = (await pool.query<{ answer: string | null; answered_at: Date | null; expired: boolean }>(
+      "SELECT q.answer,q.answered_at,c.kind='item' AND (q.answer='expired' OR (q.answered_at IS NULL AND c.expires_at<=now())) AS expired FROM questions q JOIN cards c ON c.id=q.card_id WHERE q.workspace_id=$1 AND q.id=$2",
       [workspaceId, id],
     )).rows[0];
     if (!q) return "missing";
+    if (q.expired) return "closed";
     if (q.answered_at === null) return "open";
     return q.answer === "answered in chat" || q.answer === "bot removed" ? "closed" : "answered";
   };
@@ -571,20 +574,36 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const w = res.locals.s.workspace_id;
     const ok = await tx(pool, async (db) => {
       await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
-      const q = (
-        await db.query(
-          "UPDATE questions SET answer=$3,answered_at=now() WHERE workspace_id=$1 AND id=$2 AND answered_at IS NULL RETURNING card_id",
-          [w, req.params.id, a.data],
-        )
-      ).rows[0];
-      if (!q) return false;
+      const card = (await db.query(
+        "SELECT c.id,c.kind FROM questions q JOIN cards c ON c.id=q.card_id WHERE q.workspace_id=$1 AND q.id=$2 AND q.answered_at IS NULL FOR UPDATE OF q",
+        [w, req.params.id],
+      )).rows[0];
+      if (!card) return false;
+      const item = card.kind === "item";
+      let answer = a.data;
+      if (item) {
+        const note = clean.pipe(z.string().max(2000)).optional().safeParse(req.body.note);
+        if (!note.success || (answer !== "Okay" && answer !== "Dismiss")) return "invalid";
+        if (note.data) answer += "\n\n" + note.data;
+      }
+      const result = await db.query(
+        `UPDATE questions q SET answer=$3,answered_at=statement_timestamp()
+         FROM cards c WHERE q.workspace_id=$1 AND q.id=$2 AND q.card_id=c.id
+         AND (c.expires_at IS NULL OR c.expires_at>statement_timestamp())`,
+        [w, req.params.id, answer],
+      );
+      if (!result.rowCount) return false;
       await db.query(
-        "UPDATE cards SET status='progress',updated_at=now() WHERE workspace_id=$1 AND id=$2 AND status='input'",
-        [w, q.card_id],
+        "UPDATE cards SET status=$3,done_at=CASE WHEN $3='done' THEN statement_timestamp() END,updated_at=statement_timestamp() WHERE workspace_id=$1 AND id=$2 AND status='input'",
+        [w, card.id, item ? "done" : "progress"],
       );
       await notifyBoard(db, w);
       return true;
     });
+    if (ok === "invalid") {
+      res.sendStatus(400);
+      return;
+    }
     if (!ok && browserForm) {
       const state = await questionState(w, req.params.id);
       const reason = state === "open" ? "missing" : state;

@@ -9,7 +9,7 @@ import express, { type Express } from "express";
 import { rateLimit } from "express-rate-limit";
 import type pg from "pg";
 import { z } from "zod";
-import { tx, hash, cardLimit, notifyBoard } from "./db.js";
+import { tx, hash, cardLimit, expireItems, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 import { STALE_AFTER_MS } from "./stale.js";
@@ -138,7 +138,8 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings,
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
+                "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. Okay, Dismiss or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
             },
           ],
         }),
@@ -196,11 +197,11 @@ export function mountMcp(
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
-              if (name !== "check_answers") await notifyBoard(db, w);
+              if (!["check_answers", "get_decisions", "ack_decision"].includes(name)) await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
               const callerName = "name" in input ? args.name : undefined;
-              const answerScope = `workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=questions.workspace_id AND c.id=questions.card_id AND ${cardOwnerScope(4)})`;
+              const answerScope = `workspace_id=$1 AND bot_id=$2 AND answered_at IS NOT NULL AND EXISTS (SELECT 1 FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=questions.workspace_id AND c.id=questions.card_id AND c.kind<>'item' AND ${cardOwnerScope(4)})`;
               const answers = (await db.query(
                 `SELECT id,id AS question_id,card_id,question,answer,answered_at FROM questions WHERE ${answerScope} AND (delivered_at IS NULL OR sent_call=$3) ORDER BY answered_at,id`,
                 [w, b, callId, callerName ?? null],
@@ -211,7 +212,7 @@ export function mountMcp(
               );
               const answersNeedName = name === "check_answers" && callerName === undefined && (
                 await db.query(
-                  "SELECT 1 FROM questions q JOIN cards c ON c.workspace_id=q.workspace_id AND c.id=q.card_id WHERE q.workspace_id=$1 AND q.bot_id=$2 AND q.answered_at IS NOT NULL AND q.delivered_at IS NULL AND c.bot_name IS NOT NULL LIMIT 1",
+                  "SELECT 1 FROM questions q JOIN cards c ON c.workspace_id=q.workspace_id AND c.id=q.card_id WHERE q.workspace_id=$1 AND q.bot_id=$2 AND q.answered_at IS NOT NULL AND q.delivered_at IS NULL AND c.kind<>'item' AND c.bot_name IS NOT NULL LIMIT 1",
                   [w, b],
                 )
               ).rowCount;
@@ -337,17 +338,13 @@ export function mountMcp(
               [existing.id, a.question, JSON.stringify(a.options), a.context],
             )
           ).rows[0];
+        return insertQuestion(db, a.workstream_id, a.question, a.options, a.context);
+      }
+      async function insertQuestion(db: pg.PoolClient, cardId: string, question: string, options: string[], context: string) {
         return (
           await db.query(
             "INSERT INTO questions(workspace_id,bot_id,card_id,question,options,context) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-            [
-              w,
-              b,
-              a.workstream_id,
-              a.question,
-              JSON.stringify(a.options),
-              a.context,
-            ],
+            [w, b, cardId, question, JSON.stringify(options), context],
           )
         ).rows[0];
       }
@@ -415,6 +412,75 @@ export function mountMcp(
           context: clean.pipe(z.string().max(2000)).describe(markdown),
         },
         ask,
+      );
+      const timestamp = z.iso.datetime({ offset: true });
+      tool(
+        "post_item",
+        "Post a routine result for an Okay or Dismiss decision. Returns item_id. Reuse a dedupe_key to get the same open item. " + markdown,
+        {
+          name: required(100),
+          routine: required(40),
+          ask: subject.refine(value => !/[\r\n\u2028\u2029]/.test(value)),
+          artifact: required(2000),
+          artifact_type: required(40).optional(),
+          links: z.array(required(2000).pipe(z.url()).refine(url => /^https?:\/\/[^\s]+$/i.test(url))).max(10).optional(),
+          expires_at: timestamp.optional(),
+          dedupe_key: required(200).optional(),
+        },
+        async (db, a) => {
+          if (a.dedupe_key) {
+            await expireItems(db, w);
+            const existing = (await db.query(
+              "SELECT id AS item_id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND bot_name=$3 AND kind='item' AND status='input' AND dedupe_key=$4",
+              [w, b, a.name, a.dedupe_key],
+            )).rows[0];
+            if (existing) return existing;
+          }
+          const item = (await db.query(
+            `INSERT INTO cards(workspace_id,bot_id,bot_name,creator_kind,creator_name,kind,status,subject,project,artifact,artifact_type,expires_at,dedupe_key)
+             VALUES($1,$2,$3,'bot',$3,'item','input',$4,$5,$6,$7,$8,$9) RETURNING id AS item_id`,
+            [w, b, a.name, a.ask, a.routine, a.artifact, a.artifact_type, a.expires_at, a.dedupe_key],
+          )).rows[0];
+          const links = a.links?.map(link => {
+            const url = new URL(link);
+            const destination = url.href.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll("'", "%27");
+            return "- [" + url.host.replace(/[\[\]]/g, "") + "](" + destination + ")";
+          });
+          const context = links?.length ? a.artifact + "\n\n" + links.join("\n") : a.artifact;
+          await insertQuestion(db, item.item_id, a.ask, ["Okay", "Dismiss"], context);
+          return item;
+        },
+      );
+      const decidedItem = `c.workspace_id=$1 AND c.bot_id=$2 AND c.kind='item' AND c.status='done'
+        AND b.workspace_id=c.workspace_id AND b.id=c.bot_id AND ${cardOwnerScope(3)}
+        AND q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NOT NULL AND q.answer<>'bot removed'`;
+      tool(
+        "get_decisions",
+        "Read your unacknowledged item decisions, optionally after an ISO timestamp. Each has item_id, decision (okay, dismiss or expired), note and decided_at.",
+        { name: required(100), since: timestamp.optional() },
+        async (db, a) => {
+          await expireItems(db, w);
+          const { rows } = await db.query(
+            `SELECT c.id AS item_id,q.answer,to_char(q.answered_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS decided_at
+             FROM cards c,bots b,questions q WHERE ${decidedItem} AND c.acked_at IS NULL
+               AND ($4::timestamptz IS NULL OR q.answered_at>$4) ORDER BY q.answered_at,c.id`,
+            [w, b, a.name, a.since],
+          );
+          return rows.map(({ item_id, answer, decided_at }) => {
+            const [decision, ...note] = answer.split("\n\n");
+            return { item_id, decision: decision.toLowerCase(), note: note.join("\n\n") || null, decided_at };
+          });
+        },
+      );
+      tool(
+        "ack_decision",
+        "Mark your item decision as handled so get_decisions stops returning it. Safe to repeat.",
+        { name: required(100), item_id: id },
+        async (db, a) => (await db.query(
+          `UPDATE cards c SET acked_at=COALESCE(c.acked_at,now()) FROM bots b,questions q
+           WHERE ${decidedItem} AND c.id=$4 RETURNING c.id AS item_id`,
+          [w, b, a.name, a.item_id],
+        )).rows[0],
       );
       tool(
         "set_avatar",

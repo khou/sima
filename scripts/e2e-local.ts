@@ -206,7 +206,7 @@ async function main() {
     const instructions = bot.getInstructions();
     check(instructions?.includes("check_answers"), "Missing instructions");
     const names = (await bot.listTools()).tools.map(t => t.name).sort();
-    check(names.join(",") === "add_context,ask,check_answers,set_avatar,set_board_theme,set_status,start_workstream,update", "Unexpected tools");
+    check(names.join(",") === "ack_decision,add_context,ask,check_answers,get_decisions,post_item,set_avatar,set_board_theme,set_status,start_workstream,update", "Unexpected tools");
     const schema = await bot.readResource({ uri: "sima://schema" });
     check(schema.contents.some(c => "text" in c && c.text.includes("Cards:")), "Missing schema");
     const prompt = await bot.getPrompt({ name: "sima_setup" });
