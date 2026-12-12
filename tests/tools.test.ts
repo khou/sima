@@ -204,7 +204,7 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
-test("discovery exposes eleven tools, instructions, setup prompt and schema", async () => {
+test("discovery exposes the tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
   const response = await f.req("/", { headers: { cookie: h.cookie } });
@@ -219,6 +219,7 @@ test("discovery exposes eleven tools, instructions, setup prompt and schema", as
     "ask",
     "check_answers",
     "get_decisions",
+    "list_stale_cards",
     "post_item",
     "set_avatar",
     "set_board_theme",
