@@ -91,6 +91,8 @@ The core rules are:
 - If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
 - Do not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.
+- Set up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.
+- The default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.
 - Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.
 
 Schema resource: the server serves the data schema as a readable resource.

@@ -1,17 +1,8 @@
 import { expect, test } from "vitest";
-import { call, fixture, question, type Human } from "./helpers.js";
+import { call, fixture, callSweepTool, question, type Human } from "./helpers.js";
 
 const f = fixture();
 type BotClient = Awaited<ReturnType<typeof f.bot>>["client"];
-
-async function listUnhandled(client: BotClient, name?: string) {
-  const response = await client.callTool({
-    name: "list_unhandled_answers",
-    ...(name ? { arguments: { name } } : {}),
-  });
-  expect(response.isError).toBeFalsy();
-  return JSON.parse((response.content as { text: string }[])[0].text);
-}
 
 async function ask(client: BotClient, subject: string, name?: string) {
   const workstream_id = (await call(client, "start_workstream", { subject, name })).result.id;
@@ -29,20 +20,20 @@ test("listing leaves answers untouched and stops showing them after first delive
   const h = await f.human(930);
   const { client } = await f.bot(h, "Chief");
   const { workstream_id, id } = await ask(client, "Plan", "Chief");
-  expect(await listUnhandled(client)).toEqual({ unhandled_answers: [] });
+  expect(await callSweepTool(client, "list_unhandled_answers")).toEqual({ unhandled_answers: [] });
   const answered_at = await answer(h, id);
   const expected = { unhandled_answers: [{ workstream_id, subject: "Plan", bot_name: "Chief", answered_at }] };
-  expect(await listUnhandled(client, "Chief")).toEqual(expected);
-  expect(await listUnhandled(client)).toEqual(expected);
+  expect(await callSweepTool(client, "list_unhandled_answers", "Chief")).toEqual(expected);
+  expect(await callSweepTool(client, "list_unhandled_answers")).toEqual(expected);
   expect((await f.pool.query("SELECT sent_call,delivered_at FROM questions WHERE id=$1", [id])).rows)
     .toEqual([{ sent_call: null, delivered_at: null }]);
 
   const check = () => call(client, "check_answers", { name: "Chief" });
   const first = (await check()).unread_answers;
   expect(first).toMatchObject([{ question_id: id, answer: "yes" }]);
-  expect(await listUnhandled(client)).toEqual({ unhandled_answers: [] });
+  expect(await callSweepTool(client, "list_unhandled_answers")).toEqual({ unhandled_answers: [] });
   expect((await check()).unread_answers).toEqual(first);
-  expect(await listUnhandled(client)).toEqual({ unhandled_answers: [] });
+  expect(await callSweepTool(client, "list_unhandled_answers")).toEqual({ unhandled_answers: [] });
 });
 
 test("the sweep lists active owners across connections only in its workspace", async () => {
@@ -58,10 +49,10 @@ test("the sweep lists active owners across connections only in its workspace", a
   const plan = {
     workstream_id: legacy.workstream_id, subject: "Plan", bot_name: "Chief", answered_at: await answer(h, legacy.id),
   };
-  expect(await listUnhandled(reader.client, "Chief")).toEqual({ unhandled_answers: [forecast, plan] });
-  expect(await listUnhandled(foreign.client)).toEqual({ unhandled_answers: [] });
+  expect(await callSweepTool(reader.client, "list_unhandled_answers", "Chief")).toEqual({ unhandled_answers: [forecast, plan] });
+  expect(await callSweepTool(foreign.client, "list_unhandled_answers")).toEqual({ unhandled_answers: [] });
   await f.pool.query("UPDATE bots SET removed=true WHERE id=$1", [owner.id]);
-  expect(await listUnhandled(reader.client)).toEqual({ unhandled_answers: [plan] });
+  expect(await callSweepTool(reader.client, "list_unhandled_answers")).toEqual({ unhandled_answers: [plan] });
 });
 
 test("the sweep excludes item decisions and questions closed in chat", async () => {
@@ -72,5 +63,5 @@ test("the sweep excludes item decisions and questions closed in chat", async () 
   expect((await f.api(h, "/questions/" + id + "/answer", { answer: "Okay" })).status).toBe(200);
   const { workstream_id } = await ask(client, "Plan", "Chief");
   await call(client, "set_status", { workstream_id, status: "progress" });
-  expect(await listUnhandled(client)).toEqual({ unhandled_answers: [] });
+  expect(await callSweepTool(client, "list_unhandled_answers")).toEqual({ unhandled_answers: [] });
 });

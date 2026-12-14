@@ -14,7 +14,7 @@ const rule = [
   "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.",
   helperRule,
   noRoutinesRule,
-  "One bot on the board is the sweeper. Only the sweeper sets up a polling routine for the sweep. Do not create a card for this routine.",
+  "Set up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.",
   "The default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.",
   steRule,
 ];
