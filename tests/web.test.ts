@@ -1,6 +1,7 @@
 import { readFile, rename } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { avatarClass } from "../src/board.js";
+import { STALE_AFTER_MS } from "../src/stale.js";
 import { expect, test } from "vitest";
 import { fixture, call, question, expectedCsp } from "./helpers.js";
 const f = fixture();
@@ -280,6 +281,101 @@ test("board has four columns and hides stored legacy cards", async () => {
   expect(await f.board(h)).toEqual(before);
   expect((await f.api(h, "/todos", { subject: "JSON task" })).status).toBe(404);
   expect(await f.board(h)).toEqual(before);
+});
+
+test("stream view defaults off and leaves the four-column board intact", async () => {
+  const h = await f.human(44);
+  const { client } = await f.bot(h);
+  await call(client, "start_workstream", { subject: "Current work" });
+  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const settings = html.match(/<dialog id="settings-panel".*?<\/dialog>/s)?.[0];
+  expect(settings).toMatch(/role="switch"[^>]*aria-checked="false"/);
+  expect(settings).toContain("Stream view");
+  const main = html.match(/<main class="board-columns"[^>]*>.*?<\/main>/s)![0];
+  expect([...main.matchAll(/class="board-column column-(\w+)"/g)].map(m => m[1])).toEqual(["input", "progress", "review", "done"]);
+  expect(main).toContain('aria-label="In progress cards"><article>');
+  expect(main).toContain("<h3>Current work</h3>");
+  expect(main).not.toContain("stream-");
+  const off = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
+  const withoutClock = (page: string) => page.replace(/data-now="\d+"/, "");
+  expect(withoutClock(off)).toBe(withoutClock(html));
+});
+
+test("stream view can pause even an empty current and keeps motion in the served assets", async () => {
+  const h = await f.human(46);
+  const html = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=1" } })).text();
+  const main = html.match(/<main class="stream-view".*?<\/main>/s)![0];
+  expect(main).toContain("Cards appear here when a bot asks you something.");
+  expect(main).not.toContain('class="stream-item"');
+  expect(main).toMatch(/<button type="button" class="stream-pause" aria-label="Pause stream"/);
+  expect(main).toMatch(/<div class="stream-scene" aria-hidden="true">\s*<svg\b/);
+  expect(main).not.toMatch(/<script\b|<style\b|\s(?:style|on\w+)=/i);
+  expect(html).toContain('<script src="/refresh.js"></script>');
+  const js = await (await f.req("/refresh.js")).text();
+  for (const text of ["Play stream", "requestAnimationFrame(", "cancelAnimationFrame(", "prefers-reduced-motion: reduce"])
+    expect(js).toContain(text);
+  const css = await (await f.req("/style.css")).text();
+  expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.stream-pause\s*\{\s*display: none/);
+  expect(css).toContain("animation-play-state: paused");
+  expect(css).not.toContain("stroke-dashoffset");
+});
+
+test("stream view replaces the board, brings input and stale thoughts forward and sinks done work", async () => {
+  const h = await f.human(45);
+  const { client } = await f.bot(h);
+  const start = async (subject: string) => (await call(client, "start_workstream", { subject })).result.id;
+  const input = await start("Choose a plan");
+  const q = (await call(client, "ask", question(input))).result.id;
+  const stale = await start("Stalled work");
+  const review = await start("Check proposal");
+  const done = await start("Finished work");
+  await call(client, "set_status", { workstream_id: review, status: "review" });
+  await call(client, "set_status", { workstream_id: done, status: "done" });
+  await start("Fresh <work>");
+  await f.pool.query("UPDATE cards SET updated_at=$1 WHERE id=ANY($2::uuid[])", [
+    new Date(Date.now() - STALE_AFTER_MS), [stale, review, done],
+  ]);
+
+  const viewer = { ...h, cookie: h.cookie + "; sima_stream=1" };
+  const response = await f.req("/", { headers: { cookie: viewer.cookie } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-security-policy")).toBe(expectedCsp);
+  const html = await response.text();
+  expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/);
+  expect(html).not.toMatch(/board-column|column-cards/);
+  expect(html).not.toContain("Fresh <work>");
+  const main = html.match(/<main class="stream-view"[^>]*>.*?<\/main>/s)![0];
+  const subjects = (page: string, layer: string) => {
+    const region = page.match(new RegExp('<section class="' + layer + '".*?</section>', "s"))![0];
+    return [...region.matchAll(/<span class="stream-subject">(.*?)<\/span>/g)].map(m => m[1]).sort();
+  };
+  expect(subjects(main, "stream-foreground")).toEqual(["Choose a plan", "Stalled work"]);
+  expect(subjects(main, "stream-layer")).toEqual(["Check proposal", "Finished work", "Fresh &lt;work&gt;"]);
+  const flowing = main.match(/<section class="stream-layer".*?<\/section>/s)![0];
+  expect([...flowing.matchAll(/data-depth="(\d+)"/g)].map(m => m[1]).sort()).toEqual(["0", "1", "2"]);
+  expect(main).toContain('<span class="stream-status">Needs your input</span>');
+  expect(main).toMatch(/<span class="stream-status">Stale · \d+[mhd]<\/span>/);
+  const sinking = main.match(/<div\b[^>]*data-sink="true"[^>]*>/g);
+  expect(sinking).toHaveLength(1);
+  expect(sinking![0]).toContain('data-card-id="' + done + '"');
+
+  // Full cards and actions are available only inside the thought dialogs.
+  const dialogs = main.match(/<dialog class="stream-dialog".*?<\/dialog>/gs)!;
+  expect(dialogs).toHaveLength(5);
+  expect(main.match(/<button\b[^>]*class="stream-item"[^>]*aria-haspopup="dialog"/g)).toHaveLength(5);
+  expect(main.replace(/<dialog\b.*?<\/dialog>/gs, "")).not.toContain("<article");
+  for (const dialog of dialogs) expect(dialog).toContain("<article");
+  expect(dialogs.find(dialog => dialog.includes("<h3>Stalled work</h3>"))).toContain('class="stale-mark"');
+  const action = "/api/questions/" + q + "/answer";
+  const inputDialog = dialogs.find(dialog => dialog.includes("<h3>Choose a plan</h3>"));
+  expect(inputDialog).toContain('action="' + action + '"');
+  expect(inputDialog).toContain('name="csrf" value="' + h.csrf + '"');
+  expect(inputDialog).toContain('name="answer" value="yes"');
+  expect(inputDialog).toContain('aria-label="Your answer"');
+  expect((await f.form(viewer, action, { answer: "yes" })).status).toBe(303);
+  const updated = await (await f.req("/", { headers: { cookie: viewer.cookie } })).text();
+  expect(subjects(updated, "stream-foreground")).toEqual(["Stalled work"]);
+  expect(subjects(updated, "stream-layer")).toContain("Choose a plan");
 });
 
 test("legacy open cards of removed bots stay stored but hidden", async () => {
