@@ -17,7 +17,7 @@ import type { Limits } from "./limits.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nSet up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.\nThe default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -162,7 +162,7 @@ export function mountMcp(
           args: z.output<z.ZodObject<S>>,
         ) => Promise<unknown>,
       ) {
-        const readOnly = name === "list_stale_cards";
+        const readOnly = name === "list_stale_cards" || name === "list_unhandled_answers";
         const lock = readOnly ? "" : " FOR UPDATE";
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
@@ -194,7 +194,7 @@ export function mountMcp(
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
-              if (readOnly) return { stale_cards: data };
+              if (readOnly) return name === "list_stale_cards" ? { stale_cards: data } : { unhandled_answers: data };
               if (!["check_answers", "get_decisions", "ack_decision"].includes(name)) await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
               // second tool in this HTTP request sees the same delivery set.
@@ -495,6 +495,21 @@ export function mountMcp(
            WHERE c.workspace_id=$1 AND NOT b.removed AND c.status='progress' AND c.updated_at<=now()-$2*interval '1 millisecond'
            ORDER BY c.updated_at,c.id`,
           [w, STALE_AFTER_MS],
+        )).rows,
+      );
+      tool(
+        "list_unhandled_answers",
+        "List answers that bots in this workspace have not received. This tool hides answer text and does not mark answers as read.",
+        { name: required(100).optional() },
+        // The first delivery sets sent_call. The repeat sets delivered_at.
+        async (db) => (await db.query(
+          `SELECT c.id AS workstream_id,c.subject,COALESCE(c.bot_name,b.name) AS bot_name,q.answered_at
+           FROM questions q JOIN cards c ON c.workspace_id=q.workspace_id AND c.id=q.card_id AND c.bot_id=q.bot_id
+           JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
+           WHERE q.workspace_id=$1 AND NOT b.removed AND c.kind<>'item'
+             AND q.answered_at IS NOT NULL AND q.sent_call IS NULL AND q.delivered_at IS NULL
+           ORDER BY q.answered_at,q.id`,
+          [w],
         )).rows,
       );
       tool(

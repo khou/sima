@@ -14,6 +14,8 @@ const rule = [
   "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.",
   helperRule,
   noRoutinesRule,
+  "Set up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.",
+  "The default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.",
   steRule,
 ];
 
@@ -220,6 +222,7 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     "check_answers",
     "get_decisions",
     "list_stale_cards",
+    "list_unhandled_answers",
     "post_item",
     "set_avatar",
     "set_board_theme",
@@ -227,6 +230,7 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     "start_workstream",
     "update",
   ]);
+  expect(tools.find(tool => tool.name === "list_unhandled_answers")?.annotations?.readOnlyHint).toBe(true);
   expect(tools.find((tool) => tool.name === "set_avatar")?.description).toBe(
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );

@@ -275,6 +275,20 @@ export async function call(
   expect(response.isError ?? false).toBe(Boolean(data.error));
   return data;
 }
+
+export async function callSweepTool(
+  client: Client,
+  tool: "list_stale_cards" | "list_unhandled_answers",
+  name?: string,
+) {
+  const response = await client.callTool({
+    name: tool,
+    ...(name ? { arguments: { name } } : {}),
+  });
+  expect(response.isError).toBeFalsy();
+  return JSON.parse((response.content as { text: string }[])[0].text);
+}
+
 export const question = (workstream_id: string) => ({
   workstream_id,
   question: "Proceed?",
