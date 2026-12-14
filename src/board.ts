@@ -30,9 +30,13 @@ function staleTitle(minutes: number): string {
   return "No update for " + minutes + (minutes === 1 ? " minute" : " minutes");
 }
 
+function staleLabel(at: Date, now: number): string {
+  return "Stale · " + relativeAge(at, now).replace(" ago", "");
+}
+
 function staleMark(at: Date, now: number): string {
-  return '<small class="stale-mark" title="' + staleTitle(Math.max(0, Math.floor((now - at.getTime()) / 60000))) + '">Stale · ' +
-    e(relativeAge(at, now).replace(" ago", "")) + "</small>";
+  return '<small class="stale-mark" title="' + staleTitle(Math.max(0, Math.floor((now - at.getTime()) / 60000))) + '">' +
+    e(staleLabel(at, now)) + "</small>";
 }
 
 export function avatarClass(name: string): string {
@@ -49,6 +53,157 @@ function botBadge(name: string | null, hash?: string | null): string {
 }
 
 const contextIcon = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".5"/></svg>';
+
+// The lines and their travelling highlights share the same curve in refresh.js.
+const streamScene = `<div class="stream-scene" aria-hidden="true">
+  <svg fill="none" stroke="currentColor">${'<path/>'.repeat(48)}</svg>
+  ${'<i></i>'.repeat(64)}
+</div>`;
+
+const streamCss = `
+.stream-toggle { width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; }
+.stream-toggle::after { content: ""; width: 40px; height: 24px; border-radius: 16px;
+  background: radial-gradient(circle at 12px center, var(--bg) 8px, transparent 9px), var(--border-strong); }
+.stream-toggle[aria-checked=true]::after {
+  background: radial-gradient(circle at 28px center, var(--accent-contrast) 8px, transparent 9px), var(--accent); }
+
+/* Glass has the strongest daylight color. The solid surface also backs
+   text, controls and dialogs so they stay legible over the moving water. */
+:root body.board:has(.stream-view) {
+  --surface: #ccf7ff; --water: #98dfff; --shallows: #64eddf; --deep: #70baff;
+  --ink: #042b50; --quiet: #074d68; --thought: #00436a;
+  --current: #0066ad; --crest: #008e9f; --foam: #f5ffff; --glow: #00f5ff;
+  --input: #a32d15; --coral: #e84b2b; --stale: #794600; --amber: #e99b13;
+  --border: #69bed6; --border-strong: #277797;
+  --text: var(--ink); --text-muted: var(--quiet); --bg: var(--surface); --panel: var(--surface);
+  --focus: var(--ink); --shadow: none;
+  background: radial-gradient(ellipse 70% 62% at 18% 52%, var(--shallows), transparent),
+    radial-gradient(ellipse 75% 70% at 96% 68%, var(--deep), transparent),
+    linear-gradient(160deg, var(--surface), var(--water) 52%, var(--surface));
+}
+:root[data-theme=light] body.board:has(.stream-view) {
+  --surface: #f1ffff; --water: #d8f6fc; --shallows: #a4efe8; --deep: #b4e4ff;
+  --ink: #063452; --quiet: #075d71; --thought: #05517a;
+  --current: #0079a6; --crest: #009994; --glow: #00d5ea;
+  --input: #b4361e; --stale: #885301; --border: #95d5e3; --border-strong: #4787a1;
+}
+:root[data-theme=dark] body.board:has(.stream-view) {
+  --surface: #06223c; --water: #03132f; --shallows: #00505e; --deep: #073b73;
+  --ink: #efffff; --quiet: #9de9f5; --thought: #bdf8ff;
+  --current: #3acbff; --crest: #21ffda; --foam: #dfffff; --glow: #00eaff;
+  --input: #ff997b; --coral: #ff815e; --stale: #ffcc65; --amber: #ffc14c;
+  --border: #175272; --border-strong: #448ba2;
+}
+:root[data-theme] body.board:has(.stream-view) header {
+  background: none; border: none; box-shadow: none; backdrop-filter: none; padding-inline: 0;
+}
+body.board:has(.stream-view) .brand { border: 0; padding-inline: 0; background: none; }
+body.board:has(.stream-view) .brand::before { display: none; }
+body.board:has(.stream-view) .brand h1 { animation: none; color: var(--ink); background: none; }
+body.board:has(.stream-view) .board-details { margin-right: 54px; }
+.stream-view { flex: 1; min-height: 0; margin-inline: calc(-1 * clamp(16px, 3vw, 44px));
+  overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.stream-space { position: relative; min-height: 100%; overflow: clip; isolation: isolate; }
+.stream-space:not(.placed) .stream-float { position: relative; margin-inline: auto; }
+.stream-scene { position: absolute; inset: 0; pointer-events: none; color: var(--current); }
+.stream-scene svg { width: 100%; height: 100%; stroke-width: .85; }
+.stream-scene path { opacity: .26; }
+.stream-scene path:nth-child(3n) { stroke: var(--crest); opacity: .42; }
+.stream-scene path:nth-child(4n) { stroke: var(--foam); opacity: .8; }
+.stream-scene path:nth-child(7n) { stroke: var(--glow); stroke-width: 2; opacity: .38; }
+.stream-scene path:nth-child(11n) { stroke-dasharray: 1 7; stroke-linecap: round; stroke-width: 1.5; opacity: .72; }
+.stream-scene i { position: absolute; left: 0; top: 0; width: 4px; height: 4px; margin: -2px;
+  border-radius: 50%; background: var(--foam);
+  box-shadow: 0 0 0 1px var(--crest), 0 0 6px 2px var(--glow), 0 0 14px var(--glow); }
+.stream-scene i::before { content: ""; position: absolute; right: 0; top: 1px; width: 36px; height: 2px;
+  background: linear-gradient(to right, transparent, var(--glow) 65%, var(--foam)); border-radius: 100%; }
+.stream-scene i:nth-of-type(3n)::before { width: 68px; }
+.stream-scene i:nth-of-type(2n)::before { width: 12px; }
+.stream-empty { display: none; position: absolute; inset: 18% 20px auto; text-align: center; text-wrap: balance;
+  font-weight: 550; font-size: calc(18px * var(--font-scale, 1)); text-shadow: 0 0 4px var(--surface), 0 0 12px var(--surface); }
+.stream-foreground:empty + .stream-layer:empty + .stream-empty { display: block; }
+.stream-pause { position: fixed; z-index: 3; bottom: 12px; right: max(12px, 3vw); display: grid; place-items: center;
+  border-radius: 50%; padding: 0; width: 40px; height: 40px; background: var(--panel); border-color: var(--border); }
+.stream-pause:hover { background: var(--card); }
+.stream-pause path + path, .paused .stream-pause path:first-child { display: none; }
+.paused .stream-pause path + path { display: block; }
+
+/* The wrapper follows the current. The button can rise in depth independently. */
+.stream-float { --stage: var(--quiet); position: absolute; top: 0; left: 0;
+  width: max-content; max-width: min(264px, 100% - 40px); }
+.stream-foreground .stream-float { --stage: var(--stale); --marker: var(--amber); z-index: 1;
+  max-width: min(clamp(320px, 30vw, 448px), 100% - 40px); }
+.stream-foreground [data-status=input] { --stage: var(--input); --marker: var(--coral); }
+.stream-item { position: relative; display: flex; align-items: center; gap: 12px; text-align: left; width: 100%;
+  padding: 8px; min-height: 52px; background: transparent; border: none; border-radius: 18px; transition: none;
+  font-size: calc(16px * var(--font-scale, 1)); font-weight: 560; line-height: 1.3; letter-spacing: -.02em;
+  text-shadow: 0 0 4px var(--surface), 0 0 8px var(--surface), 0 0 12px var(--surface); }
+.stream-item::before { content: ""; position: absolute; z-index: -1; inset: -32% -14%; pointer-events: none;
+  background: radial-gradient(ellipse, var(--surface) 30%, transparent 72%); }
+.stream-item:hover { background: transparent; }
+.stream-foreground .stream-item { gap: 18px; padding: 12px; font-weight: 640; letter-spacing: -.035em;
+  font-size: calc(clamp(21px, 1.7vw, 29px) * var(--font-scale, 1)); line-height: 1.18; }
+.stream-copy { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.stream-subject { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow-wrap: anywhere; text-wrap: balance; }
+.stream-foreground .stream-subject { -webkit-line-clamp: 3; }
+.stream-status { font-size: calc(12px * var(--font-scale, 1)); color: var(--stage); letter-spacing: 0; }
+.stream-foreground .stream-status { order: -1; margin-bottom: 3px; font-size: calc(11px * var(--font-scale, 1));
+  font-weight: 720; letter-spacing: .11em; text-transform: uppercase; line-height: 1.3; }
+.stream-mark { position: relative; display: grid; place-items: center; border-radius: 50%; flex: none;
+  width: 8px; aspect-ratio: 1; color: var(--surface); background: var(--stage);
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px color-mix(in srgb, var(--stage) 35%, transparent); }
+.stream-foreground .stream-mark { width: 32px; background: var(--marker); color: #042b50;
+  box-shadow: 0 0 0 5px var(--surface), 0 0 0 6px color-mix(in srgb, var(--stage) 34%, transparent),
+    0 0 0 11px var(--surface), 0 0 0 12px color-mix(in srgb, var(--stage) 12%, transparent); }
+.stream-mark svg { display: none; width: 60%; }
+.stream-foreground .stream-mark svg { display: block; }
+.stream-layer .stream-mark { background: var(--crest); }
+.stream-layer .stream-item { color: var(--thought); opacity: .9; transform: perspective(800px) translateZ(-32px); }
+.stream-layer [data-depth="1"] .stream-item { opacity: .8; transform: perspective(800px) translateZ(-84px); }
+.stream-layer [data-depth="2"] .stream-item { opacity: .7; filter: blur(.55px); transform: perspective(800px) translateZ(-144px); }
+.stream-layer [data-status="done"] .stream-item { opacity: .56; filter: blur(.45px); transform: perspective(800px) translateZ(-172px); }
+.stream-float:is(:hover,:focus-within) { z-index: 2; }
+.stream-layer .stream-item:is(:hover,:focus) { opacity: 1; filter: none; transform: none; background: var(--surface); }
+.stream-foreground .stream-item:is(:hover,:focus) .stream-subject { text-decoration: underline; text-underline-offset: .15em; }
+.stream-dialog { color: var(--text); width: min(480px, 92vw); max-height: 85dvh; border: 1px solid var(--border);
+  border-radius: var(--radius-column); padding: 12px; background: var(--bg); box-shadow: var(--shadow); }
+.stream-dialog::backdrop { background: #00264c80; backdrop-filter: blur(5px); }
+.stream-dialog > form { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 10px; }
+.stream-dialog > form button { margin-left: auto; width: 36px; height: 36px; font-size: 20px; padding: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .stream-foreground .stream-item { animation: surface .8s ease-out, float 6s .8s ease-in-out infinite; }
+  .stream-foreground :nth-child(even) .stream-item { animation-duration: .8s, 7.5s; }
+  [data-status="done"] .stream-item { animation: sink 3.6s ease-out; }
+  .stream-view.paused .stream-item, .stream-float:is(:hover,:focus-within) .stream-item { animation-play-state: paused; }
+  .stream-layer .stream-item:is(:hover,:focus) { transform: none !important; opacity: 1 !important; }
+}
+@keyframes surface {
+  from { opacity: .3; transform: translateY(40px) scale(.85); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes float { 50% { transform: translateY(-4px); } }
+@keyframes sink {
+  from { opacity: 1; transform: perspective(800px) translate3d(0,-32px,0); }
+  72% { opacity: .12; transform: perspective(800px) translate3d(0,26px,-280px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-pause { display: none; }
+  .stream-layer .stream-float .stream-item { filter: none; opacity: 1; transform: none; }
+}
+@media (max-width: 740px) {
+  .stream-scene { mask-image: linear-gradient(transparent, black 8%, black 92%, transparent); }
+  .stream-pause, .stream-dialog > form button { width: 44px; height: 44px; }
+  .stream-foreground .stream-item { padding: 8px; gap: 16px; font-size: calc(18px * var(--font-scale, 1)); }
+  .stream-foreground .stream-status { font-size: calc(10px * var(--font-scale, 1)); }
+  .stream-foreground .stream-mark { width: 28px; }
+  .stream-layer .stream-float .stream-item { filter: none; min-height: 56px; }
+}
+@media (max-width: 640px) {
+  .stream-view { margin-inline: -12px; }
+}
+`;
 
 async function board(pool: pg.Pool, w: string) {
   await expireItems(pool, w);
@@ -180,83 +335,114 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       hidden +
       body +
       "</form>";
+    const emptyBoard = "Cards appear here when a bot asks you something.";
     const columns = [
-      ["input", "Needs your input", cards.length ? "Nothing needs you" : "Cards appear here when a bot asks you something."],
+      ["input", "Needs your input", cards.length ? "Nothing needs you" : emptyBoard],
       ["progress", "In progress", "No active work"],
       ["review", "In review / Blocked", "Nothing in review or blocked"],
       ["done", "Done", "Nothing finished yet"],
     ];
     const now = Date.now();
+    const streamView = req.cookies.sima_stream === "1";
+    type Card = (typeof cards)[number];
+    const isStale = (c: Card) => c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS;
+    const renderCard = (c: Card) => {
+      const pendingContext = c.context_requested_at !== null;
+      const item = c.kind === "item";
+      const canRequestContext = c.bot_id !== null && !c.bot_removed;
+      const color = avatarColor.test(c.avatar_color ?? "") ? ' class="avatar-c-' + c.avatar_color.slice(1) + '"' : '';
+      return '<article' + color + '>' +
+      (c.project ? '<p class="card-project">' + e(c.project) +
+        (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
+      '<div class="card-heading"><h3>' +
+      e(c.subject) +
+      "</h3>" +
+      (!canRequestContext ? '' : pendingContext
+        ? '<button class="context-button" type="button" disabled aria-disabled="true" aria-label="Context requested" title="Context requested">' + contextIcon + '</button>'
+        : form("/api/cards/" + c.id + "/context-request",
+          '<button class="context-button" aria-label="Request context" title="Request context">' + contextIcon + '</button>')) +
+      '</div>' +
+      (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
+      (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
+      (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
+      (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
+      (item && c.answer && !c.live_line ? '<div class="live-line">' + e(c.answer) + '</div>' : '') +
+      (c.question_id
+        ? form(
+            "/api/questions/" + c.question_id + "/answer",
+            c.options
+              .map(
+                (o: string) =>
+                  '<button name="answer" value="' +
+                  e(o) +
+                  '">' +
+                  e(o) +
+                  "</button>",
+              )
+              .join(""),
+          ) +
+          form(
+            "/api/questions/" + c.question_id + "/answer",
+            '<input type="hidden" name="freeText" value="1"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
+          )
+        : "") +
+      (c.context_text !== null
+        ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
+        : '') +
+      (isStale(c)
+        ? staleMark(c.updated_at, now) : '') +
+      '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
+      '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
+      (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
+      "</article>";
+    };
+    const renderColumn = ([key, label, empty]: string[]) => {
+      const stageCards = cards.filter(c => c.status === key);
+      return '<section class="board-column column-' + key + '"><h2><span class="status-dot" aria-hidden="true"></span>' +
+        label + ' <span class="count">' + stageCards.length + "</span></h2>" +
+        '<div class="column-cards" tabindex="0" role="region" aria-label="' + e(label) + ' cards">' +
+        (stageCards.length ? stageCards.map(renderCard).join("") : '<p class="column-empty empty-' + key + '">' + empty + '</p>') +
+        "</div></section>";
+    };
+    const renderThought = (c: Card, index: number) => {
+      const label = columns.find(([key]) => key === c.status)![1];
+      const status = isStale(c) ? staleLabel(c.updated_at, now) : label;
+      const symbol = c.status === "input"
+        ? '<path d="M7 8a5 5 0 1 1 7 4.6Q12 13.5 12 16m0 4v.1"/>'
+        : '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+      return '<div class="stream-float" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
+        '" data-depth="' + index % 3 + '">' +
+        '<button type="button" class="stream-item" aria-haspopup="dialog" title="' + e(c.subject) + '">' +
+        '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+        symbol + '</svg></span><span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
+        '<span class="stream-status">' + status + '</span></span></button>' +
+        '<dialog class="stream-dialog" closedby="any" aria-label="' + e(c.subject) + '">' +
+        '<form method="dialog"><span class="status-dot" aria-hidden="true"></span>' + label +
+        '<button aria-label="Close card">&times;</button></form>' + renderCard(c) + '</dialog></div>';
+    };
+    const renderStream = () => {
+      const foreground: Card[] = [], flowing: Card[] = [], done: Card[] = [];
+      for (const c of cards) {
+        if (c.status === "input" || isStale(c)) foreground.push(c);
+        else if (c.status === "done") done.push(c);
+        else flowing.push(c);
+      }
+      return '<button type="button" class="stream-pause" aria-label="Pause stream" title="Pause stream">' +
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">' +
+        '<path d="M4 2h3v12H4zM9 2h3v12H9z"/><path d="M4 2l10 6-10 6z"/></svg></button>' +
+        '<div class="stream-space">' + streamScene + '<section class="stream-foreground" aria-label="Needs attention">' +
+        foreground.map(renderThought).join("") + '</section><section class="stream-layer" aria-label="Stream">' +
+        flowing.concat(done).map(renderThought).join("") + '</section><p class="stream-empty">' + emptyBoard + '</p></div>';
+    };
     res.send(
       page(
         '<header><div class="brand">' + logo + "<h1>sima</h1></div>" +
           '<div class="header-actions">' + settingsButtonHtml + form("/logout", "<button>Sign out</button>") + "</div>" +
           "</header>" +
           '<div id="answer-banner" class="answer-banner" role="alert" hidden><span class="answer-banner-text"></span><button type="button" class="answer-banner-dismiss" aria-label="Dismiss">&times;</button></div>' +
-          '<main class="board-columns" aria-label="Work board" data-now="' + e(String(now)) + '">' +
-          columns
-            .map(
-              ([key, label, empty]) => {
-                const stageCards = cards.filter((c) => c.status === key);
-                return '<section class="board-column column-' + key + '"><h2><span class="status-dot" aria-hidden="true"></span>' +
-                label +
-                ' <span class="count">' + stageCards.length + "</span></h2>" +
-                '<div class="column-cards" tabindex="0" role="region" aria-label="' + e(label) + ' cards">' +
-                (stageCards.length ? stageCards.map(
-                    (c) => {
-                      const pendingContext = c.context_requested_at !== null;
-                      const item = c.kind === "item";
-                      const canRequestContext = c.bot_id !== null && !c.bot_removed;
-                      return (avatarColor.test(c.avatar_color ?? "") ? '<article class="avatar-c-' + c.avatar_color.slice(1) + '">' : "<article>") +
-                      (c.project ? '<p class="card-project">' + e(c.project) +
-                        (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
-                      '<div class="card-heading"><h3>' +
-                      e(c.subject) +
-                      "</h3>" +
-                      (!canRequestContext ? '' : pendingContext
-                        ? '<button class="context-button" type="button" disabled aria-disabled="true" aria-label="Context requested" title="Context requested">' + contextIcon + '</button>'
-                        : form("/api/cards/" + c.id + "/context-request",
-                          '<button class="context-button" aria-label="Request context" title="Request context">' + contextIcon + '</button>')) +
-                      '</div>' +
-                      (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
-                      (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
-                      (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
-                      (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
-                      (item && c.answer && !c.live_line ? '<div class="live-line">' + e(c.answer) + '</div>' : '') +
-                      (c.question_id
-                        ? form(
-                            "/api/questions/" + c.question_id + "/answer",
-                            c.options
-                              .map(
-                                (o: string) =>
-                                  '<button name="answer" value="' +
-                                  e(o) +
-                                  '">' +
-                                  e(o) +
-                                  "</button>",
-                              )
-                              .join(""),
-                          ) +
-                          form(
-                            "/api/questions/" + c.question_id + "/answer",
-                            '<input type="hidden" name="freeText" value="1"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
-                          )
-                        : "") +
-                      (c.context_text !== null
-                        ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
-                        : '') +
-                      (c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS
-                        ? staleMark(c.updated_at, now) : '') +
-                      '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
-                      '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
-                      (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
-                      "</article>";
-                    },
-                  ).join("") : '<p class="column-empty empty-' + key + '">' + empty + '</p>') +
-                "</div></section>";
-              },
-            )
-            .join("") +
+          (streamView ? '<main class="stream-view" aria-label="Stream"' : '<main class="board-columns" aria-label="Work board"') +
+          ' data-now="' + e(String(now)) + '">' +
+          (streamView ? renderStream() : columns.map(renderColumn).join("")) +
           '</main><details class="board-details"><summary>Connected apps (' + bots.length + ')</summary><div class="board-panel">' +
           (bots.length ? "" : "<p>No apps connected yet.</p>") +
           bots
@@ -264,7 +450,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               form("/api/bots/" + b.id, botBadge(b.name, b.avatar_hash) + " <button>Remove</button>"),
             )
             .join("") +
-          '</div></details>' + settingsPanelHtml(`<div class="board-panel"><h2>Bot setup</h2>
+          '</div></details>' + settingsPanelHtml(
+            '<button type="button" class="settings-row stream-toggle" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
+            `<div class="board-panel"><h2>Bot setup</h2>
           <p>Paste this to your bot(s).</p>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
           <button class="copy-button" type="button" aria-label="Copy setup text">
@@ -306,12 +494,331 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             status.textContent = 'Setup text selected. Copy it manually.';
           }
         });
-        const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button),.copy-button.copied,dialog[open],details[open]') ||
-          window.getSelection()?.toString() ||
-          Array.from(document.querySelectorAll('input:not([type=hidden])')).some(i=>i.value);
-        let clockOffset = Number(document.querySelector('main.board-columns').dataset.now) - Date.now();
+        const main = document.querySelector('main[data-now]');
+        const toggle = document.querySelector('.stream-toggle');
+        toggle.addEventListener('click', () => {
+          const on = toggle.getAttribute('aria-checked') !== 'true';
+          document.cookie = 'sima_stream=1; Path=/; SameSite=Lax; Max-Age=' + (on ? 31536000 : 0) +
+            (location.protocol === 'https:' ? '; Secure' : '');
+          toggle.setAttribute('aria-checked', String(on));
+          toggle.closest('dialog').close();
+          signal();
+        });
+        main.addEventListener('click', event => {
+          const item = event.target.closest('.stream-item');
+          if (item) item.nextElementSibling.showModal();
+          const pause = event.target.closest('.stream-pause');
+          if (pause) {
+            const paused = main.classList.toggle('paused');
+            pause.title = paused ? 'Play stream' : 'Pause stream';
+            pause.setAttribute('aria-label', pause.title);
+            playStream();
+          }
+        });
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+        const places = new WeakMap();
+        let paint, current, frame, lastTime, elapsed = 0;
+        const tick = now => {
+          const dt = clamp((now - lastTime) / 1000, 0, .1);
+          elapsed += dt;
+          lastTime = now;
+          paint(dt);
+          frame = requestAnimationFrame(tick);
+        };
+        const playStream = () => {
+          cancelAnimationFrame(frame);
+          if (!paint || reduced.matches || main.classList.contains('paused') || document.hidden) return;
+          lastTime = performance.now();
+          frame = requestAnimationFrame(tick);
+        };
+        document.addEventListener('visibilitychange', playStream);
+
+        // Cache both geometry and travel on the keyed wrappers. The animation
+        // loop reads only these numbers, never layout or computed styles.
+        const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+        const translate = (x,y) => 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0)';
+        const sampleCurrent = (space, width, sheet, mobile, middle, step, offsets) => {
+          // A bundle of filaments fans out and folds back on itself. Sample
+          // each line once at layout time, including the particle trajectories.
+          const extent = mobile ? sheet : width;
+          const paths = [...space.querySelectorAll('.stream-scene path')].map((path, i, all) => {
+            const f = (i - 3) / (all.length - 4) * 2 - 1;
+            const samples = [];
+            let d = '';
+            for (let k = 0; k <= 100; k++) {
+              const u = k / 100, s = u * extent;
+              const across = middle(u) + (i < 3 ? mobile ? 0 : offsets[i] :
+                (mobile ? width * .26 : step) * (f * (.82 + .4 * Math.cos(u * 9 + .7)) +
+                .56 * Math.sin(u * 7 + f * 3.6) + .14 * Math.cos(u * 12 - f * 5)));
+              samples.push(across);
+              d += (k ? 'L' : 'M') + (mobile ? [across.toFixed(1),s.toFixed(1)] : [s.toFixed(1),across.toFixed(1)]);
+            }
+            path.setAttribute('d', d);
+            return samples;
+          });
+          const particles = Array.from(space.querySelectorAll('.stream-scene i'), (node, i) => ({
+            node, line: paths[i * 17 % paths.length], phase: i * .618034 % 1,
+            speed: (mobile ? 48 : 70) + i % 7 * 13, size: .48 + (i % 5) * .2
+          }));
+
+          const draw = () => {
+            for (const {node,line,phase,speed,size} of particles) {
+              const u = (phase + elapsed * speed / extent) % 1;
+              const k = Math.floor(u * 100), slope = line[k+1] - line[k];
+              const cross = line[k] + slope * (u * 100 - k);
+              const angle = Math.atan2(slope, extent / 100);
+              node.style.transform = (mobile ? translate(cross, u * extent) : translate(u * extent, cross)) +
+                ' rotate(' + (mobile ? Math.PI / 2 - angle : angle) + 'rad) scale(' + size + ')';
+              node.style.opacity = Math.min(.75 * size, u * 20, (1-u) * 20);
+            }
+          };
+          return {space, width, sheet, step, draw};
+        };
+        const layoutStream = (animate = false) => {
+          const space = main.querySelector('.stream-space');
+          if (!space) {
+            current = paint = null;
+            playStream();
+            return;
+          }
+          space.classList.add('placed');
+          const width = space.clientWidth, height = main.clientHeight;
+          const mobile = width <= 740, still = reduced.matches;
+          const focus = document.activeElement;
+          const measure = layer => Array.from(space.querySelector(layer).children, node => {
+            const prev = places.get(node);
+            return {node, w: node.offsetWidth, h: node.offsetHeight, prev, hover: prev?.hover,
+              focus: focus === node.firstElementChild};
+          });
+          const front = measure('.stream-foreground'), back = measure('.stream-layer');
+          const widest = Math.max(1, ...front.map(t => t.w));
+          const tallest = Math.max(60, ...front.map(t => t.h));
+          const span = Math.max(160, ...back.map(t => t.w));
+          const depth = Math.max(56, ...back.map(t => t.h));
+          const capacity = mobile ? 1 : Math.max(1, Math.floor((width - 32) / (widest + 32)));
+          const above = Math.min(mobile ? 3 : capacity, Math.ceil(front.length / 2));
+          const below = Math.ceil((front.length - above) / capacity);
+          const row = tallest + (mobile ? 28 : 48);
+          const lanes = mobile ? 1 : 3;
+          const gap = mobile ? depth + 24 : span + 64;
+          const step = depth + Math.min(span * .27, 70) + 12;
+          const head = mobile ? above * row : 0;
+          const length = mobile ? Math.max(220, height - head - below * row, still ? back.length * gap : 0) : width;
+          const swing = Math.min(width * (mobile ? .23 : .078), 110);
+          const phase = .055;
+          const clearance = step + depth / 2 + 12;
+          const sheet = mobile ? head + length + below * row :
+            Math.max(height, 2 * (clearance + swing * .54 + (front.length ? tallest + 16 : 0)));
+          const center = sheet / 2;
+          const wave = t => swing * Math.sin((phase - t) * 2 * Math.PI);
+          const middle = t => mobile ? width / 2 + wave(t) : center + wave(t) * .54;
+          const offsets = [0, step, -step];
+          const perLane = Math.max(1, Math.floor(width / gap));
+          const bottom = sheet + (mobile ? 0 : Math.max(0, below - 1) * row);
+          if (current?.space !== space || current.width !== width || current.sheet !== sheet || current.step !== step) {
+            current = sampleCurrent(space, width, sheet, mobile, middle, step, offsets);
+          }
+
+          // Attention sits just outside the fast water. Leave a passage through
+          // the middle on phones, and continue below the fold on busy boards.
+          front.forEach((t, i) => {
+            const upper = i < above;
+            const j = upper ? i : i - above;
+            const r = Math.floor(j / capacity);
+            const count = upper ? above : Math.min(capacity, front.length - above - r * capacity);
+            const u = count === 1 ? front.length === 1 ? .5 : upper ? .36 : .64 : (j % capacity + .5) / count;
+            if (mobile) {
+              t.left = clamp((width - t.w) * (.5 + .36 * Math.sin(2.4 * i - 1)), 16, width - t.w - 16);
+              t.top = (j + .5) * row + (upper ? 0 : head + length) - t.h / 2;
+            } else {
+              t.left = clamp(u * width - t.w / 2, 20, width - t.w - 20);
+              // Reserve the full bend under the title, including a passing
+              // label's half-width on either side and any peak in that interval.
+              const left = (t.left - span / 2) / width, right = (t.left + t.w + span / 2) / width;
+              const edge = middle(clamp(phase + (upper ? .25 : .75), left, right));
+              const y = center + wave(u) * .68 + (upper ? -1 : 1) * center * .64 - t.h / 2;
+              if (r) t.top = sheet + (r - .5) * row - t.h / 2;
+              else if (upper) t.top = clamp(y, 16, Math.min(middle(left), middle(right), edge) - clearance - t.h);
+              else t.top = clamp(y, Math.max(middle(left), middle(right), edge) + clearance, sheet - t.h - 16);
+            }
+            t.node.style.opacity = '';
+          });
+
+          // Each track is ordered upstream to downstream. Preserve positions on
+          // refresh, even when the response order changes. Reduced motion gives
+          // every thought a permanent spot, extending the page when necessary.
+          const tracks = Array.from({length: lanes}, () => []);
+          const pad = (mobile ? depth : span) / 2 + 12;
+          const speeds = mobile ? [42,34,27] : [62,44,29];
+          const fadeStart = mobile ? depth / 2 - 6 : -25;
+          const fadeLength = mobile ? 24 : 90;
+          let totalHeight = bottom;
+          back.forEach((t,i) => {
+            const p = t.prev;
+            const returning = p && !still && !p.still && p.mobile === mobile && p.lane != null;
+            const lane = returning ? p.lane : i % lanes;
+            t.mobile = mobile;
+            t.lane = lane;
+            t.still = still;
+            t.length = length;
+            t.depth = mobile ? p?.depth ?? i % 3 : lane;
+            t.node.dataset.depth = t.depth;
+            if (returning) t.s = p.s * (length / p.length);
+            if (still) {
+              const group = Math.floor(i / (perLane * lanes));
+              const n = Math.min(perLane, Math.ceil((back.length - lane) / lanes) - group * perLane);
+              t.s = mobile ? (i + .5) * length / back.length : (Math.floor(i / lanes) % perLane + .5) * width / n;
+              if (!mobile && group) {
+                t.extra = bottom + ((group - 1) * lanes + lane + .5) * (depth + 24);
+                totalHeight = Math.max(totalHeight, t.extra + (depth + 24) / 2);
+              }
+            }
+            tracks[lane].push(t);
+          });
+          space.style.height = Math.ceil(totalHeight) + 'px';
+          for (const [lane, track] of tracks.entries()) {
+            if (!track.length || still) continue;
+            const old = track.filter(t => t.s != null);
+            const stride = Math.max(gap + 16, (length - 2 * pad) / (track.length - .45));
+            const start = track.length === 1 ? length * [.4,.61,.27][lane] :
+              length - pad - Math.min(length * .18, [166,86,144][lane]);
+            let next = old.length ? Math.min(-pad, ...old.map(t => t.s - gap)) : start;
+            // Stagger the initial positions so the history doesn't all enter
+            // together behind the active work.
+            for (let j = 0; j < track.length; j++) {
+              const t = track[(j + lane) % track.length];
+              if (t.s != null) continue;
+              t.s = next;
+              next -= old.length ? gap : stride;
+            }
+            track.sort((a,b) => a.s - b.s);
+            for (let j = track.length - 2; j >= 0; j--) track[j].s = Math.min(track[j].s, track[j+1].s - gap);
+          }
+          // A resolved thought can be joining a long queue. Let it fade into
+          // the visible current before its next pass, even if its slot is far away.
+          const moving = animate && !still && !main.classList.contains('paused');
+          for (const t of [...front,...back]) {
+            const p = t.prev;
+            if (p && !still && p.lane === t.lane && p.left === t.left && p.top === t.top) {
+              t.move = p.move;
+            } else if (moving && p && !p.hidden && !t.focus) {
+              t.move = {x: p.x + (p.w - t.w) / 2, y: p.y + (p.h - t.h) / 2, remaining: 1};
+              if (t.s < 0) t.move.into = mobile ? length / 2 : clamp(p.x + p.w / 2 + 80, pad, width - pad);
+            }
+            t.prev = null;
+            places.set(t.node, t);
+          }
+          const drawThought = (t, x, y, dt) => {
+            const move = t.move;
+            if (move) {
+              if (!t.hover && !t.focus) move.remaining = Math.max(0, move.remaining - dt / (move.into ? 1.45 : .85));
+              x += (move.x - x) * move.remaining ** 3;
+              y += (move.y - y) * move.remaining ** 3;
+              if (!move.remaining) t.move = null;
+            }
+            t.x = x;
+            t.y = y;
+            t.node.style.transform = translate(x,y);
+          };
+
+          paint = dt => {
+            current.draw();
+            for (const t of front) {
+              if (!dt || t.move) drawThought(t, t.left, t.top, dt);
+            }
+            for (const [lane, track] of tracks.entries()) {
+              for (let j = track.length - 1; j >= 0; j--) {
+                const t = track[j];
+                const held = t.hover || t.focus;
+                if (dt && !held) {
+                  t.s = Math.min(t.s + speeds[t.depth] * dt, j + 1 < track.length ? track[j+1].s - gap : Infinity);
+                }
+                // Tab reaches even a queued thought, also while paused. Park
+                // invisible buttons offscreen so they cannot intercept taps.
+                const s = t.focus ? clamp(t.s, pad, length - pad) : t.move?.into ?? t.s;
+                const edge = Math.min(s, length - s);
+                const fade = clamp((edge - fadeStart) / fadeLength, 0, 1);
+                const opacity = still || held ? 1 : t.move?.into ? t.move.remaining : fade;
+                if (!opacity) {
+                  if (!t.hidden) {
+                    t.node.style.transform = translate(-t.w - 30, -t.h - 30);
+                    t.node.style.opacity = 0;
+                    t.hidden = true;
+                  }
+                  continue;
+                }
+                t.hidden = false;
+                const cross = mobile ? middle((head + s) / sheet) : middle(s / length) + offsets[lane];
+                const x = mobile ? clamp(cross - t.w / 2, 16, width - t.w - 16) : s - t.w / 2;
+                const y = (t.extra ?? (mobile ? head + s : cross)) - t.h / 2;
+                drawThought(t, x, y, dt);
+                t.node.style.opacity = opacity;
+              }
+              if (dt && track.length && track.at(-1).s > length - fadeStart) {
+                const last = track.pop();
+                last.s = track.length ? Math.min(fadeStart, track[0].s - gap) : fadeStart;
+                track.unshift(last);
+              }
+            }
+          };
+          paint(0);
+          playStream();
+          main.querySelector('.stream-item:focus-visible')?.scrollIntoView({block: 'nearest'});
+        };
+        for (const type of ['pointerenter','pointerleave','focus','blur']) {
+          main.addEventListener(type, event => {
+            if (!event.target.matches('.stream-item') || event.pointerType === 'touch') return;
+            const t = places.get(event.target.parentElement);
+            if (!t) return;
+            if (type === 'focus' || type === 'blur') t.focus = type === 'focus';
+            else t.hover = type === 'pointerenter';
+            paint(0);
+          }, true);
+        }
+        reduced.addEventListener('change', () => layoutStream());
+        new ResizeObserver(() => layoutStream()).observe(main);
+        document.fonts?.ready.then(() => layoutStream());
+        // Keep active work ahead of history in both visual and keyboard order.
+        const doneSelector = '[data-status="done"]';
+        const moveThought = (node, layer) => {
+          const focused = document.activeElement;
+          layer.insertBefore(node, layer.querySelector(doneSelector));
+          if (node.contains(focused)) focused.focus({preventScroll: true});
+        };
+        // Retain the scene, pause state and each button's animation phase even
+        // when live updates reorder cards or move a thought between layers.
+        const refreshStream = next => {
+          const kept = new Map(Array.from(main.querySelectorAll('.stream-float'), node => [node.dataset.cardId, node]));
+          for (const layer of main.querySelectorAll('.stream-foreground,.stream-layer')) {
+            for (const updated of next.querySelectorAll('.' + layer.className + ' .stream-float')) {
+              const node = kept.get(updated.dataset.cardId);
+              if (!node) {
+                moveThought(updated, layer);
+                continue;
+              }
+              kept.delete(node.dataset.cardId);
+              if (node.parentElement !== layer || node.matches(doneSelector) !== updated.matches(doneSelector)) moveThought(node, layer);
+              node.dataset.status = updated.dataset.status;
+              const button = node.firstElementChild;
+              const replacement = updated.firstElementChild;
+              if (!button.isEqualNode(replacement)) {
+                button.title = replacement.title;
+                button.replaceChildren(...replacement.childNodes);
+              }
+              if (!node.lastElementChild.isEqualNode(updated.lastElementChild)) node.lastElementChild.replaceWith(updated.lastElementChild);
+            }
+          }
+          for (const node of kept.values()) node.remove();
+        };
+        const switching = () => main.matches('.stream-view') !== (toggle.getAttribute('aria-checked') === 'true');
+        const hasDraft = () => Array.from(main.querySelectorAll('input[name=answer]')).some(input => input.value);
+        const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button,.stream-pause,.stream-item),.copy-button.copied,dialog[open]') ||
+          (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
+            (main.matches('.board-columns') && hasDraft())));
+        let clockOffset = Number(main.dataset.now) - Date.now();
         const updateStaleMarks = () => {
           const now = Date.now() + clockOffset;
+          let moved = false;
           document.querySelectorAll('.card-footer[data-updated]').forEach(footer => {
             const elapsed = now - Number(footer.dataset.updated);
             let mark = footer.parentElement.querySelector('.stale-mark');
@@ -328,8 +835,21 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const age = minutes < 60 ? minutes + 'm' : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
             mark.textContent = 'Stale · ' + age;
             mark.title = 'No update for ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
+            // Progress can become stale without an event. Defer moving an
+            // open dialog until close, so its controls and focus stay intact.
+            const thought = footer.closest('.stream-float');
+            if (thought && !thought.querySelector('dialog[open]')) {
+              thought.querySelector('.stream-status').textContent = mark.textContent;
+              if (thought.parentElement.matches('.stream-layer')) {
+                moveThought(thought, main.querySelector('.stream-foreground'));
+                moved = true;
+              }
+            }
           });
+          if (moved) layoutStream(true);
         };
+        layoutStream();
+        main.addEventListener('close', updateStaleMarks, true);
         updateStaleMarks();
         setInterval(updateStaleMarks, 30000);
         let pending = false;
@@ -338,13 +858,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           if (!pending || running || blocked()) return;
           pending = false;
           running = true;
+          const preference = toggle.getAttribute('aria-checked');
           try {
             const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const columns = doc.querySelector('main.board-columns');
+            const columns = doc.querySelector('main[data-now]');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (blocked()) {
+            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
               pending = true;
               return;
             }
@@ -355,8 +876,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const themeLink = root => root.querySelector('link[href^="/board-theme.css"]')?.getAttribute('href');
             if (doc.documentElement.dataset.boardMode !== document.documentElement.dataset.boardMode ||
                 themeLink(doc) !== themeLink(document)) {
-              location.reload();
-              return;
+              if (!hasDraft()) {
+                location.reload();
+                return;
+              }
             }
             const nextOffset = Number(columns.dataset.now) - Date.now();
             const colors = document.querySelector('link[href^="/avatar-colors.css"]');
@@ -372,15 +895,29 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.addEventListener('error', done);
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
-            if (blocked()) {
+            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
               pending = true;
               return;
             }
-            const main = document.querySelector('main.board-columns');
             const focusedLabel = document.activeElement?.classList.contains('column-cards') ? document.activeElement.getAttribute('aria-label') : null;
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
-            main.replaceChildren(...columns.childNodes);
+            // A closed dialog can hold a draft. Carry it only to the same
+            // question, including when the user switches layouts.
+            for (const draft of main.querySelectorAll('input[name=answer]')) {
+              if (!draft.value) continue;
+              const action = draft.form.getAttribute('action');
+              const target = columns.querySelector('form[action="' + action + '"] input[name=answer]');
+              if (target) target.value = draft.value;
+            }
+            if (main.matches('.stream-view') && columns.matches('.stream-view')) {
+              refreshStream(columns);
+            } else {
+              main.className = columns.className;
+              main.setAttribute('aria-label', columns.getAttribute('aria-label'));
+              main.replaceChildren(...columns.childNodes);
+            }
+            toggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
             clockOffset = nextOffset;
             updateStaleMarks();
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);
@@ -390,6 +927,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               if (focusedLabel !== null && label === focusedLabel) column.focus({ preventScroll: true });
               column.scrollTop = scrollTops.get(label) || 0;
             });
+            layoutStream(true);
           } catch {
             pending = true;
             return;
@@ -428,12 +966,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         stream.addEventListener('open', signal);
         setInterval(refresh, 500);
         setInterval(() => {
-          if (stream.readyState !== EventSource.OPEN && !blocked()) location.reload();
+          if (stream.readyState !== EventSource.OPEN && !blocked() && !hasDraft()) location.reload();
         }, 60000);
         setInterval(signal, 300000);`,
       ),
   );
-  app.get("/style.css", (_req, res) => res.type("css").send(boardCss));
+  app.get("/style.css", (_req, res) => res.type("css").send(boardCss + streamCss));
   app.use("/api", async (req, res, next) => {
     const s = await session(pool, req, config);
     if (!s) {
