@@ -588,6 +588,44 @@ async function main() {
       !document.documentElement.dataset.cspViolation), "Navigation or CSP violation during live update");
     check(boardErrors === 0, "Live board console errors");
   });
+  await step("Stream view replaces the board, pauses, opens card details and resumes", async () => {
+    const cog = page.getByRole("button", { name: "Settings", exact: true });
+    const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view" });
+    await cog.click();
+    await toggle.click();
+    const view = page.locator("main.stream-view");
+    await view.waitFor();
+    check(await page.locator(".board-columns, .board-column").count() === 0, "Board still present in stream view");
+
+    // Track the live update card, away from the pointer and the foreground question.
+    const thought = view.locator(".stream-layer .stream-float").first();
+    const position = () => thought.evaluate(el => el.getBoundingClientRect().x);
+    const waitForMotion = (x: number) => page.waitForFunction(before =>
+      Math.abs(document.querySelector(".stream-layer .stream-float")!.getBoundingClientRect().x - before) > 5, x);
+    await waitForMotion(await position());
+    const pause = view.getByRole("button", { name: "Pause stream" });
+    await pause.click();
+    const play = view.getByRole("button", { name: "Play stream" });
+    await play.waitFor();
+    const pausedAt = await position();
+    await page.waitForTimeout(400);
+    check(await position() === pausedAt, "Thought kept moving while paused");
+
+    await view.getByRole("button", { name: /Chrome smoke test/ }).click();
+    const details = page.getByRole("dialog", { name: "Chrome smoke test" });
+    await details.waitFor();
+    check(await details.getByRole("heading", { name: "Chrome smoke test" }).isVisible(), "Missing stream card details");
+    await details.getByRole("button", { name: "Close card" }).click();
+    await details.waitFor({ state: "hidden" });
+    await play.click();
+    await pause.waitFor();
+    await waitForMotion(pausedAt);
+
+    await cog.click();
+    await toggle.click();
+    await page.locator("main.board-columns").waitFor();
+    check(await page.locator(".board-column").count() === 4 && await view.count() === 0, "Board did not replace the stream");
+  });
   await step("Live board updates after Settings closes with Escape", async () => {
     const cog = page.getByRole("button", { name: "Settings", exact: true });
     const dialog = page.locator("#settings-panel");

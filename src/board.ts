@@ -162,7 +162,7 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 .stream-layer .stream-item { color: var(--thought); opacity: .9; transform: perspective(800px) translateZ(-32px); }
 .stream-layer [data-depth="1"] .stream-item { opacity: .8; transform: perspective(800px) translateZ(-84px); }
 .stream-layer [data-depth="2"] .stream-item { opacity: .7; filter: blur(.55px); transform: perspective(800px) translateZ(-144px); }
-.stream-layer [data-sink] .stream-item { opacity: .56; filter: blur(.45px); transform: perspective(800px) translateZ(-172px); }
+.stream-layer [data-status="done"] .stream-item { opacity: .56; filter: blur(.45px); transform: perspective(800px) translateZ(-172px); }
 .stream-float:is(:hover,:focus-within) { z-index: 2; }
 .stream-layer .stream-item:is(:hover,:focus) { opacity: 1; filter: none; transform: none; background: var(--surface); }
 .stream-foreground .stream-item:is(:hover,:focus) .stream-subject { text-decoration: underline; text-underline-offset: .15em; }
@@ -175,7 +175,7 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 @media (prefers-reduced-motion: no-preference) {
   .stream-foreground .stream-item { animation: surface .8s ease-out, float 6s .8s ease-in-out infinite; }
   .stream-foreground :nth-child(even) .stream-item { animation-duration: .8s, 7.5s; }
-  [data-sink] .stream-item { animation: sink 3.6s ease-out; }
+  [data-status="done"] .stream-item { animation: sink 3.6s ease-out; }
   .stream-view.paused .stream-item, .stream-float:is(:hover,:focus-within) .stream-item { animation-play-state: paused; }
   .stream-layer .stream-item:is(:hover,:focus) { transform: none !important; opacity: 1 !important; }
 }
@@ -411,7 +411,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         ? '<path d="M7 8a5 5 0 1 1 7 4.6Q12 13.5 12 16m0 4v.1"/>'
         : '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
       return '<div class="stream-float" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
-        '" data-depth="' + index % 3 + '"' + (c.status === "done" ? ' data-sink="true"' : '') + '>' +
+        '" data-depth="' + index % 3 + '">' +
         '<button type="button" class="stream-item" aria-haspopup="dialog" title="' + e(c.subject) + '">' +
         '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
         symbol + '</svg></span><span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
@@ -779,9 +779,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         new ResizeObserver(() => layoutStream()).observe(main);
         document.fonts?.ready.then(() => layoutStream());
         // Keep active work ahead of history in both visual and keyboard order.
+        const doneSelector = '[data-status="done"]';
         const moveThought = (node, layer) => {
           const focused = document.activeElement;
-          layer.insertBefore(node, layer.querySelector('[data-sink]'));
+          layer.insertBefore(node, layer.querySelector(doneSelector));
           if (node.contains(focused)) focused.focus({preventScroll: true});
         };
         // Retain the scene, pause state and each button's animation phase even
@@ -796,10 +797,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                 continue;
               }
               kept.delete(node.dataset.cardId);
-              if (node.parentElement !== layer || node.dataset.sink !== updated.dataset.sink) moveThought(node, layer);
+              if (node.parentElement !== layer || node.matches(doneSelector) !== updated.matches(doneSelector)) moveThought(node, layer);
               node.dataset.status = updated.dataset.status;
-              if (updated.dataset.sink) node.dataset.sink = 'true';
-              else delete node.dataset.sink;
               const button = node.firstElementChild;
               const replacement = updated.firstElementChild;
               if (!button.isEqualNode(replacement)) {

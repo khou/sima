@@ -355,7 +355,7 @@ test("stream view replaces the board, brings input and stale thoughts forward an
   expect([...flowing.matchAll(/data-depth="(\d+)"/g)].map(m => m[1]).sort()).toEqual(["0", "1", "2"]);
   expect(main).toContain('<span class="stream-status">Needs your input</span>');
   expect(main).toMatch(/<span class="stream-status">Stale · \d+[mhd]<\/span>/);
-  const sinking = main.match(/<div\b[^>]*data-sink="true"[^>]*>/g);
+  const sinking = main.match(/<div\b[^>]*data-status="done"[^>]*>/g);
   expect(sinking).toHaveLength(1);
   expect(sinking![0]).toContain('data-card-id="' + done + '"');
 
