@@ -71,6 +71,11 @@ const streamCss = `
 .stream-toggle:disabled::after { --knob: 12px; box-shadow: inset 0 0 0 1px var(--border);
   background: radial-gradient(circle at var(--knob) center, var(--text-muted) 7px, transparent 8px), var(--surface); }
 .stream-toggle:disabled[aria-checked=true]::after { --knob: 28px; }
+:root[data-theme=dark] .stream-toggle:not(:disabled)::after {
+  background: radial-gradient(circle at 12px center, #1e293b 8px, transparent 9px), white; }
+:root[data-theme=dark] .stream-toggle:not(:disabled)[aria-checked=true]::after {
+  background: radial-gradient(circle at 28px center, white 8px, transparent 9px), #2563eb; }
+
 
 
 /* Glass has the strongest daylight color. The solid surface also backs
@@ -521,6 +526,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         const main = document.querySelector('main[data-now]');
         const streamToggle = document.querySelector('[data-cookie=sima_stream]');
         const doneToggle = document.querySelector('[data-cookie=sima_stream_done]');
+        let renderedDone = doneToggle.getAttribute('aria-checked');
         const streamPreference = () => streamToggle.getAttribute('aria-checked') + doneToggle.getAttribute('aria-checked');
         document.querySelectorAll('.stream-toggle').forEach(toggle => toggle.addEventListener('click', () => {
           const on = toggle.getAttribute('aria-checked') !== 'true';
@@ -602,7 +608,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           };
           return {space, width, sheet, step, draw};
         };
-        const layoutStream = (animate = false) => {
+        const layoutStream = (animate = false, resetTracks = false) => {
           const space = main.querySelector('.stream-space');
           if (!space) {
             current = paint = null;
@@ -682,7 +688,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const fadeLength = mobile ? 24 : 90;
           back.forEach((t,i) => {
             const p = t.prev;
-            const returning = p && !still && !p.still && p.mobile === mobile && p.lane != null;
+            const returning = !resetTracks && p && !still && !p.still && p.mobile === mobile && p.lane != null;
             const lane = returning ? p.lane : i % lanes;
             t.mobile = mobile;
             t.lane = lane;
@@ -969,7 +975,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               if (focusedLabel !== null && label === focusedLabel) column.focus({ preventScroll: true });
               column.scrollTop = scrollTops.get(label) || 0;
             });
-            layoutStream(true);
+            const nextDone = doneToggle.getAttribute('aria-checked');
+            // History can have shifted active cards offscreen. Repack the
+            // tracks once when the preference changes, not on live updates.
+            layoutStream(true, renderedDone !== nextDone);
+            renderedDone = nextDone;
           } catch {
             pending = true;
             return;

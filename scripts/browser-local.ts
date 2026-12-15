@@ -676,6 +676,47 @@ async function main() {
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     check(await page.locator(".board-column").count() === 4 && await view.count() === 0, "Board did not replace the stream");
+    const stale = await idCall("start_workstream", { subject: "Stale card fixture" });
+    fixtureIds.push(stale);
+    await pool.query("UPDATE cards SET updated_at=now()-interval '1 hour' WHERE id=$1", [stale]);
+    const review = await idCall("start_workstream", { subject: "Review card fixture" });
+    fixtureIds.push(review);
+    await idCall("set_status", { workstream_id: review, status: "review" });
+    for (const width of [1280, 390]) {
+      const dark = await chrome!.newPage({ storageState: await page.context().storageState(), viewport: { width, height: 844 } });
+      try {
+        await dark.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+        await dark.addInitScript(() => localStorage.setItem("sima-theme", "dark"));
+        await dark.goto(base);
+        const settings = dark.getByRole("button", { name: "Settings", exact: true });
+        const history = dark.getByRole("switch", { name: "Show Done in Stream" });
+        const hasActive = () => dark.locator('.stream-layer :is([data-status="progress"],[data-status="review"])').evaluateAll(nodes =>
+          nodes.some(node => {
+            const r = node.firstElementChild!.getBoundingClientRect();
+            return getComputedStyle(node).opacity !== "0" && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+          }));
+        const checkBase = async () => {
+          check(await hasActive(), "Dark Stream shows no active card at " + width + "px");
+          check(await dark.locator('.stream-layer [data-status="progress"]').count() >= 6 && await dark.locator('.stream-layer [data-status="review"]').count() === 1, "Progress/Review dropped when history changed");
+          check(await dark.locator('.stream-attention [data-status="input"]').count() === 1 && await dark.locator('.stream-stale [data-status="progress"]').count() === 1, "Input/Stale dropped when history changed");
+        };
+        await dark.locator(".stream-space.placed").waitFor();
+        await checkBase();
+        await settings.click();
+        const track = () => history.evaluate(el => getComputedStyle(el, "::after").backgroundColor);
+        check(await track() === "rgb(255, 255, 255)", "Dark OFF track is not white");
+        await history.click();
+        await dark.locator('.stream-layer [data-status="done"]').first().waitFor({ state: "attached" });
+        await checkBase();
+        await settings.click();
+        check(await track() === "rgb(37, 99, 235)", "Dark ON track is not blue");
+        await history.click();
+        await dark.locator('.stream-layer [data-status="done"]').first().waitFor({ state: "detached" });
+        await checkBase();
+      } finally {
+        await dark.close();
+      }
+    }
     await pool.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [fixtureIds]);
   });
   await step("Stream groups input above the current and stale below it on desktop and mobile", async () => {
