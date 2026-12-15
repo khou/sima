@@ -342,10 +342,11 @@ test("stream view replaces the board, brings input and stale thoughts forward an
   expect(html).not.toContain("Fresh <work>");
   const main = html.match(/<main class="stream-view"[^>]*>.*?<\/main>/s)![0];
   const subjects = (page: string, layer: string) => {
-    const region = page.match(new RegExp('<section class="' + layer + '".*?</section>', "s"))![0];
+    const region = page.match(new RegExp('<section class="' + layer + '\\b.*?</section>', "s"))![0];
     return [...region.matchAll(/<span class="stream-subject">(.*?)<\/span>/g)].map(m => m[1]).sort();
   };
-  expect(subjects(main, "stream-foreground")).toEqual(["Choose a plan", "Stalled work"]);
+  expect(subjects(main, "stream-attention")).toEqual(["Choose a plan"]);
+  expect(subjects(main, "stream-stale")).toEqual(["Stalled work"]);
   expect(subjects(main, "stream-layer")).toEqual(["Check proposal", "Fresh &lt;work&gt;"]);
   const flowing = main.match(/<section class="stream-layer".*?<\/section>/s)![0];
   expect([...flowing.matchAll(/data-depth="(\d+)"/g)].map(m => m[1]).sort()).toEqual(["0", "1"]);
@@ -375,7 +376,8 @@ test("stream view replaces the board, brings input and stale thoughts forward an
   expect(inputDialog).toContain('aria-label="Your answer"');
   expect((await f.form(viewer, action, { answer: "yes" })).status).toBe(303);
   const updated = await (await f.req("/", { headers: { cookie: viewer.cookie } })).text();
-  expect(subjects(updated, "stream-foreground")).toEqual(["Stalled work"]);
+  expect(subjects(updated, "stream-attention")).toEqual([]);
+  expect(subjects(updated, "stream-stale")).toEqual(["Stalled work"]);
   expect(subjects(updated, "stream-layer")).toContain("Choose a plan");
 });
 
