@@ -28,7 +28,7 @@ test("post_item creates one input card and one question per open key and owner",
     question: item.ask, options: ["Okay", "Dismiss"],
     context: "**Draft**\n\n- [example.com](https://example.com/post)\n- [example.org](https://example.org/info?filter[]=*)",
   });
-  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const html = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
   const input = html.split('class="board-column column-input"')[1].split("</section>")[0];
   for (const part of [
     "Needs your input", 'class="bot-name">Marketing', 'class="card-project">Daily scan',

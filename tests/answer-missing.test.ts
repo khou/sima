@@ -93,7 +93,7 @@ test("failed answer POSTs report the reason only for browser navigation", async 
 });
 
 test("the board has a dismissible warning outside the live refresh area", async () => {
-  const response = await f.req("/?answer=closed", { headers: { cookie: h.cookie } });
+  const response = await f.req("/?answer=closed", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(response.status).toBe(200);
   expect(await response.text()).toMatch(
     /<\/header><div id="answer-banner" class="answer-banner" role="alert" hidden>.*aria-label="Dismiss".*<\/div><main class="board-columns"/,
