@@ -593,10 +593,23 @@ async function main() {
     const cog = page.getByRole("button", { name: "Settings", exact: true });
     const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view", exact: true });
     const showDone = page.locator("#settings-panel").getByRole("switch", { name: "Show Done in Stream" });
-    const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture" });
-    await idCall("set_status", { workstream_id: doneCard, status: "done" });
+    const fixtureIds = [];
+    for (let index = 0; index < 6; index++) {
+      const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture " + index });
+      await idCall("set_status", { workstream_id: doneCard, status: "done" });
+      fixtureIds.push(doneCard);
+      fixtureIds.push(await idCall("start_workstream", { subject: "Active stream fixture " + index }));
+    }
     await cog.click();
     check(await showDone.isDisabled(), "Show Done must be disabled on Board");
+    check(await toggle.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart) >= 10), "Stream switch has no hover inset");
+    const doneStyle = () => showDone.evaluate(el => ({
+      padding: parseFloat(getComputedStyle(el).paddingInlineStart),
+      border: parseFloat(getComputedStyle(el).borderInlineStartWidth),
+      track: getComputedStyle(el, "::after").backgroundColor,
+    }));
+    const disabledStyle = await doneStyle();
+    check(disabledStyle.padding >= 20 && disabledStyle.border === 0, "Nested switch lost its neutral indentation");
     const disabledBox = await showDone.boundingBox();
     check(disabledBox, "Disabled Show Done should still be visible");
     if (disabledBox) await page.mouse.click(disabledBox.x + disabledBox.width / 2, disabledBox.y + disabledBox.height / 2);
@@ -610,21 +623,26 @@ async function main() {
     check(await page.locator(".board-columns, .board-column").count() === 0, "Board still present in stream view");
 
     const completed = view.getByRole("button", { name: /Completed stream fixture/ });
+    const doneWrappers = view.locator('.stream-layer [data-status="done"]');
     check(await completed.count() === 0, "Done card visible in default Stream");
     await cog.click();
-    check(await showDone.isEnabled(), "Show Done must be enabled in Stream");
+    check(await showDone.isEnabled() && (await doneStyle()).track !== disabledStyle.track, "Enabled and disabled tracks must differ");
     await showDone.click();
-    await completed.waitFor({ state: "attached" });
+    await completed.first().waitFor({ state: "attached" });
+    check(await doneWrappers.evaluateAll(rows => rows.some(row => {
+      const r = row.firstElementChild!.getBoundingClientRect();
+      return getComputedStyle(row).opacity !== "0" && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    })), "Done was attached but offscreen when enabled with active work");
     await cog.click();
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     await cog.click();
     check(await showDone.isDisabled() && await showDone.getAttribute("aria-checked") === "true", "Board should preserve but disable the Done preference");
     await toggle.click();
-    await completed.waitFor({ state: "attached" });
+    await completed.first().waitFor({ state: "attached" });
     await cog.click();
     await showDone.click();
-    await completed.waitFor({ state: "detached" });
+    await completed.first().waitFor({ state: "detached" });
 
     // Track the live update card, away from the pointer and the foreground question.
     const thought = view.locator(".stream-layer .stream-float").first();
@@ -643,6 +661,10 @@ async function main() {
     await view.getByRole("button", { name: /Chrome smoke test/ }).click();
     const details = page.getByRole("dialog", { name: "Chrome smoke test" });
     await details.waitFor();
+    check(await details.evaluate(el => {
+      const width = el.getBoundingClientRect().width;
+      return width >= innerWidth * .72 && width <= innerWidth * .79;
+    }), "Desktop Stream details do not use approximately 75% of the viewport");
     check(await details.getByRole("heading", { name: "Chrome smoke test" }).isVisible(), "Missing stream card details");
     await details.getByRole("button", { name: "Close card" }).click();
     await details.waitFor({ state: "hidden" });
@@ -654,6 +676,7 @@ async function main() {
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     check(await page.locator(".board-column").count() === 4 && await view.count() === 0, "Board did not replace the stream");
+    await pool.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [fixtureIds]);
   });
   await step("Stream groups input above the current and stale below it on desktop and mobile", async () => {
     const attention = await idCall("start_workstream", { subject: "Review customer handoff" });
@@ -683,6 +706,14 @@ async function main() {
             [...top, ...bottom].every(r => r.left >= 0 && r.right <= innerWidth);
         });
         check(measured, "Stream zones overlap or exceed the viewport at " + width + "px");
+        if (width < 600) {
+          await preview.getByRole("button", { name: /Review customer handoff/ }).click();
+          const detail = preview.getByRole("dialog", { name: "Review customer handoff" });
+          check(await detail.evaluate(el => innerWidth - el.getBoundingClientRect().width >= 16 &&
+            innerWidth - el.getBoundingClientRect().width <= 36), "Mobile Stream details have incorrect margins");
+          await preview.keyboard.press("Escape");
+          await detail.waitFor({ state: "hidden" });
+        }
       } finally {
         await preview.close();
       }
