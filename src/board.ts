@@ -92,9 +92,9 @@ const streamCss = `
   background: var(--surface);
 }
 :root:is([data-theme=dark], :where([data-board-mode]):not([data-theme])) body.board:has(.stream-view) {
-  --surface: #06223c; --water: #03132f; --shallows: #00505e; --deep: #073b73;
-  --ink: #efffff; --quiet: #9de9f5; --thought: #bdf8ff;
-  --current: #3acbff; --crest: #21ffda; --foam: #dfffff; --glow: #00eaff;
+  --surface: #102033; --water: #0a1425; --shallows: #14394a; --deep: #152c50;
+  --ink: #f3f7ff; --quiet: #bbcfdf; --thought: #e1eeff;
+  --current: #689acf; --crest: #65b6b7; --foam: #b6d3e8; --glow: #67a5d6;
   --input: #ff997b; --coral: #ff815e; --stale: #ffcc65; --amber: #ffc14c;
   --border: #175272; --border-strong: #448ba2;
 }

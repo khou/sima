@@ -28,7 +28,7 @@ export const themeInitJs = `(() => {
   const root = document.documentElement;
   const fixed = root.dataset.themeFixed === 'glass';
   const validTheme = theme => theme === 'light' || theme === 'dark' || theme === 'glass';
-  let chosen = validTheme(root.dataset.boardMode) ? root.dataset.boardMode : root.hasAttribute('data-board-mode') ? 'dark' : 'glass';
+  let chosen = validTheme(root.dataset.boardMode) ? root.dataset.boardMode : root.dataset.boardMode !== undefined ? 'dark' : 'glass';
   if (!fixed) {
     try {
       const saved = localStorage.getItem('sima-theme');
@@ -123,7 +123,8 @@ export const themeCss = `
   --question-bg: #fff2e1; --question-text: #82400d;
 }
 :root[data-theme="light"] { ${light} }
-:root:is([data-theme="dark"], :where([data-board-mode]):not([data-theme])) { ${dark} }
+:root[data-board-mode]:where(:not([data-theme])),
+:root[data-theme="dark"] { ${dark} }
 ${glassRoot} { ${glass} }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--page-background); color: var(--text);

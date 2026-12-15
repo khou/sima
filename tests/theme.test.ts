@@ -5,7 +5,7 @@ import { consentCallback, fixture, expectedCsp } from "./helpers.js";
 import { themeCss } from "../src/theme.js";
 
 const f = fixture();
-const glassRoot = ':root:is([data-theme="glass"], :not([data-theme]))';
+const glassRoot = ':root:is([data-theme="glass"], :not([data-theme], [data-board-mode]))';
 
 test.each([
   ["/theme.css", "text/css"],
@@ -40,14 +40,14 @@ test.each([
   } else expect(body).toBe((await readFile("assets/logo.svg", "utf8")).trim());
 });
 
-test("head theme script defaults to Glass and honors valid board choices regardless of OS", async () => {
+test("head theme script defaults to Dark and honors valid board choices regardless of OS", async () => {
   const script = await (await f.req("/theme.js")).text();
   for (const [stored, darkOS, expected] of [
     ["light", true, "light"], ["dark", false, "dark"], ["glass", true, "glass"],
-    [null, true, "glass"], [null, false, "glass"], ["invalid", true, "glass"], ["Glass", false, "glass"],
-    [undefined, true, "glass"],
+    [null, true, "dark"], [null, false, "dark"], ["invalid", true, "dark"], ["Glass", false, "dark"],
+    [undefined, true, "dark"],
   ] as const) {
-    const dataset: { theme?: string } = {};
+    const dataset: { theme?: string; boardMode: string } = { boardMode: "system" };
     let changePreference: ((event: { matches: boolean }) => void) | undefined;
     runInNewContext(script, {
       document: { documentElement: { dataset }, querySelectorAll: () => [], addEventListener: () => {} },
@@ -83,10 +83,10 @@ test("head theme script fixes public pages to Glass without reading storage or w
   }
 });
 
-test("theme buttons save board choices without changing public pages and fall back to Glass on storage failure", async () => {
+test("theme buttons save board choices without changing public pages and remain usable on storage failure", async () => {
   const script = await (await f.req("/theme.js")).text();
   for (const [fixed, blocked, expected] of [
-    [true, false, "glass"], [false, false, "light"], [false, true, "glass"], [true, true, "glass"],
+    [true, false, "glass"], [false, false, "light"], [false, true, "light"], [true, true, "glass"],
   ] as const) {
     const dataset: { themeFixed?: string; theme?: string } = fixed ? { themeFixed: "glass" } : {};
     let click!: () => void;
@@ -126,7 +126,7 @@ test.each(["light", "dark", "glass", "system", "invalid", undefined])("workspace
         localStorage: { getItem: () => stored },
         matchMedia,
       });
-      expect(dataset.theme).toBe(fixed ? "glass" : valid(stored) ?? valid(boardMode) ?? "glass");
+      expect(dataset.theme).toBe(fixed ? "glass" : valid(stored) ?? valid(boardMode) ?? (boardMode === undefined ? "glass" : "dark"));
       expect(matchMedia).not.toHaveBeenCalled();
     }
   }
