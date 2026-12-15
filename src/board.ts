@@ -83,13 +83,15 @@ const streamCss = `
     radial-gradient(ellipse 75% 70% at 96% 68%, var(--deep), transparent),
     linear-gradient(160deg, var(--surface), var(--water) 52%, var(--surface));
 }
+/* Light is matte; only Glass keeps the luminous daylight gradient. */
 :root[data-theme=light] body.board:has(.stream-view) {
-  --surface: #f1ffff; --water: #d8f6fc; --shallows: #a4efe8; --deep: #b4e4ff;
-  --ink: #063452; --quiet: #075d71; --thought: #05517a;
-  --current: #0079a6; --crest: #009994; --glow: #00d5ea;
-  --input: #b4361e; --stale: #885301; --border: #95d5e3; --border-strong: #4787a1;
+  --surface: #f4f6f8;
+  --ink: #132538; --quiet: #3e5367; --thought: #234159;
+  --current: #3a658a; --crest: #527a98; --foam: #9fb5c7; --glow: #aabeca;
+  --input: #a32d15; --stale: #754700; --border: #a8b8c7; --border-strong: #647d92;
+  background: var(--surface);
 }
-:root[data-theme=dark] body.board:has(.stream-view) {
+:root:is([data-theme=dark], :where([data-board-mode]):not([data-theme])) body.board:has(.stream-view) {
   --surface: #06223c; --water: #03132f; --shallows: #00505e; --deep: #073b73;
   --ink: #efffff; --quiet: #9de9f5; --thought: #bdf8ff;
   --current: #3acbff; --crest: #21ffda; --foam: #dfffff; --glow: #00eaff;

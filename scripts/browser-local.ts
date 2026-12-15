@@ -258,7 +258,7 @@ async function main() {
     }), "Inter font failed to load");
     check(cspViolations === 0, "Board CSP violations");
   });
-  await step("Theme defaults to Glass regardless of OS, ignores invalid storage, and persists explicit choices", async () => {
+  await step("Theme defaults to Dark regardless of OS, ignores invalid storage, and persists explicit choices", async () => {
     await page.evaluate(() => localStorage.removeItem("sima-theme"));
     await page.emulateMedia({ colorScheme: "dark" });
     await page.reload();
@@ -273,16 +273,16 @@ async function main() {
       }
     };
     await cog.click();
-    await assertTheme("glass");
+    await assertTheme("dark");
     await page.emulateMedia({ colorScheme: "light" });
-    await assertTheme("glass");
+    await assertTheme("dark");
     await page.reload();
     await cog.click();
-    await assertTheme("glass");
+    await assertTheme("dark");
     await page.evaluate(() => localStorage.setItem("sima-theme", "invalid"));
     await page.reload();
     await cog.click();
-    await assertTheme("glass");
+    await assertTheme("dark");
     await options.getByRole("button", { name: "Dark", exact: true }).click();
     await assertTheme("dark");
     check(await page.evaluate(() => localStorage.getItem("sima-theme")) === "dark", "Theme not stored");
@@ -677,6 +677,16 @@ async function main() {
             [...top, ...bottom].every(r => r.left >= 0 && r.right <= innerWidth);
         });
         check(measured, "Stream zones overlap or exceed the viewport at " + width + "px");
+        for (const name of ["Light", "Glass", "Dark"]) {
+          await preview.getByRole("button", { name: "Settings" }).click();
+          await preview.getByRole("button", { name, exact: true }).click();
+          await preview.getByRole("button", { name: "Close settings" }).click();
+          const background = await preview.locator("body").evaluate(el => getComputedStyle(el).backgroundImage);
+          check(name === "Light" ? background === "none" : background.includes("radial-gradient"), "Wrong Stream surface for " + name);
+          if (process.env.SIMA_THEME_SCREENSHOTS)
+            await preview.screenshot({ path: process.env.SIMA_THEME_SCREENSHOTS + "/" + name.toLowerCase() + "-" + width + ".png" });
+        }
+
       } finally {
         await preview.close();
       }
