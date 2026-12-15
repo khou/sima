@@ -190,7 +190,10 @@ test.runIf(existsSync(chrome))("Enter in a note cannot approve an item, but keyb
   try {
     const page = await browser.newPage();
     const [key, value] = h.cookie.split("=");
-    await page.context().addCookies([{ name: key, value, url: f.base }]);
+    await page.context().addCookies([
+      { name: key, value, url: f.base },
+      { name: "sima_stream", value: "0", url: f.base },
+    ]);
     for (const choice of [null, "Dismiss", "Okay"]) {
       const { item_id } = (await call(client, "post_item", item)).result;
       await page.goto(f.base);
