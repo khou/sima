@@ -206,7 +206,10 @@ describe("workspace avatars", () => {
     expect((await get(path, other.cookie)).status).toBe(404);
     expect((await get("/avatars/invalid.png")).status).toBe(404);
     expect((await get("/avatars/" + "0".repeat(64) + ".png")).status).toBe(404);
-    const html = await (await get("/")).text();
+    const stream = await (await get("/")).text();
+    expect(stream).toContain('class="stream-float avatar-c-205090"');
+    expect(stream).toContain('<span class="stream-avatar"');
+    const html = await (await get("/", h.cookie + "; sima_stream=0")).text();
     expect(html.split('<img class="avatar-img" src="' + path + '" alt="Icon &amp; &quot;bot&quot;">')).toHaveLength(3);
     expect(html).toContain('class="avatar-c-205090"');
     expect(html).toContain('aria-hidden="true">A</span>');
@@ -230,7 +233,7 @@ describe("workspace avatars", () => {
     const css = await get("/avatar-colors.css");
     expect(css.headers.get("content-type")).toContain("text/css");
     const rules = await css.text();
-    expect(rules).toBe(".avatar-c-a03050{border-left-color:#a03050}");
+    expect(rules).toBe(".avatar-c-a03050{border-left-color:#a03050;--bot-color:#a03050}");
     const cacheBusted = await get("/avatar-colors.css?v=1");
     expect(cacheBusted.status).toBe(200);
     expect(await cacheBusted.text()).toBe(rules);

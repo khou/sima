@@ -21,7 +21,7 @@ function at(day: number) {
 }
 
 async function expectColumn(h: Human, status: string, subjects: string[]) {
-  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(response.status).toBe(200);
   const html = await response.text();
   const column = html.split('class="board-column column-' + status + '"')[1].split("</section>")[0];

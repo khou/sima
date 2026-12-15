@@ -68,6 +68,7 @@ async function main() {
 
   chrome = await step("Launch installed Chrome", () => chromium.launch({ channel: "chrome", executablePath: "/usr/bin/google-chrome", headless: true }));
   const page = await chrome.newPage();
+  await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
   page.setDefaultTimeout(10000);
   let boardErrors = 0;
   let cspViolations = 0;
@@ -590,12 +591,40 @@ async function main() {
   });
   await step("Stream view replaces the board, pauses, opens card details and resumes", async () => {
     const cog = page.getByRole("button", { name: "Settings", exact: true });
-    const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view" });
+    const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view", exact: true });
+    const showDone = page.locator("#settings-panel").getByRole("switch", { name: "Show Done in Stream" });
+    const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture" });
+    await idCall("set_status", { workstream_id: doneCard, status: "done" });
     await cog.click();
+    check(await showDone.isDisabled(), "Show Done must be disabled on Board");
+    const disabledBox = await showDone.boundingBox();
+    check(disabledBox, "Disabled Show Done should still be visible");
+    if (disabledBox) await page.mouse.click(disabledBox.x + disabledBox.width / 2, disabledBox.y + disabledBox.height / 2);
+    check(await showDone.getAttribute("aria-checked") === "false", "Click changed disabled Show Done");
+    await toggle.focus();
+    await page.keyboard.press("Tab");
+    check(!(await showDone.evaluate(el => el === document.activeElement)), "Disabled Show Done received keyboard focus");
     await toggle.click();
     const view = page.locator("main.stream-view");
     await view.waitFor();
     check(await page.locator(".board-columns, .board-column").count() === 0, "Board still present in stream view");
+
+    const completed = view.getByRole("button", { name: /Completed stream fixture/ });
+    check(await completed.count() === 0, "Done card visible in default Stream");
+    await cog.click();
+    check(await showDone.isEnabled(), "Show Done must be enabled in Stream");
+    await showDone.click();
+    await completed.waitFor({ state: "attached" });
+    await cog.click();
+    await toggle.click();
+    await page.locator("main.board-columns").waitFor();
+    await cog.click();
+    check(await showDone.isDisabled() && await showDone.getAttribute("aria-checked") === "true", "Board should preserve but disable the Done preference");
+    await toggle.click();
+    await completed.waitFor({ state: "attached" });
+    await cog.click();
+    await showDone.click();
+    await completed.waitFor({ state: "detached" });
 
     // Track the live update card, away from the pointer and the foreground question.
     const thought = view.locator(".stream-layer .stream-float").first();
@@ -625,6 +654,34 @@ async function main() {
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     check(await page.locator(".board-column").count() === 4 && await view.count() === 0, "Board did not replace the stream");
+  });
+  await step("Stream groups input above the current and stale below it on desktop and mobile", async () => {
+    const attention = await idCall("start_workstream", { subject: "Review customer handoff" });
+    await idCall("ask", { workstream_id: attention, question: "Ready to hand off?", options: ["Yes", "No"], context: "Synthetic handoff for the Stream test." });
+    const staleA = await idCall("start_workstream", { subject: "Refresh setup notes" });
+    const staleB = await idCall("start_workstream", { subject: "Check alert coverage" });
+    await pool.query("UPDATE cards SET updated_at=now()-interval '1 hour' WHERE id=ANY($1::uuid[])", [[staleA, staleB]]);
+    for (const width of [1280, 390]) {
+      const preview = await chrome!.newPage({ storageState: await page.context().storageState(), viewport: { width, height: 844 }, reducedMotion: "reduce" });
+      try {
+        await preview.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+        await preview.goto(base);
+        await preview.locator(".stream-space.placed").waitFor();
+        const measured = await preview.evaluate(() => {
+          const boxes = (region: string) => Array.from(document.querySelectorAll(region + " .stream-item"), node => node.getBoundingClientRect());
+          const top = boxes(".stream-attention"), middle = boxes(".stream-layer"), bottom = boxes(".stream-stale");
+          return top.length === 2 && middle.length > 0 && bottom.length === 2 &&
+            Math.max(...top.map(r => r.bottom)) < Math.min(...bottom.map(r => r.top)) &&
+            Math.max(...top.map(r => r.bottom)) < Math.max(...middle.map(r => r.top)) &&
+            Math.min(...bottom.map(r => r.top)) > Math.min(...middle.map(r => r.bottom)) &&
+            [...top, ...bottom].every(r => r.left >= 0 && r.right <= innerWidth);
+        });
+        check(measured, "Stream zones overlap or exceed the viewport at " + width + "px");
+      } finally {
+        await preview.close();
+      }
+    }
+    for (const id of [attention, staleA, staleB]) await idCall("set_status", { workstream_id: id, status: "done" });
   });
   await step("Live board updates after Settings closes with Escape", async () => {
     const cog = page.getByRole("button", { name: "Settings", exact: true });

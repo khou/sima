@@ -28,7 +28,7 @@ test("post_item creates one input card and one question per open key and owner",
     question: item.ask, options: ["Okay", "Dismiss"],
     context: "**Draft**\n\n- [example.com](https://example.com/post)\n- [example.org](https://example.org/info?filter[]=*)",
   });
-  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const html = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
   const input = html.split('class="board-column column-input"')[1].split("</section>")[0];
   for (const part of [
     "Needs your input", 'class="bot-name">Marketing', 'class="card-project">Daily scan',
@@ -190,7 +190,10 @@ test.runIf(existsSync(chrome))("Enter in a note cannot approve an item, but keyb
   try {
     const page = await browser.newPage();
     const [key, value] = h.cookie.split("=");
-    await page.context().addCookies([{ name: key, value, url: f.base }]);
+    await page.context().addCookies([
+      { name: key, value, url: f.base },
+      { name: "sima_stream", value: "0", url: f.base },
+    ]);
     for (const choice of [null, "Dismiss", "Okay"]) {
       const { item_id } = (await call(client, "post_item", item)).result;
       await page.goto(f.base);

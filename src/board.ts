@@ -62,6 +62,8 @@ const streamScene = `<div class="stream-scene" aria-hidden="true">
 
 const streamCss = `
 .stream-toggle { width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; }
+.stream-toggle-nested { padding-inline-start: 16px; border-inline-start: 2px solid var(--border); }
+.stream-toggle-nested:disabled { opacity: .6; cursor: default; }
 .stream-toggle::after { content: ""; width: 40px; height: 24px; border-radius: 16px;
   background: radial-gradient(circle at 12px center, var(--bg) 8px, transparent 9px), var(--border-strong); }
 .stream-toggle[aria-checked=true]::after {
@@ -121,7 +123,7 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 .stream-scene i:nth-of-type(2n)::before { width: 12px; }
 .stream-empty { display: none; position: absolute; inset: 18% 20px auto; text-align: center; text-wrap: balance;
   font-weight: 550; font-size: calc(18px * var(--font-scale, 1)); text-shadow: 0 0 4px var(--surface), 0 0 12px var(--surface); }
-.stream-foreground:empty + .stream-layer:empty + .stream-empty { display: block; }
+.stream-attention:empty + .stream-layer:empty + .stream-stale:empty + .stream-empty { display: block; }
 .stream-pause { position: fixed; z-index: 3; bottom: 12px; right: max(12px, 3vw); display: grid; place-items: center;
   border-radius: 50%; padding: 0; width: 40px; height: 40px; background: var(--panel); border-color: var(--border); }
 .stream-pause:hover { background: var(--card); }
@@ -158,6 +160,11 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
     0 0 0 11px var(--surface), 0 0 0 12px color-mix(in srgb, var(--stage) 12%, transparent); }
 .stream-mark svg { display: none; width: 60%; }
 .stream-foreground .stream-mark svg { display: block; }
+.stream-avatar { display: inline-flex; flex: none; border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--bot-color, var(--stage)); }
+.stream-avatar .bot-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stream-avatar .avatar, .stream-avatar .avatar-img { width: 23px; height: 23px; font-size: 12px; }
+.stream-foreground .stream-avatar .avatar, .stream-foreground .stream-avatar .avatar-img { width: 32px; height: 32px; }
 .stream-layer .stream-mark { background: var(--crest); }
 .stream-layer .stream-item { color: var(--thought); opacity: .9; transform: perspective(800px) translateZ(-32px); }
 .stream-layer [data-depth="1"] .stream-item { opacity: .8; transform: perspective(800px) translateZ(-84px); }
@@ -263,7 +270,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     );
     // The live board requests this no-store stylesheet again with each refresh.
     res.type("css").send(rows.filter(r => avatarColor.test(r.color)).map(r =>
-      ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + "}"
+      ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + ";--bot-color:" + r.color + "}"
     ).join("\n"));
   });
   app.get("/board-theme.css", async (req, res) => {
@@ -343,7 +350,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       ["done", "Done", "Nothing finished yet"],
     ];
     const now = Date.now();
-    const streamView = req.cookies.sima_stream === "1";
+    const streamView = req.cookies.sima_stream !== "0";
+    const showDoneInStream = req.cookies.sima_stream_done === "1";
     type Card = (typeof cards)[number];
     const isStale = (c: Card) => c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS;
     const renderCard = (c: Card) => {
@@ -410,29 +418,32 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const symbol = c.status === "input"
         ? '<path d="M7 8a5 5 0 1 1 7 4.6Q12 13.5 12 16m0 4v.1"/>'
         : '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
-      return '<div class="stream-float" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
+      const color = avatarColor.test(c.avatar_color ?? "") ? " avatar-c-" + c.avatar_color.slice(1) : "";
+      return '<div class="stream-float' + color + '" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
         '" data-depth="' + index % 3 + '">' +
         '<button type="button" class="stream-item" aria-haspopup="dialog" title="' + e(c.subject) + '">' +
-        '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
-        symbol + '</svg></span><span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
+        (c.bot_name ? '<span class="stream-avatar" title="' + e(c.bot_name) + '">' + botBadge(c.bot_name, c.avatar_hash) + '</span>' : '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+        symbol + '</svg></span>') + '<span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
         '<span class="stream-status">' + status + '</span></span></button>' +
         '<dialog class="stream-dialog" closedby="any" aria-label="' + e(c.subject) + '">' +
         '<form method="dialog"><span class="status-dot" aria-hidden="true"></span>' + label +
         '<button aria-label="Close card">&times;</button></form>' + renderCard(c) + '</dialog></div>';
     };
     const renderStream = () => {
-      const foreground: Card[] = [], flowing: Card[] = [], done: Card[] = [];
+      const attention: Card[] = [], stale: Card[] = [], flowing: Card[] = [], done: Card[] = [];
       for (const c of cards) {
-        if (c.status === "input" || isStale(c)) foreground.push(c);
-        else if (c.status === "done") done.push(c);
+        if (c.status === "input") attention.push(c);
+        else if (isStale(c)) stale.push(c);
+        else if (c.status === "done") { if (showDoneInStream) done.push(c); }
         else flowing.push(c);
       }
       return '<button type="button" class="stream-pause" aria-label="Pause stream" title="Pause stream">' +
         '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">' +
         '<path d="M4 2h3v12H4zM9 2h3v12H9z"/><path d="M4 2l10 6-10 6z"/></svg></button>' +
-        '<div class="stream-space">' + streamScene + '<section class="stream-foreground" aria-label="Needs attention">' +
-        foreground.map(renderThought).join("") + '</section><section class="stream-layer" aria-label="Stream">' +
-        flowing.concat(done).map(renderThought).join("") + '</section><p class="stream-empty">' + emptyBoard + '</p></div>';
+        '<div class="stream-space">' + streamScene + '<section class="stream-attention stream-foreground" aria-label="Needs attention">' +
+        attention.map(renderThought).join("") + '</section><section class="stream-layer" aria-label="Stream">' +
+        flowing.concat(done).map(renderThought).join("") + '</section><section class="stream-stale stream-foreground" aria-label="Stale">' +
+        stale.map(renderThought).join("") + '</section><p class="stream-empty">' + emptyBoard + '</p></div>';
     };
     res.send(
       page(
@@ -451,7 +462,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             )
             .join("") +
           '</div></details>' + settingsPanelHtml(
-            '<button type="button" class="settings-row stream-toggle" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
+            '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
+            '<button type="button" class="settings-row stream-toggle stream-toggle-nested" data-cookie="sima_stream_done" role="switch" aria-checked="' + showDoneInStream + '"' + (streamView ? '' : ' disabled') + '>Show Done in Stream</button>' +
             `<div class="board-panel"><h2>Bot setup</h2>
           <p>Paste this to your bot(s).</p>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
@@ -495,15 +507,19 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           }
         });
         const main = document.querySelector('main[data-now]');
-        const toggle = document.querySelector('.stream-toggle');
-        toggle.addEventListener('click', () => {
+        const streamToggle = document.querySelector('[data-cookie=sima_stream]');
+        const doneToggle = document.querySelector('[data-cookie=sima_stream_done]');
+        const streamPreference = () => streamToggle.getAttribute('aria-checked') + doneToggle.getAttribute('aria-checked');
+        document.querySelectorAll('.stream-toggle').forEach(toggle => toggle.addEventListener('click', () => {
           const on = toggle.getAttribute('aria-checked') !== 'true';
-          document.cookie = 'sima_stream=1; Path=/; SameSite=Lax; Max-Age=' + (on ? 31536000 : 0) +
+          document.cookie = toggle.dataset.cookie + '=' + (on ? '1' : '0') +
+            '; Path=/; SameSite=Lax; Max-Age=31536000' +
             (location.protocol === 'https:' ? '; Secure' : '');
           toggle.setAttribute('aria-checked', String(on));
+          if (toggle === streamToggle) doneToggle.disabled = !on;
           toggle.closest('dialog').close();
           signal();
-        });
+        }));
         main.addEventListener('click', event => {
           const item = event.target.closest('.stream-item');
           if (item) item.nextElementSibling.showModal();
@@ -590,55 +606,55 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             return {node, w: node.offsetWidth, h: node.offsetHeight, prev, hover: prev?.hover,
               focus: focus === node.firstElementChild};
           });
-          const front = measure('.stream-foreground'), back = measure('.stream-layer');
+          const attention = measure('.stream-attention'), stale = measure('.stream-stale'), back = measure('.stream-layer');
+          const front = [...attention, ...stale];
           const widest = Math.max(1, ...front.map(t => t.w));
           const tallest = Math.max(60, ...front.map(t => t.h));
           const span = Math.max(160, ...back.map(t => t.w));
           const depth = Math.max(56, ...back.map(t => t.h));
           const capacity = mobile ? 1 : Math.max(1, Math.floor((width - 32) / (widest + 32)));
-          const above = Math.min(mobile ? 3 : capacity, Math.ceil(front.length / 2));
-          const below = Math.ceil((front.length - above) / capacity);
+          const above = Math.ceil(attention.length / capacity);
+          const below = Math.ceil(stale.length / capacity);
           const row = tallest + (mobile ? 28 : 48);
           const lanes = mobile ? 1 : 3;
           const gap = mobile ? depth + 24 : span + 64;
           const step = depth + Math.min(span * .27, 70) + 12;
-          const head = mobile ? above * row : 0;
+          const head = (mobile ? above : Math.max(0, above - 1)) * row;
           const length = mobile ? Math.max(220, height - head - below * row, still ? back.length * gap : 0) : width;
           const swing = Math.min(width * (mobile ? .23 : .078), 110);
           const phase = .055;
           const clearance = step + depth / 2 + 12;
-          const sheet = mobile ? head + length + below * row :
-            Math.max(height, 2 * (clearance + swing * .54 + (front.length ? tallest + 16 : 0)));
-          const center = sheet / 2;
+          const centralHeight = Math.max(height, 2 * (clearance + swing * .54 + (front.length ? tallest + 16 : 0)));
+          const center = head + centralHeight / 2;
+          const perLane = Math.max(1, Math.floor(width / gap));
+          const extraGroups = still && !mobile ? Math.max(0, Math.ceil(back.length / (perLane * lanes)) - 1) : 0;
+          const extraHeight = extraGroups * lanes * (depth + 24);
+          const sheet = mobile ? head + length + below * row : head + centralHeight + extraHeight + Math.max(0, below - (extraHeight ? 0 : 1)) * row;
           const wave = t => swing * Math.sin((phase - t) * 2 * Math.PI);
           const middle = t => mobile ? width / 2 + wave(t) : center + wave(t) * .54;
           const offsets = [0, step, -step];
-          const perLane = Math.max(1, Math.floor(width / gap));
-          const bottom = sheet + (mobile ? 0 : Math.max(0, below - 1) * row);
-          if (current?.space !== space || current.width !== width || current.sheet !== sheet || current.step !== step) {
-            current = sampleCurrent(space, width, sheet, mobile, middle, step, offsets);
+          if (current?.space !== space || current.width !== width || current.sheet !== sheet || current.step !== step || current.center !== center) {
+            current = {...sampleCurrent(space, width, sheet, mobile, middle, step, offsets), center};
           }
 
-          // Attention sits just outside the fast water. Leave a passage through
-          // the middle on phones, and continue below the fold on busy boards.
-          front.forEach((t, i) => {
-            const upper = i < above;
-            const j = upper ? i : i - above;
+          // Put input above the current and stale work below it. Additional
+          // rows extend outward without pushing either group across the wave.
+          for (const [group, upper] of [[attention, true], [stale, false]]) group.forEach((t, j) => {
             const r = Math.floor(j / capacity);
-            const count = upper ? above : Math.min(capacity, front.length - above - r * capacity);
-            const u = count === 1 ? front.length === 1 ? .5 : upper ? .36 : .64 : (j % capacity + .5) / count;
+            const count = Math.min(capacity, group.length - r * capacity);
+            const u = (j % capacity + .5) / count;
             if (mobile) {
-              t.left = clamp((width - t.w) * (.5 + .36 * Math.sin(2.4 * i - 1)), 16, width - t.w - 16);
+              t.left = clamp((width - t.w) / 2, 16, width - t.w - 16);
               t.top = (j + .5) * row + (upper ? 0 : head + length) - t.h / 2;
             } else {
               t.left = clamp(u * width - t.w / 2, 20, width - t.w - 20);
-              // Reserve the full bend under the title, including a passing
-              // label's half-width on either side and any peak in that interval.
+              // Reserve the full bend beneath or above the card.
               const left = (t.left - span / 2) / width, right = (t.left + t.w + span / 2) / width;
               const edge = middle(clamp(phase + (upper ? .25 : .75), left, right));
-              const y = center + wave(u) * .68 + (upper ? -1 : 1) * center * .64 - t.h / 2;
-              if (r) t.top = sheet + (r - .5) * row - t.h / 2;
-              else if (upper) t.top = clamp(y, 16, Math.min(middle(left), middle(right), edge) - clearance - t.h);
+              const y = center + wave(u) * .68 + (upper ? -1 : 1) * centralHeight * .32 - t.h / 2;
+              if (upper && r < above - 1) t.top = (r + .5) * row - t.h / 2;
+              else if (upper) t.top = clamp(y, head + 16, Math.min(middle(left), middle(right), edge) - clearance - t.h);
+              else if (r || extraHeight) t.top = head + centralHeight + extraHeight + (r + (extraHeight ? .5 : -.5)) * row - t.h / 2;
               else t.top = clamp(y, Math.max(middle(left), middle(right), edge) + clearance, sheet - t.h - 16);
             }
             t.node.style.opacity = '';
@@ -652,7 +668,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const speeds = mobile ? [42,34,27] : [62,44,29];
           const fadeStart = mobile ? depth / 2 - 6 : -25;
           const fadeLength = mobile ? 24 : 90;
-          let totalHeight = bottom;
           back.forEach((t,i) => {
             const p = t.prev;
             const returning = p && !still && !p.still && p.mobile === mobile && p.lane != null;
@@ -669,13 +684,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               const n = Math.min(perLane, Math.ceil((back.length - lane) / lanes) - group * perLane);
               t.s = mobile ? (i + .5) * length / back.length : (Math.floor(i / lanes) % perLane + .5) * width / n;
               if (!mobile && group) {
-                t.extra = bottom + ((group - 1) * lanes + lane + .5) * (depth + 24);
-                totalHeight = Math.max(totalHeight, t.extra + (depth + 24) / 2);
+                t.extra = head + centralHeight + ((group - 1) * lanes + lane + .5) * (depth + 24);
               }
             }
             tracks[lane].push(t);
           });
-          space.style.height = Math.ceil(totalHeight) + 'px';
+          space.style.height = Math.ceil(sheet) + 'px';
           for (const [lane, track] of tracks.entries()) {
             if (!track.length || still) continue;
             const old = track.filter(t => t.s != null);
@@ -789,8 +803,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         // when live updates reorder cards or move a thought between layers.
         const refreshStream = next => {
           const kept = new Map(Array.from(main.querySelectorAll('.stream-float'), node => [node.dataset.cardId, node]));
-          for (const layer of main.querySelectorAll('.stream-foreground,.stream-layer')) {
-            for (const updated of next.querySelectorAll('.' + layer.className + ' .stream-float')) {
+          for (const layer of main.querySelectorAll('.stream-attention,.stream-layer,.stream-stale')) {
+            for (const updated of next.querySelectorAll('.' + layer.classList[0] + ' .stream-float')) {
               const node = kept.get(updated.dataset.cardId);
               if (!node) {
                 moveThought(updated, layer);
@@ -798,6 +812,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               }
               kept.delete(node.dataset.cardId);
               if (node.parentElement !== layer || node.matches(doneSelector) !== updated.matches(doneSelector)) moveThought(node, layer);
+              node.className = updated.className;
               node.dataset.status = updated.dataset.status;
               const button = node.firstElementChild;
               const replacement = updated.firstElementChild;
@@ -810,7 +825,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           }
           for (const node of kept.values()) node.remove();
         };
-        const switching = () => main.matches('.stream-view') !== (toggle.getAttribute('aria-checked') === 'true');
+        const switching = () => main.matches('.stream-view') !== (streamToggle.getAttribute('aria-checked') === 'true');
         const hasDraft = () => Array.from(main.querySelectorAll('input[name=answer]')).some(input => input.value);
         const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button,.stream-pause,.stream-item),.copy-button.copied,dialog[open]') ||
           (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
@@ -841,7 +856,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             if (thought && !thought.querySelector('dialog[open]')) {
               thought.querySelector('.stream-status').textContent = mark.textContent;
               if (thought.parentElement.matches('.stream-layer')) {
-                moveThought(thought, main.querySelector('.stream-foreground'));
+                moveThought(thought, main.querySelector('.stream-stale'));
                 moved = true;
               }
             }
@@ -858,14 +873,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           if (!pending || running || blocked()) return;
           pending = false;
           running = true;
-          const preference = toggle.getAttribute('aria-checked');
+          const preference = streamPreference();
           try {
             const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
             const columns = doc.querySelector('main[data-now]');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
+            if (blocked() || preference !== streamPreference()) {
               pending = true;
               return;
             }
@@ -895,7 +910,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.addEventListener('error', done);
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
-            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
+            if (blocked() || preference !== streamPreference()) {
               pending = true;
               return;
             }
@@ -917,7 +932,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               main.setAttribute('aria-label', columns.getAttribute('aria-label'));
               main.replaceChildren(...columns.childNodes);
             }
-            toggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
+            streamToggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
+            doneToggle.disabled = !main.matches('.stream-view');
             clockOffset = nextOffset;
             updateStaleMarks();
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);

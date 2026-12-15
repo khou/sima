@@ -7,7 +7,7 @@ const hint = "A human asked for more context on these cards. Call add_context fo
 const stored = async (id: string) =>
   (await f.pool.query("SELECT * FROM cards WHERE id=$1", [id])).rows[0];
 const html = async (h: Human) =>
-  (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
 
 test("context requests require a session, valid CSRF, same origin and an owned thread", async () => {
   const a = await f.human(201), b = await f.human(202);

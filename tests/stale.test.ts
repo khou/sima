@@ -20,7 +20,7 @@ async function age(id: string, interval: string) {
 }
 
 async function boardHtml(h: Human) {
-  return (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  return (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
 }
 
 function cardHtml(html: string, subject: string) {

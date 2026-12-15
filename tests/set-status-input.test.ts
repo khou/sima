@@ -13,7 +13,7 @@ test("input shows the need and delivers the owner's answer twice", async () => {
   expect((await f.board(h)).cards[0]).toMatchObject({
     id: workstream_id, status: "input", question_id: q, question: need, options: ["Done"], context: "",
   });
-  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const html = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
   const column = inputColumn(html);
   expect(column).toContain("Needs your input");
   expect(column).toContain(need);
@@ -59,7 +59,7 @@ test.each([[47, "progress", "Proceed?"], [48, "review", "a".repeat(1000)], [49, 
     const workstream_id = (await call(c, "start_workstream", { subject: "Work" })).result.id;
     const asked = { ...question(workstream_id), question: text };
     const q = (await call(c, "ask", asked)).result.id;
-    const boardHtml = async () => (await f.req("/", { headers: { cookie: h.cookie } })).text();
+    const boardHtml = async () => (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
     expect((await f.board(h)).cards[0]).toMatchObject({ status: "input", question_id: q, question: asked.question });
     const column = inputColumn(await boardHtml());
     expect(column).toContain("Needs your input");
