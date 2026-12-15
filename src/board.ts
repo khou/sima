@@ -207,6 +207,13 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
   .stream-foreground .stream-mark { width: 28px; }
   .stream-layer .stream-float .stream-item { filter: none; min-height: 56px; }
 }
+/* Stale work is a quiet reminder, below work that needs attention. */
+.stream-stale .stream-item { gap: 12px; padding: 8px; font-size: calc(16px * var(--font-scale, 1));
+  font-weight: 560; line-height: 1.3; letter-spacing: -.02em; }
+.stream-stale .stream-status { font-size: calc(10px * var(--font-scale, 1)); }
+.stream-stale .stream-mark,
+.stream-stale .stream-avatar .avatar, .stream-stale .stream-avatar .avatar-img { width: 23px; }
+.stream-stale .stream-avatar .avatar, .stream-stale .stream-avatar .avatar-img { height: 23px; }
 @media (max-width: 640px) {
   .stream-view { margin-inline: -12px; }
 }

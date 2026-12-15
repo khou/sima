@@ -670,6 +670,12 @@ async function main() {
         const measured = await preview.evaluate(() => {
           const boxes = (region: string) => Array.from(document.querySelectorAll(region + " .stream-item"), node => node.getBoundingClientRect());
           const top = boxes(".stream-attention"), middle = boxes(".stream-layer"), bottom = boxes(".stream-stale");
+          const font = (selector: string) => parseFloat(getComputedStyle(document.querySelector(selector)!).fontSize);
+          const staleSize = font(".stream-stale .stream-item");
+          const inputSize = font(".stream-attention .stream-item");
+          if (staleSize !== font(".stream-layer .stream-item") || staleSize >= inputSize) return false;
+          const icon = (region: string) => getComputedStyle(document.querySelector(region + " .stream-avatar .avatar")!).width;
+          if (icon(".stream-stale") !== icon(".stream-layer") || icon(".stream-stale") === icon(".stream-attention")) return false;
           return top.length === 2 && middle.length > 0 && bottom.length === 2 &&
             Math.max(...top.map(r => r.bottom)) < Math.min(...bottom.map(r => r.top)) &&
             Math.max(...top.map(r => r.bottom)) < Math.max(...middle.map(r => r.top)) &&
