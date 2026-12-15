@@ -674,7 +674,7 @@ async function main() {
           const staleSize = font(".stream-stale .stream-item");
           const inputSize = font(".stream-attention .stream-item");
           if (staleSize !== font(".stream-layer .stream-item") || staleSize >= inputSize) return false;
-          const icon = (region: string) => getComputedStyle(document.querySelector(region + " .stream-avatar .avatar")!).width;
+          const icon = (region: string) => getComputedStyle(document.querySelector(region + " .stream-avatar .avatar")!).height;
           if (icon(".stream-stale") !== icon(".stream-layer") || icon(".stream-stale") === icon(".stream-attention")) return false;
           return top.length === 2 && middle.length > 0 && bottom.length === 2 &&
             Math.max(...top.map(r => r.bottom)) < Math.min(...bottom.map(r => r.top)) &&
