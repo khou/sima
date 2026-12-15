@@ -158,6 +158,11 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
     0 0 0 11px var(--surface), 0 0 0 12px color-mix(in srgb, var(--stage) 12%, transparent); }
 .stream-mark svg { display: none; width: 60%; }
 .stream-foreground .stream-mark svg { display: block; }
+.stream-avatar { display: inline-flex; flex: none; border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--bot-color, var(--stage)); }
+.stream-avatar .bot-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stream-avatar .avatar, .stream-avatar .avatar-img { width: 23px; height: 23px; font-size: 12px; }
+.stream-foreground .stream-avatar .avatar, .stream-foreground .stream-avatar .avatar-img { width: 32px; height: 32px; }
 .stream-layer .stream-mark { background: var(--crest); }
 .stream-layer .stream-item { color: var(--thought); opacity: .9; transform: perspective(800px) translateZ(-32px); }
 .stream-layer [data-depth="1"] .stream-item { opacity: .8; transform: perspective(800px) translateZ(-84px); }
@@ -263,7 +268,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     );
     // The live board requests this no-store stylesheet again with each refresh.
     res.type("css").send(rows.filter(r => avatarColor.test(r.color)).map(r =>
-      ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + "}"
+      ".avatar-c-" + r.color.slice(1) + "{border-left-color:" + r.color + ";--bot-color:" + r.color + "}"
     ).join("\n"));
   });
   app.get("/board-theme.css", async (req, res) => {
@@ -343,7 +348,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       ["done", "Done", "Nothing finished yet"],
     ];
     const now = Date.now();
-    const streamView = req.cookies.sima_stream === "1";
+    const streamView = req.cookies.sima_stream !== "0";
+    const showDoneInStream = req.cookies.sima_stream_done === "1";
     type Card = (typeof cards)[number];
     const isStale = (c: Card) => c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS;
     const renderCard = (c: Card) => {
@@ -410,11 +416,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const symbol = c.status === "input"
         ? '<path d="M7 8a5 5 0 1 1 7 4.6Q12 13.5 12 16m0 4v.1"/>'
         : '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
-      return '<div class="stream-float" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
+      const color = avatarColor.test(c.avatar_color ?? "") ? " avatar-c-" + c.avatar_color.slice(1) : "";
+      return '<div class="stream-float' + color + '" data-card-id="' + e(c.id) + '" data-status="' + e(c.status) +
         '" data-depth="' + index % 3 + '">' +
         '<button type="button" class="stream-item" aria-haspopup="dialog" title="' + e(c.subject) + '">' +
-        '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
-        symbol + '</svg></span><span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
+        (c.bot_name ? '<span class="stream-avatar" title="' + e(c.bot_name) + '">' + botBadge(c.bot_name, c.avatar_hash) + '</span>' : '<span class="stream-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+        symbol + '</svg></span>') + '<span class="stream-copy"><span class="stream-subject">' + e(c.subject) + '</span>' +
         '<span class="stream-status">' + status + '</span></span></button>' +
         '<dialog class="stream-dialog" closedby="any" aria-label="' + e(c.subject) + '">' +
         '<form method="dialog"><span class="status-dot" aria-hidden="true"></span>' + label +
@@ -424,7 +431,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const foreground: Card[] = [], flowing: Card[] = [], done: Card[] = [];
       for (const c of cards) {
         if (c.status === "input" || isStale(c)) foreground.push(c);
-        else if (c.status === "done") done.push(c);
+        else if (c.status === "done") { if (showDoneInStream) done.push(c); }
         else flowing.push(c);
       }
       return '<button type="button" class="stream-pause" aria-label="Pause stream" title="Pause stream">' +
@@ -451,7 +458,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             )
             .join("") +
           '</div></details>' + settingsPanelHtml(
-            '<button type="button" class="settings-row stream-toggle" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
+            '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
+            '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream_done" role="switch" aria-checked="' + showDoneInStream + '">Show Done in Stream</button>' +
             `<div class="board-panel"><h2>Bot setup</h2>
           <p>Paste this to your bot(s).</p>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
@@ -495,15 +503,18 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           }
         });
         const main = document.querySelector('main[data-now]');
-        const toggle = document.querySelector('.stream-toggle');
-        toggle.addEventListener('click', () => {
+        const streamToggle = document.querySelector('[data-cookie=sima_stream]');
+        const doneToggle = document.querySelector('[data-cookie=sima_stream_done]');
+        const streamPreference = () => streamToggle.getAttribute('aria-checked') + doneToggle.getAttribute('aria-checked');
+        document.querySelectorAll('.stream-toggle').forEach(toggle => toggle.addEventListener('click', () => {
           const on = toggle.getAttribute('aria-checked') !== 'true';
-          document.cookie = 'sima_stream=1; Path=/; SameSite=Lax; Max-Age=' + (on ? 31536000 : 0) +
+          document.cookie = toggle.dataset.cookie + '=' + (on ? '1' : '0') +
+            '; Path=/; SameSite=Lax; Max-Age=31536000' +
             (location.protocol === 'https:' ? '; Secure' : '');
           toggle.setAttribute('aria-checked', String(on));
           toggle.closest('dialog').close();
           signal();
-        });
+        }));
         main.addEventListener('click', event => {
           const item = event.target.closest('.stream-item');
           if (item) item.nextElementSibling.showModal();
@@ -798,6 +809,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               }
               kept.delete(node.dataset.cardId);
               if (node.parentElement !== layer || node.matches(doneSelector) !== updated.matches(doneSelector)) moveThought(node, layer);
+              node.className = updated.className;
               node.dataset.status = updated.dataset.status;
               const button = node.firstElementChild;
               const replacement = updated.firstElementChild;
@@ -810,7 +822,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           }
           for (const node of kept.values()) node.remove();
         };
-        const switching = () => main.matches('.stream-view') !== (toggle.getAttribute('aria-checked') === 'true');
+        const switching = () => main.matches('.stream-view') !== (streamToggle.getAttribute('aria-checked') === 'true');
         const hasDraft = () => Array.from(main.querySelectorAll('input[name=answer]')).some(input => input.value);
         const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button,.stream-pause,.stream-item),.copy-button.copied,dialog[open]') ||
           (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
@@ -858,14 +870,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           if (!pending || running || blocked()) return;
           pending = false;
           running = true;
-          const preference = toggle.getAttribute('aria-checked');
+          const preference = streamPreference();
           try {
             const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
             const columns = doc.querySelector('main[data-now]');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
+            if (blocked() || preference !== streamPreference()) {
               pending = true;
               return;
             }
@@ -895,7 +907,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.addEventListener('error', done);
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
-            if (blocked() || preference !== toggle.getAttribute('aria-checked')) {
+            if (blocked() || preference !== streamPreference()) {
               pending = true;
               return;
             }
@@ -917,7 +929,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               main.setAttribute('aria-label', columns.getAttribute('aria-label'));
               main.replaceChildren(...columns.childNodes);
             }
-            toggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
+            streamToggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
             clockOffset = nextOffset;
             updateStaleMarks();
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);

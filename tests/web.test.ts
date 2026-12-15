@@ -129,7 +129,7 @@ test("served web pages use bot terminology", async () => {
     await f.req("/"),
     await f.authorize(await f.register(), h),
     await f.req("/consent"),
-    await f.req("/", { headers: { cookie: h.cookie } }),
+    await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } }),
   ];
   expect(responses.map(response => response.status)).toEqual([200, 200, 404, 200]);
   for (const [index, response] of responses.entries()) {
@@ -149,7 +149,7 @@ test("body classes distinguish the board, landing and consent pages", async () =
   expect(await landing.text()).toContain('<body class="landing">');
 
   const h = await f.human(40);
-  const board = await f.req("/", { headers: { cookie: h.cookie } });
+  const board = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(board.status).toBe(200);
   expect(await board.text()).toContain('<body class="board">');
 
@@ -160,7 +160,7 @@ test("body classes distinguish the board, landing and consent pages", async () =
 
 test("signed-in board setup text has no surrounding whitespace", async () => {
   const h = await f.human(41);
-  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(response.status).toBe(200);
   const html = await response.text();
   const setup = html.match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
@@ -238,7 +238,7 @@ test("board escapes subjects and sends security headers", async () => {
   const h = await f.human(33);
   const b = await f.bot(h);
   await call(b.client, "start_workstream", { subject: "<script>alert(1)</script>" });
-  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(response.status).toBe(200);
   const html = await response.text();
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
@@ -266,7 +266,7 @@ test("board has four columns and hides stored legacy cards", async () => {
     expect((await call(client, "set_status", { workstream_id: row.id, status: "progress" })).error).toBe("not found");
   }
   const html = await (
-    await f.req("/", { headers: { cookie: h.cookie } })
+    await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })
   ).text();
   expect([...html.matchAll(/class="board-column column-(\w+)"/g)].map(m => m[1])).toEqual(["input", "progress", "review", "done"]);
   expect(html).not.toContain("To do");
@@ -283,22 +283,18 @@ test("board has four columns and hides stored legacy cards", async () => {
   expect(await f.board(h)).toEqual(before);
 });
 
-test("stream view defaults off and leaves the four-column board intact", async () => {
+test("stream is the default and the four-column board remains available", async () => {
   const h = await f.human(44);
   const { client } = await f.bot(h);
   await call(client, "start_workstream", { subject: "Current work" });
   const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
-  const settings = html.match(/<dialog id="settings-panel".*?<\/dialog>/s)?.[0];
-  expect(settings).toMatch(/role="switch"[^>]*aria-checked="false"/);
-  expect(settings).toContain("Stream view");
-  const main = html.match(/<main class="board-columns"[^>]*>.*?<\/main>/s)![0];
+  expect(html).toContain('<main class="stream-view"');
+  expect(html).toMatch(/data-cookie="sima_stream"[^>]*aria-checked="true"/);
+  expect(html).toMatch(/data-cookie="sima_stream_done"[^>]*aria-checked="false"/);
+  const board = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
+  const main = board.match(/<main class="board-columns"[^>]*>.*?<\/main>/s)![0];
   expect([...main.matchAll(/class="board-column column-(\w+)"/g)].map(m => m[1])).toEqual(["input", "progress", "review", "done"]);
-  expect(main).toContain('aria-label="In progress cards"><article>');
   expect(main).toContain("<h3>Current work</h3>");
-  expect(main).not.toContain("stream-");
-  const off = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
-  const withoutClock = (page: string) => page.replace(/data-now="\d+"/, "");
-  expect(withoutClock(off)).toBe(withoutClock(html));
 });
 
 test("stream view can pause even an empty current and keeps motion in the served assets", async () => {
@@ -350,19 +346,24 @@ test("stream view replaces the board, brings input and stale thoughts forward an
     return [...region.matchAll(/<span class="stream-subject">(.*?)<\/span>/g)].map(m => m[1]).sort();
   };
   expect(subjects(main, "stream-foreground")).toEqual(["Choose a plan", "Stalled work"]);
-  expect(subjects(main, "stream-layer")).toEqual(["Check proposal", "Finished work", "Fresh &lt;work&gt;"]);
+  expect(subjects(main, "stream-layer")).toEqual(["Check proposal", "Fresh &lt;work&gt;"]);
   const flowing = main.match(/<section class="stream-layer".*?<\/section>/s)![0];
-  expect([...flowing.matchAll(/data-depth="(\d+)"/g)].map(m => m[1]).sort()).toEqual(["0", "1", "2"]);
+  expect([...flowing.matchAll(/data-depth="(\d+)"/g)].map(m => m[1]).sort()).toEqual(["0", "1"]);
   expect(main).toContain('<span class="stream-status">Needs your input</span>');
   expect(main).toMatch(/<span class="stream-status">Stale · \d+[mhd]<\/span>/);
-  const sinking = main.match(/<div\b[^>]*data-status="done"[^>]*>/g);
+  expect(main).not.toContain("Finished work");
+  expect(main).toContain('class="stream-avatar');
+  const withDone = await (await f.req("/", { headers: { cookie: viewer.cookie + "; sima_stream_done=1" } })).text();
+  const board = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0; sima_stream_done=0" } })).text();
+  expect(board).toContain("<h3>Finished work</h3>");
+  const sinking = withDone.match(/<div\b[^>]*data-status="done"[^>]*>/g);
   expect(sinking).toHaveLength(1);
   expect(sinking![0]).toContain('data-card-id="' + done + '"');
 
   // Full cards and actions are available only inside the thought dialogs.
   const dialogs = main.match(/<dialog class="stream-dialog".*?<\/dialog>/gs)!;
-  expect(dialogs).toHaveLength(5);
-  expect(main.match(/<button\b[^>]*class="stream-item"[^>]*aria-haspopup="dialog"/g)).toHaveLength(5);
+  expect(dialogs).toHaveLength(4);
+  expect(main.match(/<button\b[^>]*class="stream-item"[^>]*aria-haspopup="dialog"/g)).toHaveLength(4);
   expect(main.replace(/<dialog\b.*?<\/dialog>/gs, "")).not.toContain("<article");
   for (const dialog of dialogs) expect(dialog).toContain("<article");
   expect(dialogs.find(dialog => dialog.includes("<h3>Stalled work</h3>"))).toContain('class="stale-mark"');
@@ -392,7 +393,7 @@ test("legacy open cards of removed bots stay stored but hidden", async () => {
   await f.pool.query("UPDATE bots SET removed=true WHERE workspace_id=$1 AND id=$2", [w, removed.id]);
 
   expect((await f.board(h)).cards).toMatchObject([{ id: visible, status: "progress" }]);
-  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   expect(response.status).toBe(200);
   const html = await response.text();
   expect(html).toContain("Visible work");
@@ -444,7 +445,7 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
   }
   expect(await f.board(h)).toEqual(before);
   const html = await (
-    await f.req("/", { headers: { cookie: h.cookie } })
+    await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })
   ).text();
   const forms = [...html.matchAll(/<form[^>]*>(.*?)<\/form>/gs)];
   expect(forms.length).toBeGreaterThanOrEqual(3);
@@ -470,7 +471,7 @@ test("all mutating API routes and board forms enforce CSRF and origin", async ()
 test("logout requires POST and CSRF and invalidates the session", async () => {
   const h = await f.human(35);
   expect(
-    (await f.req("/logout", { headers: { cookie: h.cookie } })).status,
+    (await f.req("/logout", { headers: { cookie: h.cookie + "; sima_stream=0" } })).status,
   ).toBe(404);
   expect((await f.form(h, "/logout", {}, false)).status).toBe(403);
   expect(
@@ -479,7 +480,7 @@ test("logout requires POST and CSRF and invalidates the session", async () => {
   await f.board(h);
   expect((await f.form(h, "/logout", {})).status).toBe(303);
   expect(
-    (await f.req("/api/board", { headers: { cookie: h.cookie } })).status,
+    (await f.req("/api/board", { headers: { cookie: h.cookie + "; sima_stream=0" } })).status,
   ).toBe(401);
 });
 
@@ -518,7 +519,7 @@ test("successful login replaces the presented session", async () => {
   const response = await f.login(37, "/", h.cookie);
   expect(response.status).toBe(302);
   expect(
-    (await f.req("/api/board", { headers: { cookie: h.cookie } })).status,
+    (await f.req("/api/board", { headers: { cookie: h.cookie + "; sima_stream=0" } })).status,
   ).toBe(401);
 });
 
@@ -580,7 +581,7 @@ test.each([
 
 test("board uses inline branding, intentional empty columns and favicon links", async () => {
   const h = await f.human(43);
-  const response = await f.req("/", { headers: { cookie: h.cookie } });
+  const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });
   const html = await response.text();
   expect(html).not.toMatch(/\bin review\b(?! \/ blocked| or blocked)/i);
   const header = html.match(/<header>.*?<\/header>/s)?.[0];
@@ -611,7 +612,7 @@ test("board uses inline branding, intentional empty columns and favicon links", 
   expect(html).toContain("No apps connected yet.");
   const bot = await f.bot(h, "Codex");
   await call(bot.client, "start_workstream", { subject: "Visible work" });
-  const populated = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const populated = await (await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } })).text();
   expect(populated).toContain('class="column-empty empty-input">Nothing needs you');
   expect(populated).not.toContain("empty-progress");
   expect(populated).toContain('In progress <span class="count">1</span></h2>');

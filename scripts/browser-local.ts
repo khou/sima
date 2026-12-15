@@ -68,6 +68,7 @@ async function main() {
 
   chrome = await step("Launch installed Chrome", () => chromium.launch({ channel: "chrome", executablePath: "/usr/bin/google-chrome", headless: true }));
   const page = await chrome.newPage();
+  await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
   page.setDefaultTimeout(10000);
   let boardErrors = 0;
   let cspViolations = 0;
@@ -590,12 +591,24 @@ async function main() {
   });
   await step("Stream view replaces the board, pauses, opens card details and resumes", async () => {
     const cog = page.getByRole("button", { name: "Settings", exact: true });
-    const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view" });
+    const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view", exact: true });
+    const showDone = page.locator("#settings-panel").getByRole("switch", { name: "Show Done in Stream" });
+    const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture" });
+    await idCall("set_status", { workstream_id: doneCard, status: "done" });
     await cog.click();
     await toggle.click();
     const view = page.locator("main.stream-view");
     await view.waitFor();
     check(await page.locator(".board-columns, .board-column").count() === 0, "Board still present in stream view");
+
+    const completed = view.getByRole("button", { name: /Completed stream fixture/ });
+    check(await completed.count() === 0, "Done card visible in default Stream");
+    await cog.click();
+    await showDone.click();
+    await completed.waitFor({ state: "attached" });
+    await cog.click();
+    await showDone.click();
+    await completed.waitFor({ state: "detached" });
 
     // Track the live update card, away from the pointer and the foreground question.
     const thought = view.locator(".stream-layer .stream-float").first();
