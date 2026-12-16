@@ -170,7 +170,9 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   const dialog = html.match(/<dialog\b[^>]*>([\s\S]*?)<\/dialog>/)?.[1] ?? "";
   expect(setup).toContain("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.");
   expect(dialog).toContain('id="setup-text"');
-  expect(dialog).toContain("Paste this to your bot(s).");
+  expect(dialog).toContain(`1. Add <code class="setup-url">${f.base}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.`);
+  expect(dialog).toContain("2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.");
+  expect(dialog).toContain("<details><summary>Bot instructions</summary>");
   expect(dialog).toContain('class="copy-button"');
   expect(dialog).toContain('role="status"');
   expect(html.split("<dialog")[0]).not.toContain("Bot setup");

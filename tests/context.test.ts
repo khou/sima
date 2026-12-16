@@ -309,7 +309,10 @@ test("add_context discovery preserves the base instructions and core rules", asy
     "sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.\n\n" +
     "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is a short status on a workstream and can use Markdown, including lists. Use update only on a notable change.\n" +
     "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" +
-    statusMeanings + "\n\n" + coreRules,
+    statusMeanings + "\n\n" + coreRules + "\n\n" +
+    "Setup\nWhen the board owner says “Set up sima”, save these rules where they load on each turn.\n" +
+    "If the board owner tells you to set up sima and you are a Grok Bot: create one webhook routine that forwards each sima push to the teammate named in owner and wakes it; call set_push_webhook with its URL and the names of the Grok Bots that use sima; run the returned command from your Shell. Do this once for all the owner's Grok Bots. Other bots skip this step and keep check_answers and the sweep.\n" +
+    "Check get_push_webhook first. If active, use set_push_owners to change the list. Tell each owner to call check_answers and act on an answer, or call get_decisions for an item. For a stale card, update it or set its status. Bots with active push do not need the sweep.",
   );
   const tool = (await client.listTools()).tools.find(t => t.name === "add_context");
   expect(tool?.description).toBe(

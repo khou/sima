@@ -1,3 +1,5 @@
+import { rateLimit } from "express-rate-limit";
+import { registerPush } from "./push.js";
 import { logo, themeHead, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { logFailure } from "./log.js";
@@ -130,6 +132,13 @@ export function loginRoutes(
   config: Config,
   gh = github(config),
 ) {
+  app.post("/push/register", rateLimit({ windowMs: 60_000, limit: 30 }), async (req, res) => {
+    if (!req.is("application/json") || !await registerPush(pool, req.body?.code, req.body?.secret)) {
+      res.sendStatus(400);
+      return;
+    }
+    res.status(204).end();
+  });
   const cookie = {
     httpOnly: true,
     path: "/",

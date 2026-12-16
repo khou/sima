@@ -383,6 +383,9 @@ async function main() {
     check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
     check(setup.includes("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party."), "Missing review status meaning");
     check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
+    const instructions = dialog.getByText("Bot instructions", { exact: true });
+    check(await instructions.evaluate(el => !el.closest("details")!.open), "Bot instructions should start collapsed");
+    await instructions.click();
     await page.getByRole("button", { name: "Copy setup text" }).click();
     await page.locator(".copy-button.copied").waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -1015,6 +1018,7 @@ async function main() {
       const details = page.locator("details.board-details");
       await details.locator("summary").click();
       await page.getByRole("button", { name: "Settings", exact: true }).click();
+      if (!await page.locator(".copy-button").isVisible()) await page.getByText("Bot instructions", { exact: true }).click();
       for (const selector of [".header-actions button", ".settings-close", ".theme-option", ".copy-button", ".board-details summary", ".board-details .board-panel button"]) {
         const targets = page.locator(selector + ":visible");
         check(await targets.count() > 0, "Missing visible mobile tap target: " + theme + " " + selector);
