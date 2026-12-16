@@ -15,6 +15,7 @@ import { interFont, interFontUrl, interLicense } from "./font.js";
 import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
+import { pushAnswer } from "./push.js";
 import { STALE_AFTER_MS } from "./stale.js";
 import type { Limits } from "./limits.js";
 
@@ -1157,6 +1158,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       await notifyBoard(db, w);
       return true;
     });
+    if (ok === true) void pushAnswer(pool, w, req.params.id);
     if (ok === "invalid") {
       res.sendStatus(400);
       return;

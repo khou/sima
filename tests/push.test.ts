@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { pushAnswer, pushStale, registerPush, setWebhook } from "../src/push.js";
+import { configSchema } from "../src/config.js";
+import { getWebhook, pushAnswer, pushStale, registerPush, setWebhook } from "../src/push.js";
 import type { DB } from "../src/db.js";
 import { call, fixture, question } from "./helpers.js";
 
@@ -41,11 +42,46 @@ test("registration encrypts the bearer and delivery retries without exposing the
 
 test("registration requires the key and a Grok routine path", async () => {
   const db = { query: vi.fn() } as unknown as DB;
-  for (const invalid of ["https://example.com", url + "/../../other", url.replace("sh/", "sh.example/")])
+  for (const invalid of ["https://example.com", url + "/../../other", url.replace("sh/", "sh.example/"),
+    url + "/extra", url + "/", url + "?query", url + "#fragment", url + "%2Fextra", url + "%2fextra"])
     expect(await setWebhook(db, "w", "", invalid, ["A"])).toContain("Grok Bot");
   vi.stubEnv("SIMA_PUSH_KEY", undefined);
   expect(await setWebhook(db, "w", "", url, ["A"])).toContain("SIMA_PUSH_KEY");
   expect(db.query).not.toHaveBeenCalled();
+});
+
+test("push keys are optional and must encode exactly 32 bytes", () => {
+  const schema = configSchema.shape.SIMA_PUSH_KEY;
+  for (const value of [undefined, "", process.env.SIMA_PUSH_KEY]) expect(schema.safeParse(value).success).toBe(true);
+  for (const value of ["invalid", randomBytes(31).toString("base64"), randomBytes(33).toString("base64")])
+    expect(schema.safeParse(value).success).toBe(false);
+});
+
+test("a registered relay is inactive without a valid key or when disabled", async () => {
+  const db = { query: vi.fn().mockResolvedValue({ rows: [{ url, owners: ["A"] }] }) } as unknown as DB;
+  vi.stubEnv("SIMA_PUSH_DISABLED", "1");
+  expect((await getWebhook(db, "w")).active).toBe(false);
+  vi.stubEnv("SIMA_PUSH_DISABLED", "0");
+  for (const value of [undefined, "invalid"]) {
+    vi.stubEnv("SIMA_PUSH_KEY", value);
+    expect((await getWebhook(db, "w")).active).toBe(false);
+  }
+});
+
+test.each([400, 401, 403])("logs HTTP %i without retrying", async status => {
+  const query = vi.fn().mockResolvedValueOnce({ rowCount: 1 });
+  const db = { query } as unknown as DB;
+  await registerPush(db, "code", secret);
+  query.mockResolvedValue({ rows: [{ url, secret: query.mock.calls[0][1][1] }] });
+  post.mockResolvedValueOnce(new Response(null, { status }));
+  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await pushAnswer(db, "w", "question");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(logs.mock.calls[0][0])).toMatchObject({ event: "push_failed", status });
+  } finally {
+    logs.mockRestore();
+  }
 });
 
 test("a disabled relay does not read answers or claim cards", async () => {
@@ -133,6 +169,23 @@ describe("workspace relay", () => {
       expect(init.body).not.toContain("private");
     }
     expect((await call(client, "check_answers", { name: "Dots" })).unread_answers[0].answer).toBe("private");
+  });
+
+  test("failed stale delivery restores the previous claim and retries on the next tick", async () => {
+    const { client } = await active(53);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const previous = "2025-01-01T00:00:00.123456Z";
+    await f.pool.query("UPDATE cards SET updated_at=now()-interval '31 minutes',last_stale_push_for=$2 WHERE id=$1",
+      [card, previous]);
+    for (let i = 0; i < 3; i++) post.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await pushStale(f.pool);
+    expect(post).toHaveBeenCalledTimes(3);
+    expect((await f.pool.query("SELECT last_stale_push_for=$2 AS restored FROM cards WHERE id=$1",
+      [card, previous])).rows[0].restored).toBe(true);
+    await pushStale(f.pool);
+    expect(post).toHaveBeenCalledTimes(4);
+    await pushStale(f.pool);
+    expect(post).toHaveBeenCalledTimes(4);
   });
 
   test("concurrent stale claims wake the owner once per stale period", async () => {

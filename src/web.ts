@@ -1,5 +1,5 @@
 import { rateLimit } from "express-rate-limit";
-import { pushAnswer, registerPush } from "./push.js";
+import { registerPush } from "./push.js";
 import { logo, themeHead, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { logFailure } from "./log.js";
@@ -138,16 +138,6 @@ export function loginRoutes(
       return;
     }
     res.status(204).end();
-  });
-  app.post("/api/questions/:id/answer", (req, res, next) => {
-    const question = req.params.id;
-    res.once("finish", () => {
-      // The board returns JSON or redirects to / only after a successful commit.
-      if (res.statusCode === 200 || (res.statusCode === 303 && res.getHeader("location") === "/")) {
-        void pushAnswer(pool, res.locals.s.workspace_id, question);
-      }
-    });
-    next();
   });
   const cookie = {
     httpOnly: true,

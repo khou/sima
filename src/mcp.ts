@@ -13,7 +13,7 @@ import { z } from "zod";
 import { tx, hash, expireItems, notifyBoard } from "./db.js";
 import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
-import { STALE_AFTER_MS } from "./stale.js";
+import { stalePredicate } from "./stale.js";
 import type { Limits } from "./limits.js";
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
@@ -233,8 +233,8 @@ export function mountMcp(
               )).rows;
               const staleCards = name === "check_answers" && callerName !== undefined ? (
                 await db.query(
-                  "SELECT c.id AS workstream_id,c.subject,c.updated_at AS last_update_at FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND COALESCE(c.bot_name,b.name)=$3 AND c.status='progress' AND c.updated_at<=now()-$4*interval '1 millisecond' ORDER BY c.updated_at,c.id",
-                  [w, b, callerName, STALE_AFTER_MS],
+                  `SELECT c.id AS workstream_id,c.subject,c.updated_at AS last_update_at FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id WHERE c.workspace_id=$1 AND c.bot_id=$2 AND COALESCE(c.bot_name,b.name)=$3 AND ${stalePredicate} ORDER BY c.updated_at,c.id`,
+                  [w, b, callerName],
                 )
               ).rows : undefined;
               return {
@@ -518,9 +518,9 @@ export function mountMcp(
         async (db) => (await db.query(
           `SELECT c.id AS workstream_id,c.subject,COALESCE(c.bot_name,b.name) AS bot_name,c.status,c.updated_at AS last_update_at
            FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
-           WHERE c.workspace_id=$1 AND NOT b.removed AND c.status='progress' AND c.updated_at<=now()-$2*interval '1 millisecond'
+           WHERE c.workspace_id=$1 AND NOT b.removed AND ${stalePredicate}
            ORDER BY c.updated_at,c.id`,
-          [w, STALE_AFTER_MS],
+          [w],
         )).rows,
       );
       tool(

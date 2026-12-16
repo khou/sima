@@ -2,21 +2,23 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { hash, token, type DB } from "./db.js";
 import { logInfo, logFailure } from "./log.js";
-import { STALE_AFTER_MS } from "./stale.js";
+import { pushKeySchema } from "./config.js";
+import { stalePredicate } from "./stale.js";
 
 const prefix = "https://api2.cursor.sh/automations/webhook/";
 const keyError = "Set SIMA_PUSH_KEY to a base64-encoded 32-byte key.";
 function pushKey() {
-  const raw = process.env.SIMA_PUSH_KEY;
-  if (!raw) return;
-  const key = Buffer.from(raw, "base64");
-  if (key.length === 32 && key.toString("base64") === raw) return key;
+  const raw = pushKeySchema.safeParse(process.env.SIMA_PUSH_KEY);
+  if (raw.success) return Buffer.from(raw.data, "base64");
+}
+
+function deliveryKey() {
+  return process.env.SIMA_PUSH_DISABLED === "1" ? undefined : pushKey();
 }
 
 function validUrl(url: string) {
-  const parsed = URL.parse(url);
-  return url.startsWith(prefix) && parsed?.href.startsWith(prefix) &&
-    parsed.pathname.length > new URL(prefix).pathname.length;
+  return url.startsWith(prefix) && URL.parse(url)?.href === url &&
+    /^[^/?#]+$/.test(url.slice(prefix.length)) && !/%2f/i.test(url);
 }
 
 export async function setWebhook(db: DB, workspace: string, base: string, url: string | null, owners?: string[]) {
@@ -42,10 +44,10 @@ export async function setWebhook(db: DB, workspace: string, base: string, url: s
 
 export async function getWebhook(db: DB, workspace: string) {
   const { rows } = await db.query(
-    "SELECT true AS active,url,push_owners AS owners FROM push_webhooks WHERE workspace_id=$1 AND secret IS NOT NULL",
+    "SELECT url,push_owners AS owners FROM push_webhooks WHERE workspace_id=$1 AND secret IS NOT NULL",
     [workspace],
   );
-  return rows[0] ?? { active: false, url: null, owners: [] };
+  return rows[0] ? { ...rows[0], active: !!deliveryKey() } : { active: false, url: null, owners: [] };
 }
 
 export async function setOwners(db: DB, workspace: string, owners: string[]) {
@@ -79,6 +81,7 @@ type Push = {
 
 async function deliver(key: Buffer, event: "answer" | "stale", row: Push) {
   const { workspace_id, card_id, title, owner, url, secret } = row;
+  let status: number | null = null;
   const fields = { workspace_id, card_id, push_event: event };
   const hint = event === "stale" ? "Update the card or set its status."
     : row.kind === "item" ? "Call get_decisions with your name and act on the decision."
@@ -98,11 +101,17 @@ async function deliver(key: Buffer, event: "answer" | "stale", row: Push) {
           body,
         });
         void response.body?.cancel().catch(() => {});
-        if (response.ok) return logInfo("push_sent", fields);
-      } catch { /* Never log request details. */ }
+        if (response.ok) {
+          logInfo("push_sent", fields);
+          return true;
+        }
+        status = response.status;
+        if (status !== 408 && status !== 429 && status < 500) break;
+      } catch { status = null; }
     }
   } catch { /* Invalid destination or authentication tag. */ }
-  logInfo("push_failed", fields);
+  logInfo("push_failed", { ...fields, status });
+  return false;
 }
 
 const columns = `c.workspace_id,c.id AS card_id,c.subject AS title,c.kind,
@@ -112,8 +121,8 @@ const eligible = `p.workspace_id=c.workspace_id AND p.secret IS NOT NULL
   AND COALESCE(c.bot_name,b.name)=ANY(p.push_owners)`;
 
 export async function pushAnswer(db: DB, workspace: string, question: string) {
-  const key = pushKey();
-  if (!key || process.env.SIMA_PUSH_DISABLED === "1") return;
+  const key = deliveryKey();
+  if (!key) return;
   try {
     const { rows } = await db.query<Push>(
       `SELECT ${columns} FROM questions q JOIN cards c ON c.id=q.card_id, bots b, push_webhooks p
@@ -121,24 +130,30 @@ export async function pushAnswer(db: DB, workspace: string, question: string) {
     );
     if (rows[0]) await deliver(key, "answer", rows[0]);
   } catch {
-    logInfo("push_failed", { workspace_id: workspace, push_event: "answer" });
+    logInfo("push_failed", { status: null, workspace_id: workspace, push_event: "answer" });
   }
 }
 
 export async function pushStale(db: DB) {
-  const key = pushKey();
-  if (!key || process.env.SIMA_PUSH_DISABLED === "1") return;
-  const { rows } = await db.query<Push>(
-    `UPDATE cards c SET last_stale_push_for=c.updated_at FROM bots b,push_webhooks p
-     WHERE ${eligible} AND c.status='progress' AND c.updated_at<=now()-$1*interval '1 millisecond'
+  const key = deliveryKey();
+  if (!key) return;
+  // Keep PostgreSQL microseconds intact so a failed delivery can only undo its own claim.
+  const { rows } = await db.query<Push & { previous: string | null; claimed: string }>(
+    `UPDATE cards c SET last_stale_push_for=c.updated_at FROM cards prior,bots b,push_webhooks p
+     WHERE prior.id=c.id AND ${eligible} AND ${stalePredicate}
        AND c.last_stale_push_for IS DISTINCT FROM c.updated_at
-     RETURNING ${columns}`, [STALE_AFTER_MS],
+     RETURNING ${columns},prior.last_stale_push_for::text AS previous,c.updated_at::text AS claimed`,
   );
-  await Promise.all(rows.map(row => deliver(key, "stale", row)));
+  await Promise.all(rows.map(async row => {
+    if (!await deliver(key, "stale", row)) {
+      await db.query("UPDATE cards SET last_stale_push_for=$1 WHERE id=$2 AND last_stale_push_for=$3",
+        [row.previous, row.card_id, row.claimed]);
+    }
+  }));
 }
 
 export function startPushTimer(db: DB) {
-  if (!pushKey() || process.env.SIMA_PUSH_DISABLED === "1") return;
+  if (!deliveryKey()) return;
   return setInterval(() => {
     void pushStale(db).catch(err => logFailure(err, 500, undefined, undefined, "push_stale"));
   }, 60_000).unref();
