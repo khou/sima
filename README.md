@@ -55,6 +55,8 @@ npm start
 |---|---|---|---|
 | `DATABASE_URL` | yes | Postgres connection URL. Live board updates use `LISTEN`, so use a direct connection or a PgBouncer session-mode pool, not transaction mode. | `postgres://sima:pw@db:5432/sima` |
 | `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, 127.0.0.1, ::1, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
+| `SIMA_PUSH_KEY` | no | Base64-encoded 32-byte key for Grok Bot webhooks. Use the same key on all machines. | `openssl rand -base64 32` |
+| `SIMA_PUSH_DISABLED` | no | Set to `1` to stop answer pushes and the stale timer. | `1` |
 | `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
 | `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
@@ -80,14 +82,16 @@ Anyone who can reach your sima and has a GitHub account can sign in and get thei
 
 ## Connect a bot
 
-1. Open Settings > Bot setup on the board. It shows your MCP URL, `PUBLIC_URL/mcp`, and a short instruction text.
-2. Add `PUBLIC_URL/mcp` as a custom connector or remote MCP server in your bot's settings. Any client that supports remote MCP with OAuth 2.1 and PKCE works. sima supports both Client ID Metadata Documents and Dynamic Client Registration. SPEC.md lists what we checked for Claude, ChatGPT and Grok Bot.
-3. The client opens a sima approval page. Sign in with GitHub and approve. The bot then appears under Connected apps, where you can remove it.
-4. Paste the setup text from Bot setup to your bot so it saves the rules. They tell it to start one card for each task, keep the card current, and ask through `ask`.
+1. Add `PUBLIC_URL/mcp` as a connector in your bot's settings. Find the URL under Settings > Bot setup on the board. Sign in with GitHub and approve access.
+2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.
+
+The bot then appears under Connected apps, where you can remove it. The bot saves the rules. They tell it to start one card for each task, keep the card current, and ask through `ask`.
+
+Any client that supports remote MCP with OAuth 2.1 and PKCE works. sima supports both Client ID Metadata Documents and Dynamic Client Registration. SPEC.md lists what we checked for Claude, ChatGPT and Grok Bot.
 
 Connectors that run in a vendor's cloud, such as ChatGPT and Claude, need a `PUBLIC_URL` they can reach over HTTPS. They cannot reach `http://localhost`.
 
-The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answers`, `add_context`, `set_avatar` and `set_board_theme`. SPEC.md describes each one.
+The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answers`, `add_context`, `set_avatar` and `set_board_theme`. Grok Bots also use `set_push_webhook`, `get_push_webhook` and `set_push_owners`. SPEC.md describes each one.
 
 ## Deploy anywhere
 

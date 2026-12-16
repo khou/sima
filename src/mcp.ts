@@ -1,3 +1,4 @@
+import { setWebhook, getWebhook, setOwners } from "./push.js";
 import { logFailure, logInfo } from "./log.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -25,13 +26,17 @@ const purpose =
 const concepts =
   "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is a short status on a workstream and can use Markdown, including lists. Use update only on a notable change.\n" +
   "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" + statusMeanings;
-const instructions = purpose + "\n\n" + concepts + "\n\n" + coreRules;
+const setupRule =
+  "Setup\nWhen the board owner says “Set up sima”, save these rules where they load on each turn.\n" +
+  "If the board owner tells you to set up sima and you are a Grok Bot: create one webhook routine that forwards each sima push to the teammate named in owner and wakes it; call set_push_webhook with its URL and the names of the Grok Bots that use sima; run the returned command from your Shell. Do this once for all the owner's Grok Bots. Other bots skip this step and keep check_answers and the sweep.\n" +
+  "Check get_push_webhook first. If active, use set_push_owners to change the list. Tell each owner to call check_answers and act on an answer, or call get_decisions for an item. For a stale card, update it or set its status. Bots with active push do not need the sweep.";
+const instructions = purpose + "\n\n" + concepts + "\n\n" + coreRules + "\n\n" + setupRule;
 export const setup = (url: string) =>
   "Connect to " +
   url +
   "/mcp. Write these rules into your own rules or instructions:\n\n" +
   "Save these rules where they load on every turn, before you call any sima tool. For example, use your client's saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\n" +
-  rules + "\n\n" + purpose;
+  rules + "\n\n" + purpose + "\n\n" + setupRule;
 export const clean = z
   .string()
   .refine((s) => !s.includes("\0"))
@@ -162,7 +167,8 @@ export function mountMcp(
           args: z.output<z.ZodObject<S>>,
         ) => Promise<unknown>,
       ) {
-        const readOnly = name === "list_stale_cards" || name === "list_unhandled_answers";
+        const pushTool = ["set_push_webhook", "set_push_owners", "get_push_webhook"].includes(name);
+        const readOnly = name === "get_push_webhook" || name === "list_stale_cards" || name === "list_unhandled_answers";
         const lock = readOnly ? "" : " FOR UPDATE";
         server.registerTool<z.ZodRawShape, z.ZodRawShape>(
           name,
@@ -194,6 +200,7 @@ export function mountMcp(
               const data = await fn(db, args as z.output<z.ZodObject<S>>);
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
+              if (pushTool) return { result: data, unread_answers: [], context_requests: [] };
               if (readOnly) return name === "list_stale_cards" ? { stale_cards: data } : { unhandled_answers: data };
               if (!["check_answers", "get_decisions", "ack_decision"].includes(name)) await notifyBoard(db, w);
               // Include prior-call answers before marking them acknowledged. A
@@ -263,6 +270,25 @@ export function mountMcp(
           },
         );
       }
+      const owners = z.array(required(100));
+      tool(
+        "set_push_webhook",
+        "Set up one Grok Bot relay for this workspace. Supply its routine URL and all Grok Bot names in owners. In the command, replace ROUTINE_WEBHOOK_SECRET_XXXX with the Shell variable name. Run it once within 10 minutes. Never print the secret. Use null for url to remove the relay.",
+        { url: required(2048).nullable(), owners: owners.optional() },
+        (db, a) => setWebhook(db, w, url, a.url, a.owners),
+      );
+      tool(
+        "get_push_webhook",
+        "Check the workspace relay and its Grok Bot names.\n\n" + setupRule,
+        {},
+        db => getWebhook(db, w),
+      );
+      tool(
+        "set_push_owners",
+        "Replace the list of Grok Bot names that get pushes through the workspace relay.",
+        { owners },
+        (db, a) => setOwners(db, w, a.owners),
+      );
       const id = clean.pipe(z.uuid());
       const markdown = "You can use Markdown links, bullet and numbered lists, line breaks, bold, italic, and inline code.";
       const markdownSte = "Use ASD-STE100. " + markdown;

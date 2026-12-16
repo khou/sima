@@ -465,13 +465,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
             '<button type="button" class="settings-row stream-toggle stream-toggle-nested" data-cookie="sima_stream_done" role="switch" aria-checked="' + showDoneInStream + '"' + (streamView ? '' : ' disabled') + '>Show Done in Stream</button>' +
             `<div class="board-panel"><h2>Bot setup</h2>
-          <p>Paste this to your bot(s).</p>
+          <p>1. Add <code class="setup-url">${e(config.PUBLIC_URL)}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.</p>
+          <p>2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.</p>
+          <details><summary>Bot instructions</summary>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
           <button class="copy-button" type="button" aria-label="Copy setup text">
             <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
             <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
           </button><span class="sr-only" role="status" aria-live="polite"></span></div>
-          <p>Either the bot adds sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
+          </details>
           </div>`) + '<script src="/refresh.js"></script>',
         "board",
         { themeVersion: boardThemeVersion(theme), mode: boardThemeSettings(theme).mode },
