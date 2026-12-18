@@ -10,7 +10,7 @@ const rule = [
   "Always pass your own bot name in name.",
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers with your name.",
-  "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.",
+  "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check. When you move a card to review, update its live line to show what the card waits for.",
   "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.",
   helperRule,
   noRoutinesRule,

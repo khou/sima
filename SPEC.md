@@ -95,7 +95,7 @@ The core rules are:
 - Ask the human a question with options only through the `ask` tool.
 - At the start of each turn, call `check_answers` with your name.
 - An answer can appear in two consecutive tool responses; handle each answer once.
-- When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.
+- When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check. When you move a card to review, update its live line to show what the card waits for.
 - If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
 - Do not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.
@@ -180,7 +180,7 @@ Cards have three optional fields: `context_requested_at`, `context_text`, and `c
 |---|---|
 | In progress | The bot is still working (progress). A human answer moves a workstream card here; an item goes to Done. |
 | Needs your input | The bot waits on the board owner or cannot set up a watcher (input). Use `set_status` input with a need text or use `ask`. |
-| In review / Blocked | Use review only when the bot waits on someone other than the board owner. A watcher must check the item for replies or changes in state. If the bot cannot set up a watcher, use input. |
+| In review / Blocked | Use review only when the bot waits on someone other than the board owner. A watcher must check the item for replies or changes in state. If the bot cannot set up a watcher, use input. When you move a card to review, update its live line to show what the card waits for. |
 | Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". sima deletes a done workstream card and its questions 7 days after it becomes done. |
 
 - Needs your input holds requests for the board owner.

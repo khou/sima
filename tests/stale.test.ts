@@ -4,7 +4,7 @@ import { testPng } from "./png-fixture.js";
 
 const f = fixture();
 type BotClient = Awaited<ReturnType<typeof f.bot>>["client"];
-const hint = "Update each stale card, or set its status. Use review only when you wait on someone else. First, set up a watcher for replies or state changes. If you cannot, use input. Use input when it waits on the owner. Use done when it is complete.";
+const hint = "Update each stale card, or set its status. Use review only when you wait on someone else. First, set up a watcher for replies or state changes. If you cannot, use input. When you move a card to review, update its live line to show what the card waits for. Use input when it waits on the owner. Use done when it is complete.";
 const rule = "Keep each card's status true. A card in progress with no update for 30 minutes shows as stale.";
 
 async function start(client: BotClient, subject: string, name?: string) {
