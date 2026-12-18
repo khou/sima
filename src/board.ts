@@ -15,6 +15,7 @@ import { interFont, interFontUrl, interLicense } from "./font.js";
 import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
+import { pushAnswer } from "./push.js";
 import { STALE_AFTER_MS } from "./stale.js";
 import type { Limits } from "./limits.js";
 
@@ -61,13 +62,22 @@ const streamScene = `<div class="stream-scene" aria-hidden="true">
 </div>`;
 
 const streamCss = `
-.stream-toggle { width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; }
-.stream-toggle-nested { padding-inline-start: 16px; border-inline-start: 2px solid var(--border); }
-.stream-toggle-nested:disabled { opacity: .6; cursor: default; }
+.stream-toggle { width: 100%; min-height: 44px; padding: 0 10px; border: 0; background: transparent; }
+.stream-toggle-nested { padding-inline-start: 26px; }
+.stream-toggle-nested:disabled { color: var(--text-muted); background: transparent; cursor: default; }
 .stream-toggle::after { content: ""; width: 40px; height: 24px; border-radius: 16px;
   background: radial-gradient(circle at 12px center, var(--bg) 8px, transparent 9px), var(--border-strong); }
 .stream-toggle[aria-checked=true]::after {
   background: radial-gradient(circle at 28px center, var(--accent-contrast) 8px, transparent 9px), var(--accent); }
+.stream-toggle:disabled::after { --knob: 12px; box-shadow: inset 0 0 0 1px var(--border);
+  background: radial-gradient(circle at var(--knob) center, var(--text-muted) 7px, transparent 8px), var(--surface); }
+.stream-toggle:disabled[aria-checked=true]::after { --knob: 28px; }
+:root[data-theme=dark] .stream-toggle:not(:disabled)::after {
+  background: radial-gradient(circle at 12px center, #1e293b 8px, transparent 9px), white; }
+:root[data-theme=dark] .stream-toggle:not(:disabled)[aria-checked=true]::after {
+  background: radial-gradient(circle at 28px center, white 8px, transparent 9px), #2563eb; }
+
+
 
 /* Glass has the strongest daylight color. The solid surface also backs
    text, controls and dialogs so they stay legible over the moving water. */
@@ -171,11 +181,11 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 .stream-layer .stream-item { color: var(--thought); opacity: .9; transform: perspective(800px) translateZ(-32px); }
 .stream-layer [data-depth="1"] .stream-item { opacity: .8; transform: perspective(800px) translateZ(-84px); }
 .stream-layer [data-depth="2"] .stream-item { opacity: .7; filter: blur(.55px); transform: perspective(800px) translateZ(-144px); }
-.stream-layer [data-status="done"] .stream-item { opacity: .56; filter: blur(.45px); transform: perspective(800px) translateZ(-172px); }
+.stream-layer [data-status="done"] .stream-item { opacity: .7; filter: none; transform: perspective(800px) translateZ(-172px); }
 .stream-float:is(:hover,:focus-within) { z-index: 2; }
 .stream-layer .stream-item:is(:hover,:focus) { opacity: 1; filter: none; transform: none; background: var(--surface); }
 .stream-foreground .stream-item:is(:hover,:focus) .stream-subject { text-decoration: underline; text-underline-offset: .15em; }
-.stream-dialog { color: var(--text); width: min(480px, 92vw); max-height: 85dvh; border: 1px solid var(--border);
+.stream-dialog { color: var(--text); width: min(75vw, 1000px); max-height: 80dvh; overflow: auto; border: 1px solid var(--border);
   border-radius: var(--radius-column); padding: 12px; background: var(--bg); box-shadow: var(--shadow); }
 .stream-dialog::backdrop { background: #00264c80; backdrop-filter: blur(5px); }
 .stream-dialog > form { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 10px; }
@@ -204,11 +214,19 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 @media (max-width: 740px) {
   .stream-scene { mask-image: linear-gradient(transparent, black 8%, black 92%, transparent); }
   .stream-pause, .stream-dialog > form button { width: 44px; height: 44px; }
+  .stream-dialog { box-sizing: border-box; width: calc(100vw - 24px); max-width: none; }
   .stream-foreground .stream-item { padding: 8px; gap: 16px; font-size: calc(18px * var(--font-scale, 1)); }
   .stream-foreground .stream-status { font-size: calc(10px * var(--font-scale, 1)); }
   .stream-foreground .stream-mark { width: 28px; }
   .stream-layer .stream-float .stream-item { filter: none; min-height: 56px; }
 }
+/* Stale work is a quiet reminder, below work that needs attention. */
+.stream-stale .stream-item { gap: 12px; padding: 8px; font-size: calc(16px * var(--font-scale, 1));
+  font-weight: 560; line-height: 1.3; letter-spacing: -.02em; }
+.stream-stale .stream-status { font-size: calc(10px * var(--font-scale, 1)); }
+.stream-stale .stream-mark,
+.stream-stale .stream-avatar .avatar, .stream-stale .stream-avatar .avatar-img { width: 23px; }
+.stream-stale .stream-avatar .avatar, .stream-stale .stream-avatar .avatar-img { height: 23px; }
 @media (max-width: 640px) {
   .stream-view { margin-inline: -12px; }
 }
@@ -467,13 +485,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
             '<button type="button" class="settings-row stream-toggle stream-toggle-nested" data-cookie="sima_stream_done" role="switch" aria-checked="' + showDoneInStream + '"' + (streamView ? '' : ' disabled') + '>Show Done in Stream</button>' +
             `<div class="board-panel"><h2>Bot setup</h2>
-          <p>Paste this to your bot(s).</p>
+          <p>1. Add <code class="setup-url">${e(config.PUBLIC_URL)}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.</p>
+          <p>2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.</p>
+          <details><summary>Bot instructions</summary>
           <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
           <button class="copy-button" type="button" aria-label="Copy setup text">
             <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
             <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
           </button><span class="sr-only" role="status" aria-live="polite"></span></div>
-          <p>Either the bot adds sima itself, or you add ${e(config.PUBLIC_URL)}/mcp to the bot's MCP settings and sign in.</p>
+          </details>
           </div>`) + '<script src="/refresh.js"></script>',
         "board",
         { themeVersion: boardThemeVersion(theme), mode: boardThemeSettings(theme).mode },
@@ -511,6 +531,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         const main = document.querySelector('main[data-now]');
         const streamToggle = document.querySelector('[data-cookie=sima_stream]');
         const doneToggle = document.querySelector('[data-cookie=sima_stream_done]');
+        let renderedDone = doneToggle.getAttribute('aria-checked');
         const streamPreference = () => streamToggle.getAttribute('aria-checked') + doneToggle.getAttribute('aria-checked');
         document.querySelectorAll('.stream-toggle').forEach(toggle => toggle.addEventListener('click', () => {
           const on = toggle.getAttribute('aria-checked') !== 'true';
@@ -592,7 +613,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           };
           return {space, width, sheet, step, draw};
         };
-        const layoutStream = (animate = false) => {
+        const layoutStream = (animate = false, resetTracks = false) => {
           const space = main.querySelector('.stream-space');
           if (!space) {
             current = paint = null;
@@ -672,7 +693,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const fadeLength = mobile ? 24 : 90;
           back.forEach((t,i) => {
             const p = t.prev;
-            const returning = p && !still && !p.still && p.mobile === mobile && p.lane != null;
+            const returning = !resetTracks && p && !still && !p.still && p.mobile === mobile && p.lane != null;
             const lane = returning ? p.lane : i % lanes;
             t.mobile = mobile;
             t.lane = lane;
@@ -695,6 +716,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           for (const [lane, track] of tracks.entries()) {
             if (!track.length || still) continue;
             const old = track.filter(t => t.s != null);
+            const queued = track.filter(t => t.s == null);
             const stride = Math.max(gap + 16, (length - 2 * pad) / (track.length - .45));
             const start = track.length === 1 ? length * [.4,.61,.27][lane] :
               length - pad - Math.min(length * .18, [166,86,144][lane]);
@@ -706,6 +728,19 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               if (t.s != null) continue;
               t.s = next;
               next -= old.length ? gap : stride;
+            }
+            const done = t => t.node.dataset.status === 'done';
+            // New history would normally start upstream behind every active
+            // card. Give one completed card a visible slot on first enable.
+            const reveal = queued.find(done);
+            if (reveal && !old.some(t => done(t) && t.s >= pad && t.s <= length - pad)) {
+              reveal.s = length / 2;
+              const before = track.filter(t => t !== reveal && t.s < reveal.s).sort((a,b) => b.s - a.s);
+              const after = track.filter(t => t !== reveal && t.s >= reveal.s).sort((a,b) => a.s - b.s);
+              let edge = reveal.s;
+              for (const t of before) { t.s = Math.min(t.s, edge - gap); edge = t.s; }
+              edge = reveal.s;
+              for (const t of after) { t.s = Math.max(t.s, edge + gap); edge = t.s; }
             }
             track.sort((a,b) => a.s - b.s);
             for (let j = track.length - 2; j >= 0; j--) track[j].s = Math.min(track[j].s, track[j+1].s - gap);
@@ -945,7 +980,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               if (focusedLabel !== null && label === focusedLabel) column.focus({ preventScroll: true });
               column.scrollTop = scrollTops.get(label) || 0;
             });
-            layoutStream(true);
+            const nextDone = doneToggle.getAttribute('aria-checked');
+            // History can have shifted active cards offscreen. Repack the
+            // tracks once when the preference changes, not on live updates.
+            layoutStream(true, renderedDone !== nextDone);
+            renderedDone = nextDone;
           } catch {
             pending = true;
             return;
@@ -1157,6 +1196,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       await notifyBoard(db, w);
       return true;
     });
+    if (ok === true) void pushAnswer(pool, w, req.params.id);
     if (ok === "invalid") {
       res.sendStatus(400);
       return;

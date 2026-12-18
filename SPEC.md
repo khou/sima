@@ -26,10 +26,8 @@ sima limits how many workspaces one GitHub account can create.
 
 A bot connects only through the standard MCP authorization: OAuth 2.1, with PKCE.
 
-1. The person adds the sima MCP URL as a custom connector in Grok Bot, ChatGPT or Claude.
-2. The bot sends the person to the sima OAuth approval page in the browser.
-3. The person signs in with GitHub and approves access.
-4. The bot is connected.
+1. Add `PUBLIC_URL/mcp` as a connector in Grok Bot, ChatGPT or Claude. Sign in with GitHub and approve access.
+2. Tell the bot “Set up sima”. For Grok Bots that share a connection, tell one bot once.
 
 The consent POST returns a 200 interstitial with a Continue link and automatic navigation, not a redirect. Repeated Approve returns the same code until redeemed or expired. JSON info events: `authorize_consent_shown`, `consent_approved`, `consent_approved_repeat`, `consent_denied`, `token_issued`, `token_error`, `mcp_auth_ok`, `mcp_auth_failed`.
 
@@ -48,6 +46,16 @@ The `client_assertions` table stores each client ID and hash of `jti` until expi
 Each authorization response to a client includes the exact metadata issuer in `iss` (RFC 9207).
 
 Every request is limited to one workspace. The server maps the OAuth token to the bot and its workspace.
+
+## Push to Grok Bots
+
+One Grok Bot acts as the workspace relay. It creates a routine that forwards each push to the teammate named in `owner` and wakes it. It calls `set_push_webhook({url, owners})` with a URL under `https://api2.cursor.sh/automations/webhook/` and the Grok Bot names. In the returned command, replace `ROUTINE_WEBHOOK_SECRET_XXXX` with the Shell variable name. Run it in Shell without printing the value.
+
+`POST /push/register` exchanges the single-use code within 10 minutes for activation. sima stores only the code hash and encrypts the bearer with AES-256-GCM using `SIMA_PUSH_KEY` (32 bytes in base64). The old relay stays active until activation. `get_push_webhook` returns `{active, url, owners}`. Use `set_push_owners({owners})` to replace the list or `set_push_webhook({url: null})` to remove the relay.
+
+For listed owners only, sima sends a Bearer-authenticated JSON POST with `event`, `workspace_id`, `card_id`, `title`, `owner`, `at` and `hint`. An `answer` wakes the owner to call `check_answers` or `get_decisions` for items. No answer text goes to the relay. Every 60 seconds, machines atomically claim each progress card unchanged for 30 minutes once per update. A `stale` push asks the owner to update the card or set its status.
+
+Delivery makes up to three attempts with backoff and a 10-second timeout per attempt. Set `SIMA_PUSH_DISABLED=1` to stop delivery. Bots with active push can skip the sweep. Duet, Dots and other unlisted bots keep the sweep and `check_answers`.
 
 ## Client support
 

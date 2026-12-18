@@ -221,11 +221,14 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     "ask",
     "check_answers",
     "get_decisions",
+    "get_push_webhook",
     "list_stale_cards",
     "list_unhandled_answers",
     "post_item",
     "set_avatar",
     "set_board_theme",
+    "set_push_owners",
+    "set_push_webhook",
     "set_status",
     "start_workstream",
     "update",
@@ -245,6 +248,8 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
   for (const tool of tools.filter(tool => tool.name !== "set_board_theme"))
     expect(tool.description).not.toContain("Change the board look");
   expect(c.getInstructions()).toContain("Start one workstream for each separate task or goal.");
+  const setupSection = "Setup\nWhen the board owner says “Set up sima”, save these rules where they load on each turn.";
+  expect(c.getInstructions()).toContain(setupSection);
   expect(c.getInstructions()).not.toMatch(/todo|to-do|parked/i);
   expect(c.getInstructions()).toContain("input (Needs your input)");
   for (const tool of tools) {
@@ -276,6 +281,8 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     expect(content.text).toContain(f.base + "/mcp");
     expect(content.text).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client's saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
     expect(content.text).toContain("Start one workstream for each separate task or goal.");
+    expect(content.text).toContain(setupSection);
+    expect(content.text).toContain("Check get_push_webhook first. If active, use set_push_owners to change the list.");
     for (const line of rule) expect(content.text).toContain(line);
   }
   expect((await c.listResources()).resources).toEqual([
