@@ -168,7 +168,8 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   expect(setup).toBe(setup?.trim());
   expect(setup).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client&#39;s saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
   const dialog = html.match(/<dialog\b[^>]*>([\s\S]*?)<\/dialog>/)?.[1] ?? "";
-  expect(setup).toContain("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.");
+  expect(setup).toContain("review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input.");
+  expect(setup).toContain("Run the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima.");
   expect(dialog).toContain('id="setup-text"');
   expect(dialog).toContain(`1. Add <code class="setup-url">${f.base}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.`);
   expect(dialog).toContain("2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.");

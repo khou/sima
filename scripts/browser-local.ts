@@ -381,7 +381,7 @@ async function main() {
     check(await dialog.getByRole("button", { name: "Close settings" }).evaluate(el => document.activeElement === el), "Settings did not receive focus");
     const setup = await page.locator("#setup-text").textContent();
     check(!!setup && setup.includes(base + "/mcp"), "Missing local setup text");
-    check(setup.includes("review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party."), "Missing review status meaning");
+    check(setup.includes("review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input."), "Missing review status meaning");
     check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
     const instructions = dialog.getByText("Bot instructions", { exact: true });
     check(await instructions.evaluate(el => !el.closest("details")!.open), "Bot instructions should start collapsed");

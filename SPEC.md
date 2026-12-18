@@ -55,7 +55,7 @@ One Grok Bot acts as the workspace relay. It creates a routine that forwards eac
 
 For listed owners only, sima sends a Bearer-authenticated JSON POST with `event`, `workspace_id`, `card_id`, `title`, `owner`, `at` and `hint`. An `answer` wakes the owner to call `check_answers` or `get_decisions` for items. No answer text goes to the relay. Every 60 seconds, machines atomically claim each progress card unchanged for 30 minutes once per update. A `stale` push asks the owner to update the card or set its status.
 
-Delivery makes up to three attempts with backoff and a 10-second timeout per attempt. Set `SIMA_PUSH_DISABLED=1` to stop delivery. Bots with active push can skip the sweep. Duet, Dots and other unlisted bots keep the sweep and `check_answers`.
+Delivery makes up to three attempts with backoff and a 10-second timeout per attempt. Set `SIMA_PUSH_DISABLED=1` to stop delivery. Keep one backup sweep for all bots. Run it every 30 minutes, even when push is active. Bots that cannot receive pushes from sima depend on this sweep. All bots must keep calling `check_answers`.
 
 ## Client support
 
@@ -95,12 +95,12 @@ The core rules are:
 - Ask the human a question with options only through the `ask` tool.
 - At the start of each turn, call `check_answers` with your name.
 - An answer can appear in two consecutive tool responses; handle each answer once.
-- When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.
+- When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.
 - If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
 - Do not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.
 - Set up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.
-- The default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.
+- Run the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.
 - Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.
 
 Schema resource: the server serves the data schema as a readable resource.
@@ -128,7 +128,7 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 - `start_workstream(subject, name?, project?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name. Optional `project` (1 to 40 characters after trimming, no NUL) shows as a small label above the card title.
 - `update(workstream_id, line, name?, project?)`: Set the short status on a workstream the bot owns only on a notable change. The line is required and can use Markdown, including lists. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to claim a card that has no bot name. This does not change an existing bot name. On a bot-created card with no bot name, the claim also sets the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question. The question is marked answered and delivered. See the Columns table for status meanings. For input, it returns the question.
-- `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress. Use review when you wait on someone other than the board owner.
+- `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress.
 - `post_item(name, routine, ask, artifact, artifact_type?, links?, expires_at?, dedupe_key?)` posts an artifact from a routine for a decision and returns `item_id`, the card ID. Supply a bot name (100 characters), routine (40), one-line ask (200) and Markdown artifact (2,000). Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Optional fields accept a free-text badge (40), up to 10 HTTP or HTTPS links (2,000 characters each), an ISO timestamp with a time zone, and a deduplication key (200). These lengths are maxima. Repeating a key for the same name and connection returns the existing open item unchanged.
 - `get_decisions(name, since?)` returns an array of unacknowledged decisions for that name and connection, oldest first. Each entry contains `item_id`, `decision` (`okay`, `dismiss`, `expired` or null), `note` (text or null) and `decided_at`. A free-text answer sets `decision` to null and puts the text in `note`. An ISO timestamp in `since` selects decisions strictly after that time.
 - `ack_decision(name, item_id)` marks a decision handled and returns `item_id`. Repeating an acknowledgment preserves the first acknowledgment time. Unknown, undecided and foreign items return `not found`.
@@ -179,8 +179,8 @@ Cards have three optional fields: `context_requested_at`, `context_text`, and `c
 | Column | Rule |
 |---|---|
 | In progress | The bot is still working (progress). A human answer moves a workstream card here; an item goes to Done. |
-| Needs your input | The bot waits on the board owner (input). Use `set_status` input with a need text or use `ask`. |
-| In review / Blocked | The bot waits on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party (review). |
+| Needs your input | The bot waits on the board owner or cannot set up a watcher (input). Use `set_status` input with a need text or use `ask`. |
+| In review / Blocked | Use review only when the bot waits on someone other than the board owner. A watcher must check the item for replies or changes in state. If the bot cannot set up a watcher, use input. |
 | Done | The bot completed its work (done). Removing a bot also closes its open cards and marks them "bot removed". sima deletes a done workstream card and its questions 7 days after it becomes done. |
 
 - Needs your input holds requests for the board owner.

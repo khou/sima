@@ -15,10 +15,12 @@ import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 import { stalePredicate } from "./stale.js";
 import type { Limits } from "./limits.js";
+const reviewRule =
+  "Use review only when you wait on someone else. First, set up a watcher for replies or state changes. If you cannot, use input.";
 const statusMeanings =
-  "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party. input (Needs your input): You wait on the board owner. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
+  "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input. input (Needs your input): You wait on the board owner or cannot set up a watcher. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nSet up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.\nThe default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nSet up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.\nRun the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
@@ -29,7 +31,7 @@ const concepts =
 const setupRule =
   "Setup\nWhen the board owner says “Set up sima”, save these rules where they load on each turn.\n" +
   "If the board owner tells you to set up sima and you are a Grok Bot: create one webhook routine that forwards each sima push to the teammate named in owner and wakes it; call set_push_webhook with its URL and the names of the Grok Bots that use sima; run the returned command from your Shell. Do this once for all the owner's Grok Bots. Other bots skip this step and keep check_answers and the sweep.\n" +
-  "Check get_push_webhook first. If active, use set_push_owners to change the list. Tell each owner to call check_answers and act on an answer, or call get_decisions for an item. For a stale card, update it or set its status. Bots with active push do not need the sweep.";
+  "Check get_push_webhook first. If active, use set_push_owners to change the list. Tell each owner to call check_answers and act on an answer, or call get_decisions for an item. For a stale card, update it or set its status. Keep a backup sweep every 30 minutes, even with active push. It covers bots that cannot receive pushes from sima.";
 const instructions = purpose + "\n\n" + concepts + "\n\n" + coreRules + "\n\n" + setupRule;
 export const setup = (url: string) =>
   "Connect to " +
@@ -240,7 +242,7 @@ export function mountMcp(
               return {
                 ...(staleCards ? { stale_cards: staleCards } : {}),
                 ...(staleCards?.length ? {
-                  stale_hint: "Update each stale card, or set its status. Use review when it waits on a reviewer or a teammate. Use input when it waits on the owner. Use done when it is complete.",
+                  stale_hint: "Update each stale card, or set its status. " + reviewRule + " Use input when it waits on the owner. Use done when it is complete.",
                 } : {}),
                 ...(answersNeedName ? {
                   answers_need_name: true,
@@ -364,7 +366,7 @@ export function mountMcp(
       }
       tool(
         "set_status",
-        "Move a workstream to progress, review, input, or done. Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Do not move a card on while the owner has not answered its question. For input, it returns the question. " + markdown,
+        "Move a workstream to progress, review, input, or done. " + reviewRule + " Supply a need text only for input. This creates or replaces a question with one option: Done. A human answer moves the card to progress. Returns not found if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as \"answered in chat\". Do not move a card on while the owner has not answered its question. For input, it returns the question. " + markdown,
         {
           workstream_id: id,
           status: z.enum(["progress", "review", "input", "done"]).describe(statusMeanings),

@@ -115,16 +115,18 @@ test("discovery explains the four status meanings and owner rule", async () => {
   const schema = (await c.readResource({ uri: "sima://schema" })).contents[0];
   const meanings = [
     "progress (In progress): You are still working.",
-    "review (In review / Blocked): You wait on someone other than the board owner, such as a Reviewer bot, a teammate, or an outside party.",
-    "input (Needs your input): You wait on the board owner.",
+    "review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input.",
+    "input (Needs your input): You wait on the board owner or cannot set up a watcher.",
     "done (Done): Your work is complete.",
   ];
-  const rule = "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.";
+  const rule = "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.";
   for (const text of [c.getInstructions(), ...tools.filter(t => t.name !== "set_avatar").map(t => t.description), (await call(c, "check_answers")).rules]) {
     for (const line of [...meanings, rule]) expect(text).toContain(line);
   }
   for (const line of meanings) expect("text" in schema ? schema.text : undefined).toContain(line);
-  const properties = tools.find(t => t.name === "set_status")?.inputSchema.properties;
+  const setStatus = tools.find(t => t.name === "set_status");
+  expect(setStatus?.description).toContain("Use review only when you wait on someone else. First, set up a watcher for replies or state changes. If you cannot, use input.");
+  const properties = setStatus?.inputSchema.properties;
   expect(properties).toHaveProperty("need");
   expect(properties?.status).toMatchObject({
     enum: ["progress", "review", "input", "done"],

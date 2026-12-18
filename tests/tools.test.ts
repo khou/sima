@@ -10,12 +10,12 @@ const rule = [
   "Always pass your own bot name in name.",
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers with your name.",
-  "When you wait on the board owner, use set_status input with a need text or use ask. Use review when you wait on someone other than the board owner.",
+  "When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check.",
   "If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.",
   helperRule,
   noRoutinesRule,
   "Set up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.",
-  "The default interval is 30 minutes. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.",
+  "Run the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.",
   steRule,
 ];
 
