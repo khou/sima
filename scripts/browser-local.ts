@@ -242,6 +242,15 @@ async function main() {
     }
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    const welcome = page.getByRole("dialog", { name: "Get started" });
+    await welcome.waitFor();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await welcome.getByRole("button", { name: "Copy bot instructions" }).click();
+    await welcome.locator(".copy-button.copied").waitFor();
+    check(await welcome.getByRole("status").textContent() === "Copied", "Missing welcome copy announcement");
+    check(await page.evaluate(() => navigator.clipboard.readText()) === await page.locator("#setup-text").textContent(), "Welcome clipboard mismatch");
+    check(await welcome.locator("details[open]").count() === 0, "Copy expanded welcome instructions");
+    await welcome.getByRole("button", { name: "Got it" }).click();
     await page.getByRole("button", { name: "Sign out" }).waitFor();
     check(await page.locator("html").getAttribute("data-theme") === "light", "Board did not honor saved Light from landing");
     await page.evaluate(() => localStorage.removeItem("sima-theme"));
@@ -261,7 +270,11 @@ async function main() {
   await step("Theme defaults to Dark regardless of OS, ignores invalid storage, and persists explicit choices", async () => {
     await page.evaluate(() => localStorage.removeItem("sima-theme"));
     await page.emulateMedia({ colorScheme: "dark" });
-    await page.reload();
+    const reloadBoard = async () => {
+      await page.reload();
+      await page.getByRole("button", { name: "Close Get started" }).click();
+    };
+    await reloadBoard();
     const cog = page.getByRole("button", { name: "Settings", exact: true });
     const dialog = page.locator("#settings-panel");
     const options = dialog.getByRole("group", { name: "Theme" });
@@ -276,17 +289,17 @@ async function main() {
     await assertTheme("dark");
     await page.emulateMedia({ colorScheme: "light" });
     await assertTheme("dark");
-    await page.reload();
+    await reloadBoard();
     await cog.click();
     await assertTheme("dark");
     await page.evaluate(() => localStorage.setItem("sima-theme", "invalid"));
-    await page.reload();
+    await reloadBoard();
     await cog.click();
     await assertTheme("dark");
     await options.getByRole("button", { name: "Dark", exact: true }).click();
     await assertTheme("dark");
     check(await page.evaluate(() => localStorage.getItem("sima-theme")) === "dark", "Theme not stored");
-    await page.reload();
+    await reloadBoard();
     check(await page.locator("html").getAttribute("data-theme") === "dark", "Theme lost on reload");
     await cog.click();
     await assertTheme("dark");
@@ -298,7 +311,7 @@ async function main() {
     check(await page.evaluate(() => localStorage.getItem("sima-theme")) === "glass", "Glass not stored");
     await page.emulateMedia({ colorScheme: "light" });
     await assertTheme("glass");
-    await page.reload();
+    await reloadBoard();
     check(await page.locator("html").getAttribute("data-theme") === "glass", "Glass lost on reload");
     check(await page.locator(".board-column").first().evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass column missing backdrop filter");
     await cog.click();
@@ -385,13 +398,14 @@ async function main() {
     check(setup.includes("Start one workstream for each separate task or goal."), "Missing setup purpose");
     const instructions = dialog.getByText("Bot instructions", { exact: true });
     check(await instructions.evaluate(el => !el.closest("details")!.open), "Bot instructions should start collapsed");
-    await instructions.click();
-    await page.getByRole("button", { name: "Copy setup text" }).click();
-    await page.locator(".copy-button.copied").waitFor();
+    await dialog.getByRole("button", { name: "Copy bot instructions" }).click();
+    await dialog.locator(".copy-button.copied").waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     check(copied === setup, "Clipboard text differs from setup");
     check(copied === copied.trim(), "Clipboard text has surrounding whitespace");
-    check(await page.locator(".setup-block [role=status]").textContent() === "Copied", "Missing copied announcement");
+    check(await dialog.locator(".setup-block [role=status]").textContent() === "Copied", "Missing copied announcement");
+    check(await dialog.locator(".setup-block details[open]").count() === 0, "Copy expanded Settings instructions");
+    await instructions.click();
     for (const width of [320, 390, 900, 901, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       check(await dialog.evaluate(el => {
@@ -400,7 +414,7 @@ async function main() {
       }), "Settings panel overflow at " + width);
       const layout = await page.locator("#setup-text").evaluate(code => {
         const pre = code.closest("pre")!.getBoundingClientRect();
-        const button = document.querySelector(".copy-button")!.getBoundingClientRect();
+        const button = code.closest(".setup-block")!.querySelector(".copy-button")!.getBoundingClientRect();
         const range = document.createRange();
         range.selectNodeContents(code);
         const lines = Array.from(range.getClientRects());
@@ -1106,7 +1120,6 @@ async function main() {
       const details = page.locator("details.board-details");
       await details.locator("summary").click();
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      if (!await page.locator(".copy-button").isVisible()) await page.getByText("Bot instructions", { exact: true }).click();
       for (const selector of [".header-actions button", ".settings-close", ".theme-option", ".copy-button", ".board-details summary", ".board-details .board-panel button"]) {
         const targets = page.locator(selector + ":visible");
         check(await targets.count() > 0, "Missing visible mobile tap target: " + theme + " " + selector);

@@ -110,11 +110,16 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .board-panel form:last-child { border-bottom: 0; }
 .board .board-panel :is(.avatar, .avatar-img) { flex-basis: 32px; width: 32px; height: 32px; font-size: calc(14px * var(--font-scale, 1)); }
 .settings-panel .board-panel { margin-top: 16px; }
-.setup-block { position: relative; margin-top: 12px; }
-.setup-block pre { margin: 0; padding: 12px 48px 12px 12px; border: 1px solid var(--border); border-radius: var(--radius-card);
+.get-started-dialog.settings-panel { inset: 0; margin: auto; }
+.get-started-dialog .primary { display: block; margin: 16px 0 0 auto; }
+.setup-block ol { padding-left: 1.5em; margin: 12px 0; }
+.setup-block li + li { margin-top: 8px; }
+.setup-note { color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); overflow-wrap: anywhere; }
+.setup-block summary { cursor: pointer; margin-top: 12px; padding: 4px 0; font-weight: 600; }
+.setup-block pre { margin: 12px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-card);
   background: var(--bg); font-size: calc(13px * var(--font-scale, 1)); line-height: 1.65; font-family: inherit; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 .setup-url { white-space: normal; overflow-wrap: anywhere; }
-.copy-button { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.copy-button { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
 .check-icon, .copied .copy-icon { display: none; }
 .copied .check-icon { display: block; color: var(--status-done); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -135,7 +140,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   }
   .board-details summary { padding-block: 11px; }
   .board-panel button { flex: none; white-space: nowrap; }
-  .board .setup-block pre { padding-right: 60px; }
+  .board .setup-block .copy-button { white-space: normal; }
 }
 @media (min-width: 760px) {
   .landing-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

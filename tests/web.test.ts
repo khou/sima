@@ -26,6 +26,7 @@ test("signed-out landing explains SIMA and preserves the sign-in link and CSP", 
   expect(html.match(/<div class="landing-card">/g)).toHaveLength(4);
   for (const number of ["01", "02", "03", "04"])
     expect(html).toContain('<span aria-hidden="true">' + number + "</span>");
+  expect(html).not.toContain("get-started-dialog");
   expect(html).toContain('href="/login">Sign in with GitHub</a>');
   expect(response.headers.get("content-security-policy")).toBe(
     expectedCsp,
@@ -166,19 +167,43 @@ test("signed-in board setup text has no surrounding whitespace", async () => {
   const setup = html.match(/<code id="setup-text">([\s\S]*?)<\/code>/)?.[1];
   expect(setup).toBeTruthy();
   expect(setup).toBe(setup?.trim());
-  expect(setup).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client&#39;s saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nprogress (In progress)");
+  expect(setup).toContain("instructions:\n\nSave these rules where they load on every turn, before you call any sima tool. For example, use your client&#39;s saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\nsima shows the human");
   const dialog = html.match(/<dialog\b[^>]*>([\s\S]*?)<\/dialog>/)?.[1] ?? "";
   expect(setup).toContain("review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input.");
   expect(setup).toContain("Run the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima.");
+  const welcome = html.match(/<dialog class="get-started-dialog settings-panel" closedby="any" aria-label="Get started">([\s\S]*?)<\/dialog>/)?.[1] ?? "";
+  expect(welcome).toContain("Got it");
+  expect(welcome).toContain("Close Get started");
+  expect(html.match(/id="setup-text"/g)).toHaveLength(1);
   expect(dialog).toContain('id="setup-text"');
-  expect(dialog).toContain(`1. Add <code class="setup-url">${f.base}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.`);
-  expect(dialog).toContain("2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.");
-  expect(dialog).toContain("<details><summary>Bot instructions</summary>");
-  expect(dialog).toContain('class="copy-button"');
-  expect(dialog).toContain('role="status"');
+  expect(welcome).toContain(`<code data-setup-text>${setup}</code>`);
+  for (const panel of [dialog, welcome]) {
+    expect(panel).toContain("<li>Copy the bot instructions. Paste them into your bot. If you use several Grok Bots, tell only one of them.</li>");
+    expect(panel).toContain("<li>Approve access when your bot connects to sima.</li>");
+    expect(panel).toContain("<li>Setup is complete. Your bot's cards appear on this board.</li>");
+    expect(panel).toContain(`If your bot cannot add connectors, add <code class="setup-url">${f.base}/mcp</code> in its settings. Then tell it "Set up sima".`);
+    expect(panel).toContain("<details><summary>Bot instructions</summary>");
+    expect(panel.split("<details>")[0]).toContain("Copy bot instructions");
+    expect(panel).toContain('role="status"');
+  }
   expect(html.split("<dialog")[0]).not.toContain("Bot setup");
   expect(html.split("<dialog")[0]).toContain("Connected apps");
   expect(html).not.toContain("Paste this into each agent once.");
+});
+
+test("Bot setup stays in Settings without a popup if a bot or card exists", async () => {
+  const h = await f.human(141);
+  const bot = await f.bot(h);
+  const checkBoard = async () => {
+    const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+    expect(html).not.toContain("get-started-dialog");
+    expect(html).toContain('<code id="setup-text">');
+  };
+  await checkBoard();
+  await call(bot.client, "start_workstream", { subject: "Keep this card" });
+  expect((await f.api(h, "/bots/" + bot.id, {}, "POST")).status).toBe(200);
+  expect((await f.board(h)).cards).toHaveLength(1);
+  await checkBoard();
 });
 
 test("GitHub callback requires matching, present state", async () => {

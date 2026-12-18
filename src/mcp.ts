@@ -38,7 +38,7 @@ export const setup = (url: string) =>
   url +
   "/mcp. Write these rules into your own rules or instructions:\n\n" +
   "Save these rules where they load on every turn, before you call any sima tool. For example, use your client's saved connector instructions, your system prompt, or a memory that always loads. Tool descriptions load only when you call a tool, so they are not enough.\n\n" +
-  rules + "\n\n" + purpose + "\n\n" + setupRule;
+  purpose + "\n\n" + setupRule + "\n\n" + rules;
 export const clean = z
   .string()
   .refine((s) => !s.includes("\0"))

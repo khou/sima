@@ -353,6 +353,24 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       setupUrl,
       () => '<span class="setup-url">' + setupUrl + "</span>",
     );
+    const botSetup = (location: "settings" | "welcome") => `
+      <div class="setup-block">
+        <ol>
+          <li>Copy the bot instructions. Paste them into your bot. If you use several Grok Bots, tell only one of them.</li>
+          <li>Approve access when your bot connects to sima.</li>
+          <li>Setup is complete. Your bot's cards appear on this board.</li>
+        </ol>
+        <p class="setup-note">If your bot cannot add connectors, add <code class="setup-url">${e(config.PUBLIC_URL)}/mcp</code> in its settings. Then tell it "Set up sima".</p>
+        <button class="copy-button" type="button">
+            <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
+            <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
+            Copy bot instructions
+        </button>
+        <span class="sr-only" role="status" aria-live="polite"></span>
+        <details><summary>Bot instructions</summary>
+          <pre><code${location === "settings" ? ' id="setup-text"' : ' data-setup-text'}>${setupText}</code></pre>
+        </details>
+      </div>`;
     const hidden =
       '<input type="hidden" name="csrf" value="' + e(s.csrf) + '">';
     const form = (action: string, body: string) =>
@@ -484,17 +502,17 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           '</div></details>' + settingsPanelHtml(
             '<button type="button" class="settings-row stream-toggle" data-cookie="sima_stream" role="switch" aria-checked="' + streamView + '">Stream view</button>' +
             '<button type="button" class="settings-row stream-toggle stream-toggle-nested" data-cookie="sima_stream_done" role="switch" aria-checked="' + showDoneInStream + '"' + (streamView ? '' : ' disabled') + '>Show Done in Stream</button>' +
-            `<div class="board-panel"><h2>Bot setup</h2>
-          <p>1. Add <code class="setup-url">${e(config.PUBLIC_URL)}/mcp</code> as a connector in your bot’s settings. Sign in and approve access.</p>
-          <p>2. Tell your bot “Set up sima”. If you use several Grok Bots, tell just one of them.</p>
-          <details><summary>Bot instructions</summary>
-          <div class="setup-block"><pre><code id="setup-text">${setupText}</code></pre>
-          <button class="copy-button" type="button" aria-label="Copy setup text">
-            <svg class="copy-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg>
-            <svg class="check-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
-          </button><span class="sr-only" role="status" aria-live="polite"></span></div>
-          </details>
-          </div>`) + '<script src="/refresh.js"></script>',
+            `<div class="board-panel"><h2>Bot setup</h2>${botSetup("settings")}</div>`,
+          ) + (bots.length === 0 && cards.length === 0 ?
+            `<dialog class="get-started-dialog settings-panel" closedby="any" aria-label="Get started">
+              <form method="dialog">
+                <div class="settings-heading"><h2>Get started</h2>
+                  <button class="settings-close" aria-label="Close Get started">&times;</button>
+                </div>
+                ${botSetup("welcome")}
+                <button class="primary">Got it</button>
+              </form>
+            </dialog>` : "") + '<script src="/refresh.js"></script>',
         "board",
         { themeVersion: boardThemeVersion(theme), mode: boardThemeSettings(theme).mode },
       ),
@@ -504,29 +522,33 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     res
       .type("js")
       .send(
-        `const copy = document.querySelector('.copy-button');
-        let reset;
-        copy?.addEventListener('click', async () => {
-          const code = document.querySelector('#setup-text');
-          const status = document.querySelector('.setup-block [role=status]');
-          clearTimeout(reset);
-          try {
-            await navigator.clipboard.writeText(code.textContent);
-            copy.classList.add('copied');
-            status.textContent = 'Copied';
-            reset = setTimeout(() => {
+        `document.querySelector('.get-started-dialog')?.showModal();
+        document.querySelectorAll('.setup-block').forEach(block => {
+          const copy = block.querySelector('.copy-button');
+          const code = block.querySelector('pre code');
+          const status = block.querySelector('[role=status]');
+          let reset;
+          copy.addEventListener('click', async () => {
+            clearTimeout(reset);
+            try {
+              await navigator.clipboard.writeText(code.textContent);
+              copy.classList.add('copied');
+              status.textContent = 'Copied';
+              reset = setTimeout(() => {
+                copy.classList.remove('copied');
+                status.textContent = '';
+              }, 1500);
+            } catch {
               copy.classList.remove('copied');
-              status.textContent = '';
-            }, 1500);
-          } catch {
-            copy.classList.remove('copied');
-            const range = document.createRange();
-            range.selectNodeContents(code);
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            status.textContent = 'Setup text selected. Copy it manually.';
-          }
+              code.closest('details').open = true;
+              const range = document.createRange();
+              range.selectNodeContents(code);
+              const selection = window.getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+              status.textContent = 'Setup text selected. Copy it manually.';
+            }
+          });
         });
         const main = document.querySelector('main[data-now]');
         const streamToggle = document.querySelector('[data-cookie=sima_stream]');
