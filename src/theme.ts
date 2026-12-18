@@ -28,7 +28,7 @@ export const themeInitJs = `(() => {
   const root = document.documentElement;
   const fixed = root.dataset.themeFixed === 'glass';
   const validTheme = theme => theme === 'light' || theme === 'dark' || theme === 'glass';
-  let chosen = validTheme(root.dataset.boardMode) ? root.dataset.boardMode : 'glass';
+  let chosen = validTheme(root.dataset.boardMode) ? root.dataset.boardMode : root.dataset.boardMode !== undefined ? 'dark' : 'glass';
   if (!fixed) {
     try {
       const saved = localStorage.getItem('sima-theme');
@@ -67,7 +67,7 @@ export const themeInitJs = `(() => {
         const choice = button.dataset.themeValue;
         if (!validTheme(choice)) return;
         try { localStorage.setItem('sima-theme', choice); }
-        catch { apply('glass'); return; }
+        catch {}
         apply(choice);
       });
     });
@@ -101,7 +101,7 @@ const glass = `
     radial-gradient(ellipse at bottom left, #dbeafe, transparent 65%),
     linear-gradient(135deg, #e9e4ff, #dbeafe 55%, #ffe5d6);
 `;
-const glassRoot = ':root:is([data-theme="glass"], :not([data-theme]))';
+const glassRoot = ':root:is([data-theme="glass"], :not([data-theme], [data-board-mode]))';
 export const themeCss = `
 @font-face {
   font-family: "Inter";
@@ -123,6 +123,7 @@ export const themeCss = `
   --question-bg: #fff2e1; --question-text: #82400d;
 }
 :root[data-theme="light"] { ${light} }
+:root[data-board-mode]:where(:not([data-theme])),
 :root[data-theme="dark"] { ${dark} }
 ${glassRoot} { ${glass} }
 *, *::before, *::after { box-sizing: border-box; }
