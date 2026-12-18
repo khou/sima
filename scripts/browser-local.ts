@@ -596,10 +596,23 @@ async function main() {
     const cog = page.getByRole("button", { name: "Settings", exact: true });
     const toggle = page.locator("#settings-panel").getByRole("switch", { name: "Stream view", exact: true });
     const showDone = page.locator("#settings-panel").getByRole("switch", { name: "Show Done in Stream" });
-    const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture" });
-    await idCall("set_status", { workstream_id: doneCard, status: "done" });
+    const fixtureIds = [];
+    for (let index = 0; index < 6; index++) {
+      const doneCard = await idCall("start_workstream", { subject: "Completed stream fixture " + index });
+      await idCall("set_status", { workstream_id: doneCard, status: "done" });
+      fixtureIds.push(doneCard);
+      fixtureIds.push(await idCall("start_workstream", { subject: "Active stream fixture " + index }));
+    }
     await cog.click();
     check(await showDone.isDisabled(), "Show Done must be disabled on Board");
+    check(await toggle.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart) >= 10), "Stream switch has no hover inset");
+    const doneStyle = () => showDone.evaluate(el => ({
+      padding: parseFloat(getComputedStyle(el).paddingInlineStart),
+      border: parseFloat(getComputedStyle(el).borderInlineStartWidth),
+      track: getComputedStyle(el, "::after").backgroundColor,
+    }));
+    const disabledStyle = await doneStyle();
+    check(disabledStyle.padding >= 20 && disabledStyle.border === 0, "Nested switch lost its neutral indentation");
     const disabledBox = await showDone.boundingBox();
     check(disabledBox, "Disabled Show Done should still be visible");
     if (disabledBox) await page.mouse.click(disabledBox.x + disabledBox.width / 2, disabledBox.y + disabledBox.height / 2);
@@ -613,21 +626,26 @@ async function main() {
     check(await page.locator(".board-columns, .board-column").count() === 0, "Board still present in stream view");
 
     const completed = view.getByRole("button", { name: /Completed stream fixture/ });
+    const doneWrappers = view.locator('.stream-layer [data-status="done"]');
     check(await completed.count() === 0, "Done card visible in default Stream");
     await cog.click();
-    check(await showDone.isEnabled(), "Show Done must be enabled in Stream");
+    check(await showDone.isEnabled() && (await doneStyle()).track !== disabledStyle.track, "Enabled and disabled tracks must differ");
     await showDone.click();
-    await completed.waitFor({ state: "attached" });
+    await completed.first().waitFor({ state: "attached" });
+    check(await doneWrappers.evaluateAll(rows => rows.some(row => {
+      const r = row.firstElementChild!.getBoundingClientRect();
+      return getComputedStyle(row).opacity !== "0" && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    })), "Done was attached but offscreen when enabled with active work");
     await cog.click();
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     await cog.click();
     check(await showDone.isDisabled() && await showDone.getAttribute("aria-checked") === "true", "Board should preserve but disable the Done preference");
     await toggle.click();
-    await completed.waitFor({ state: "attached" });
+    await completed.first().waitFor({ state: "attached" });
     await cog.click();
     await showDone.click();
-    await completed.waitFor({ state: "detached" });
+    await completed.first().waitFor({ state: "detached" });
 
     // Track the live update card, away from the pointer and the foreground question.
     const thought = view.locator(".stream-layer .stream-float").first();
@@ -646,6 +664,10 @@ async function main() {
     await view.getByRole("button", { name: /Chrome smoke test/ }).click();
     const details = page.getByRole("dialog", { name: "Chrome smoke test" });
     await details.waitFor();
+    check(await details.evaluate(el => {
+      const width = el.getBoundingClientRect().width;
+      return width >= innerWidth * .72 && width <= innerWidth * .79;
+    }), "Desktop Stream details do not use approximately 75% of the viewport");
     check(await details.getByRole("heading", { name: "Chrome smoke test" }).isVisible(), "Missing stream card details");
     await details.getByRole("button", { name: "Close card" }).click();
     await details.waitFor({ state: "hidden" });
@@ -657,6 +679,48 @@ async function main() {
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
     check(await page.locator(".board-column").count() === 4 && await view.count() === 0, "Board did not replace the stream");
+    const stale = await idCall("start_workstream", { subject: "Stale card fixture" });
+    fixtureIds.push(stale);
+    await pool.query("UPDATE cards SET updated_at=now()-interval '1 hour' WHERE id=$1", [stale]);
+    const review = await idCall("start_workstream", { subject: "Review card fixture" });
+    fixtureIds.push(review);
+    await idCall("set_status", { workstream_id: review, status: "review" });
+    for (const width of [1280, 390]) {
+      const dark = await chrome!.newPage({ storageState: await page.context().storageState(), viewport: { width, height: 844 } });
+      try {
+        await dark.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+        await dark.addInitScript(() => localStorage.setItem("sima-theme", "dark"));
+        await dark.goto(base);
+        const settings = dark.getByRole("button", { name: "Settings", exact: true });
+        const history = dark.getByRole("switch", { name: "Show Done in Stream" });
+        const hasActive = () => dark.locator('.stream-layer :is([data-status="progress"],[data-status="review"])').evaluateAll(nodes =>
+          nodes.some(node => {
+            const r = node.firstElementChild!.getBoundingClientRect();
+            return getComputedStyle(node).opacity !== "0" && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+          }));
+        const checkBase = async () => {
+          check(await hasActive(), "Dark Stream shows no active card at " + width + "px");
+          check(await dark.locator('.stream-layer [data-status="progress"]').count() >= 6 && await dark.locator('.stream-layer [data-status="review"]').count() === 1, "Progress/Review dropped when history changed");
+          check(await dark.locator('.stream-attention [data-status="input"]').count() === 1 && await dark.locator('.stream-stale [data-status="progress"]').count() === 1, "Input/Stale dropped when history changed");
+        };
+        await dark.locator(".stream-space.placed").waitFor();
+        await checkBase();
+        await settings.click();
+        const track = () => history.evaluate(el => getComputedStyle(el, "::after").backgroundColor);
+        check(await track() === "rgb(255, 255, 255)", "Dark OFF track is not white");
+        await history.click();
+        await dark.locator('.stream-layer [data-status="done"]').first().waitFor({ state: "attached" });
+        await checkBase();
+        await settings.click();
+        check(await track() === "rgb(37, 99, 235)", "Dark ON track is not blue");
+        await history.click();
+        await dark.locator('.stream-layer [data-status="done"]').first().waitFor({ state: "detached" });
+        await checkBase();
+      } finally {
+        await dark.close();
+      }
+    }
+    await pool.query("DELETE FROM cards WHERE id=ANY($1::uuid[])", [fixtureIds]);
   });
   await step("Stream groups input above the current and stale below it on desktop and mobile", async () => {
     const attention = await idCall("start_workstream", { subject: "Review customer handoff" });
@@ -673,6 +737,12 @@ async function main() {
         const measured = await preview.evaluate(() => {
           const boxes = (region: string) => Array.from(document.querySelectorAll(region + " .stream-item"), node => node.getBoundingClientRect());
           const top = boxes(".stream-attention"), middle = boxes(".stream-layer"), bottom = boxes(".stream-stale");
+          const font = (selector: string) => parseFloat(getComputedStyle(document.querySelector(selector)!).fontSize);
+          const staleSize = font(".stream-stale .stream-item");
+          const inputSize = font(".stream-attention .stream-item");
+          if (staleSize !== font(".stream-layer .stream-item") || staleSize >= inputSize) return false;
+          const icon = (region: string) => getComputedStyle(document.querySelector(region + " .stream-avatar .avatar")!).height;
+          if (icon(".stream-stale") !== icon(".stream-layer") || icon(".stream-stale") === icon(".stream-attention")) return false;
           return top.length === 2 && middle.length > 0 && bottom.length === 2 &&
             Math.max(...top.map(r => r.bottom)) < Math.min(...bottom.map(r => r.top)) &&
             Math.max(...top.map(r => r.bottom)) < Math.max(...middle.map(r => r.top)) &&
@@ -680,6 +750,14 @@ async function main() {
             [...top, ...bottom].every(r => r.left >= 0 && r.right <= innerWidth);
         });
         check(measured, "Stream zones overlap or exceed the viewport at " + width + "px");
+        if (width < 600) {
+          await preview.getByRole("button", { name: /Review customer handoff/ }).click();
+          const detail = preview.getByRole("dialog", { name: "Review customer handoff" });
+          check(await detail.evaluate(el => innerWidth - el.getBoundingClientRect().width >= 16 &&
+            innerWidth - el.getBoundingClientRect().width <= 36), "Mobile Stream details have incorrect margins");
+          await preview.keyboard.press("Escape");
+          await detail.waitFor({ state: "hidden" });
+        }
       } finally {
         await preview.close();
       }
