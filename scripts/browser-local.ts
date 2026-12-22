@@ -9,6 +9,7 @@ import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprot
 import { CheckError, check, listen, close, seedMobileCards } from "./browser-support.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
+import { registerPush, setWebhook } from "../src/push.js";
 import { testPng } from "../tests/png-fixture.js";
 
 declare const stream: EventSource;
@@ -650,6 +651,15 @@ async function main() {
       const r = row.firstElementChild!.getBoundingClientRect();
       return getComputedStyle(row).opacity !== "0" && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
     })), "Done was attached but offscreen when enabled with active work");
+    const newest = fixtureIds.at(-1);
+    const finishing = view.locator('[data-card-id="' + newest + '"]');
+    await finishing.locator(".stream-item").press("Enter");
+    await call("set_status", { workstream_id: newest, status: "done" });
+    await finishing.locator('dialog[open] > form', { hasText: "Done" }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await finishing.locator(".stream-status", { hasText: "Done" }).waitFor({ state: "attached", timeout: 5000 });
+    check(!await view.locator('.stream-layer [data-status="done"] ~ [data-status="progress"]').count(),
+      "A card completed in its dialog stayed ahead of active work");
     await cog.click();
     await toggle.click();
     await page.locator("main.board-columns").waitFor();
@@ -839,6 +849,7 @@ async function main() {
   });
   await step("Chrome answers question", async () => {
     await page.goto(base);
+    check(await page.locator('form[action="/api/cards/' + workstream + '/status-request"]').count() === 0, "Input card can request an update");
     check(await page.locator(".question").isVisible(), "Missing highlighted question");
     check(await page.locator(".card-footer .avatar").count() > 0, "Missing card avatar");
     for (const width of [390, 1440]) {
@@ -858,6 +869,162 @@ async function main() {
     const data = await call("check_answers");
     check(data.unread_answers.some(a => a.id === questionId && a.answer === "Yes"), "Missing answer");
   });
+  await step("Stage progress and status requests survive a live refresh", async () => {
+    await call("update", { workstream_id: workstream, line: "Running tests", stages: ["Audit", "Edit", "Tests", "Review", "PR"], stage: "Tests" });
+    const card = page.locator("article").filter({ hasText: "Chrome smoke test" });
+    await card.locator('[aria-current="step"]', { hasText: "Tests" }).waitFor();
+    const button = card.getByRole("button", { name: "Request update", exact: true });
+    await button.click();
+    await card.getByText("No push webhook for this bot", { exact: true }).waitFor();
+    await button.waitFor();
+  });
+  await step("A pending request in a second tab takes the full cooldown after delivery", async () => {
+    const tabs = await chrome!.newContext({ storageState: await page.context().storageState(), reducedMotion: "reduce" });
+    const local = fetch;
+    const env = process.env;
+    const url = "https://api2.cursor.sh/automations/webhook/test";
+    const { workspace_id } = (await pool.query("SELECT workspace_id FROM cards WHERE id=$1", [workstream])).rows[0];
+    let finish!: (response: Response) => void;
+    const delivery = new Promise<Response>(resolve => { finish = resolve; });
+    try {
+      process.env = { ...env, SIMA_PUSH_KEY: randomBytes(32).toString("base64"), SIMA_PUSH_DISABLED: "0" };
+      globalThis.fetch = (input, init) => String(input) === url ? delivery : local(input, init);
+      const relay = await setWebhook(pool, workspace_id, base, url, ["SIMA local e2e bot"]);
+      check(typeof relay === "object" && "code" in relay && await registerPush(pool, relay.code, randomUUID()), "Relay setup failed");
+      await tabs.addCookies([{ name: "sima_stream", value: "1", url: base }]);
+      const pages = [await tabs.newPage(), await tabs.newPage()];
+      await tabs.clock.install();
+      const card = '[data-card-id="' + workstream + '"]';
+      for (const tab of pages) {
+        await tab.goto(base);
+        await tab.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+        await tab.locator(card + " .stream-item").press("Enter");
+      }
+      // Hold the webhook until one tab receives the short pending cooldown.
+      await Promise.all(pages.map(tab => tab.locator(card + " .status-request").click()));
+      const second = await Promise.race(pages.map(async tab => {
+        await tab.getByText("Requested recently", { exact: true }).waitFor({ timeout: 5000 });
+        return tab;
+      }));
+      const refresh = second.waitForResponse(r => r.url() === base + "/", { timeout: 5000 });
+      finish(new Response(null, { status: 204 }));
+      await refresh;
+      await second.waitForFunction(() => !pending && !running);
+      await tabs.clock.fastForward(4000);
+      check(await second.locator(card + " .status-request").isDisabled(), "The pending timer ended the delivered request's cooldown");
+    } finally {
+      finish(new Response(null, { status: 400 }));
+      await tabs.close();
+      await setWebhook(pool, workspace_id, base, null);
+      globalThis.fetch = local;
+      process.env = env;
+      await pool.query("UPDATE cards SET status_requested_at=NULL WHERE id=$1", [workstream]);
+    }
+  });
+  await step("An open Stream card shows the bot's reply and keeps the request cooldown", async () => {
+    const preview = await chrome!.newPage({ storageState: await page.context().storageState(), reducedMotion: "reduce" });
+    try {
+      await preview.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+      await preview.clock.install();
+      const path = base + "/api/cards/" + workstream + "/status-request";
+      await preview.route(path, route => route.fulfill({ json: { ok: true, result: "sent" } }), { times: 1 });
+      await pool.query("UPDATE cards SET updated_at=now()-interval '45 minutes',live_line_at=now()-interval '45 minutes' WHERE id=$1", [workstream]);
+      await preview.goto(base);
+      await preview.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const thought = preview.locator('[data-card-id="' + workstream + '"]');
+      const item = thought.locator(".stream-item");
+      await item.press("Enter");
+      const dialog = preview.getByRole("dialog", { name: "Chrome smoke test" });
+      const button = dialog.locator(".status-request");
+      await dialog.getByText("45m ago", { exact: true }).waitFor();
+      await button.click();
+      await dialog.getByText("Requested", { exact: true }).waitFor();
+      const close = dialog.getByRole("button", { name: "Close card" });
+      await close.focus();
+      await call("update", { workstream_id: workstream, line: "Tests passed", stage: "Review" });
+      await dialog.getByText("Tests passed", { exact: true }).waitFor({ timeout: 5000 });
+      check(await dialog.locator('[aria-current="step"]').textContent() === "Review" &&
+        await dialog.locator(".age").textContent() === "just now" && !await dialog.locator(".stale-mark").count() &&
+        await close.evaluate(el => document.activeElement === el), "Stream refresh lost the stage, age or focus");
+      await preview.keyboard.press("Escape");
+      await preview.locator('.stream-layer [data-card-id="' + workstream + '"]').waitFor({ state: "attached" });
+      await preview.clock.fastForward(240000);
+      await item.press("Enter");
+      check(await button.isDisabled(), "A live refresh ended the five-minute cooldown early");
+      await preview.clock.fastForward(60000);
+      await dialog.getByRole("button", { name: "Request update" }).waitFor();
+      await preview.route(path, route => route.fulfill({ json: { ok: true, result: "cooldown", retry_after_seconds: 15 } }));
+      await button.click();
+      await dialog.getByText("Requested recently", { exact: true }).waitFor();
+      await preview.clock.fastForward(5000);
+      check(await button.isDisabled(), "Ignored the remaining cooldown");
+      await preview.clock.fastForward(10000);
+      check(await button.isEnabled(), "Cooldown did not expire");
+
+      await pool.query("UPDATE cards SET status_requested_at=now()-interval '4 minutes' WHERE id=$1", [workstream]);
+      await preview.reload();
+      await preview.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      await item.press("Enter");
+      check(await button.isDisabled() && await button.textContent() === "Requested recently", "Reload lost the cooldown");
+      await preview.clock.fastForward(30000);
+      check(await button.isDisabled(), "Reload shortened the remaining minute");
+      await preview.clock.fastForward(30000);
+      check(await button.isEnabled(), "Reload restarted the five-minute cooldown");
+    } finally {
+      await pool.query("UPDATE cards SET status_requested_at=NULL WHERE id=$1", [workstream]);
+      await preview.close();
+    }
+  });
+  await step("An open Stream card shows new questions and closes when it leaves the stream", async () => {
+    const preview = await chrome!.newPage({ storageState: await page.context().storageState(), reducedMotion: "reduce" });
+    try {
+      await preview.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+      const workstream_id = await idCall("start_workstream", { subject: "Stream question", project: "Planning" });
+      await preview.goto(base);
+      await preview.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const apps = preview.locator(".board-details summary");
+      await apps.click();
+      const thought = preview.locator('[data-card-id="' + workstream_id + '"]');
+      await thought.locator(".stream-item").press("Enter");
+      const dialog = preview.getByRole("dialog", { name: "Stream question" });
+      const close = dialog.getByRole("button", { name: "Close card" });
+      await dialog.locator(".status-request").waitFor();
+      await close.focus();
+      await call("ask", { workstream_id, question: "Proceed?", options: ["Yes"], context: "First draft" });
+      await dialog.getByText("Proceed?", { exact: true }).waitFor({ timeout: 5000 });
+      check((await dialog.locator('form[method="dialog"]').textContent())?.includes("Needs your input") &&
+        !await dialog.locator(".status-request").count() && await close.evaluate(el => el === document.activeElement),
+        "Stream kept the old status or controls, or lost focus");
+      const answer = dialog.getByRole("textbox", { name: "Your answer" });
+      await answer.fill("One more check");
+      await call("update", { workstream_id, name: "Scout", project: "Release", line: "Checking the release" });
+      await call("add_context", { workstream_id, name: "Scout", text: "Two checks remain" });
+      await dialog.locator("details.context").waitFor({ timeout: 5000 });
+      check(await dialog.locator(".bot-name").textContent() === "Scout" && await dialog.locator(".card-project").textContent() === "Release" &&
+        await dialog.locator("details.context p").textContent() === "Two checks remain" &&
+        await answer.inputValue() === "One more check" && await answer.evaluate(el => el === document.activeElement),
+        "Stream lost the draft or focus, or did not refresh the bot, project and context");
+      await call("ask", { workstream_id, question: "Ready now?", options: ["Send"], context: "Updated draft" });
+      await dialog.getByText("Ready now?", { exact: true }).waitFor({ timeout: 5000 });
+      check(await dialog.getByRole("button", { name: "Send" }).isVisible() && await dialog.getByText("Updated draft").isVisible() &&
+        await answer.inputValue() === "One more check" && await answer.evaluate(el => el === document.activeElement),
+        "Stream lost the draft or did not refresh the question");
+      const send = dialog.getByRole("button", { name: "Send" });
+      await send.focus();
+      await call("ask", { workstream_id, question: "Ready now?", options: ["Wait", "Send"], context: "Updated draft" });
+      await dialog.getByRole("button", { name: "Wait" }).waitFor({ timeout: 5000 });
+      check(await send.evaluate(el => el === document.activeElement), "Stream lost focus on an unchanged answer option");
+      await call("set_status", { workstream_id, status: "progress" });
+      await dialog.locator(".status-request").waitFor({ timeout: 5000 });
+      await call("set_status", { workstream_id, status: "done" });
+      await dialog.waitFor({ state: "hidden", timeout: 5000 });
+      check(await preview.locator(".board-details[open]").count() === 1, "Card refresh closed Connected apps");
+      await apps.click();
+      await thought.waitFor({ state: "detached", timeout: 5000 });
+    } finally {
+      await preview.close();
+    }
+  });
   await step("Chrome requests and displays card context on mobile in all themes", async () => {
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Chrome smoke test", exact: true }) });
     const path = "/api/cards/" + workstream + "/context-request";
@@ -876,6 +1043,7 @@ async function main() {
       await dialog.getByRole("button", { name: theme, exact: true }).click();
       await dialog.getByRole("button", { name: "Close settings" }).click();
       check(await page.locator("html").getAttribute("data-theme") === theme.toLowerCase(), "Wrong context test theme");
+      check(await card.evaluate(el => el.scrollWidth <= el.clientWidth && !!el.querySelector('[aria-current="step"]')), "Stage overflow: " + theme);
       const button = card.getByRole("button", { name: "Request context", exact: true });
       await button.scrollIntoViewIfNeeded();
       check(await button.evaluate(el => {
@@ -1228,7 +1396,8 @@ async function main() {
     check(await page.locator(".landing-card").first().evaluate(el => getComputedStyle(el).backdropFilter !== "none"), "Glass landing card missing backdrop filter");
     check(cspViolations === 0, "Glass landing CSP violations");
     // Submitting the stale answer form adds one POST with a 303 response.
-    check(posts.length === 9 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one 200 consent, six 303 and two 403 form responses");
+    check(posts.filter(p => p.path === "/api/cards/" + workstream + "/status-request" && p.status === 200).length === 1, "Expected one status request");
+    check(posts.length === 10 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one status request, one 200 consent, six 303 and two 403 form responses");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
   });
 

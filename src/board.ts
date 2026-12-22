@@ -15,7 +15,7 @@ import { interFont, interFontUrl, interLicense } from "./font.js";
 import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
-import { pushAnswer } from "./push.js";
+import { pushAnswer, requestStatus, STATUS_COOLDOWN_SECONDS, STATUS_PENDING_SECONDS } from "./push.js";
 import { STALE_AFTER_MS } from "./stale.js";
 import type { Limits } from "./limits.js";
 
@@ -246,7 +246,7 @@ async function board(pool: pg.Pool, w: string) {
       [w],
     )
   ).rows;
-  return { cards: cards.map(c => ({ ...c, kind: c.kind === "item" ? "item" : "workstream" })), bots };
+  return { cards, bots };
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number; limits: Limits }) {
   mountDemoVideo(app);
@@ -392,10 +392,24 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const showDoneInStream = req.cookies.sima_stream_done === "1";
     type Card = (typeof cards)[number];
     const isStale = (c: Card) => c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS;
+    const renderStages = (c: Card) => {
+      if (!c.stages?.length) return "";
+      const steps = c.stages.map((name: string, i: number) => {
+        const state = i === c.stage_index ? ' aria-current="step"' : i < c.stage_index ? ' class="complete"' : '';
+        return '<li' + state + '>' + e(name) + '</li>';
+      });
+      const age = relativeAge(c.stage_updated_at, now).replace(" ago", "").replace("just now", "<1m");
+      return '<div class="stages"><ol aria-label="Stages">' + steps.join("") + '</ol>' +
+        '<small data-stage-at="' + c.stage_updated_at.getTime() + '">in stage ' + e(age) + '</small></div>';
+    };
     const renderCard = (c: Card) => {
       const pendingContext = c.context_requested_at !== null;
       const item = c.kind === "item";
       const canRequestContext = c.bot_id !== null && !c.bot_removed;
+      const canRequestStatus = canRequestContext && c.kind === "thread" && (c.status === "progress" || c.status === "review");
+      const pendingAt = c.status_request_pending_at;
+      const requestedAt = pendingAt && now - pendingAt.getTime() >= STATUS_PENDING_SECONDS * 1000 ? pendingAt : c.status_requested_at;
+      const retryMs = requestedAt ? requestedAt.getTime() + STATUS_COOLDOWN_SECONDS * 1000 - now : 0;
       const color = avatarColor.test(c.avatar_color ?? "") ? ' class="avatar-c-' + c.avatar_color.slice(1) + '"' : '';
       return '<article' + color + '>' +
       (c.project ? '<p class="card-project">' + e(c.project) +
@@ -410,6 +424,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       '</div>' +
       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
       (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
+      renderStages(c) +
       (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
       (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
       (item && c.answer && !c.live_line ? '<div class="live-line">' + e(c.answer) + '</div>' : '') +
@@ -438,7 +453,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       (isStale(c)
         ? staleMark(c.updated_at, now) : '') +
       '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
-      '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small></div>' +
+      '<small class="age">' + relativeAge(c.live_line_at ?? c.updated_at) + '</small>' +
+      (canRequestStatus ? form("/api/cards/" + c.id + "/status-request",
+        '<button class="status-request" aria-live="polite"' +
+        (retryMs > 0 ? ' disabled data-retry-ms="' + retryMs + '">Requested recently' : '>Request update') + '</button>') : '') + '</div>' +
       (c.creator_name !== c.bot_name ? '<small class="creator">Creator: ' + e(c.creator_name) + '</small>' : '') +
       "</article>";
     };
@@ -551,6 +569,58 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           });
         });
         const main = document.querySelector('main[data-now]');
+        // Live refreshes replace the forms. Keep feedback by card action until it expires.
+        const requests = new Map();
+        const showRequest = (action, button = main.querySelector('form[action="' + action + '"] .status-request')) => {
+          const label = requests.get(action)?.label;
+          if (!button || (!label && !button.disabled)) return;
+          button.disabled = !!label;
+          button.textContent = label || 'Request update';
+        };
+        const setRequest = (action, label, ms = 0, button) => {
+          const previous = requests.get(action);
+          const until = Date.now() + ms;
+          if (!previous || until > previous.until) {
+            clearTimeout(previous?.timer);
+            const timer = ms && setTimeout(() => {
+              requests.delete(action);
+              showRequest(action);
+            }, ms);
+            requests.set(action, { label, until, timer });
+          }
+          showRequest(action, button);
+        };
+        const restoreRequest = button => {
+          const action = button.form.getAttribute('action');
+          if (button.dataset.retryMs) setRequest(action, 'Requested recently', Number(button.dataset.retryMs), button);
+          else showRequest(action, button);
+        };
+        main.querySelectorAll('.status-request').forEach(restoreRequest);
+        main.addEventListener('submit', async event => {
+          const form = event.target;
+          const button = form.querySelector('.status-request');
+          if (!button) return;
+          event.preventDefault();
+          if (button.disabled) return;
+          const action = form.getAttribute('action');
+          setRequest(action, 'Requesting…');
+          try {
+            const response = await fetch(form.action, {
+              method: 'POST', headers: { Accept: 'application/json' },
+              body: new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(35000)
+            });
+            if (!response.ok) throw new Error();
+            const { ok, result, retry_after_seconds } = await response.json();
+            if (ok && (result === 'sent' || result === 'cooldown')) {
+              const seconds = result === 'sent' ? ${STATUS_COOLDOWN_SECONDS} : retry_after_seconds;
+              setRequest(action, result === 'sent' ? 'Requested' : 'Requested recently', seconds * 1000);
+            } else {
+              setRequest(action, ok ? 'No push webhook for this bot' : 'Push failed. Try again.', 3000);
+            }
+          } catch {
+            setRequest(action, 'Request failed. Try again.', 3000);
+          }
+        });
         const streamToggle = document.querySelector('[data-cookie=sima_stream]');
         const doneToggle = document.querySelector('[data-cookie=sima_stream_done]');
         let renderedDone = doneToggle.getAttribute('aria-checked');
@@ -858,6 +928,67 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           layer.insertBefore(node, layer.querySelector(doneSelector));
           if (node.contains(focused)) focused.focus({preventScroll: true});
         };
+        // Moving the card would close the modal. Keep the answer input for the same question.
+        const refreshOpenCard = (dialog, columns) => {
+          const thought = dialog.parentElement;
+          const next = columns.querySelector('[data-card-id="' + thought.dataset.cardId + '"]');
+          if (!next) {
+            dialog.close();
+            return;
+          }
+          const focused = document.activeElement;
+          const restoreFocus = () => {
+            const target = focused.matches('a') ? Array.from(dialog.querySelectorAll('a')).find(a => a.href === focused.href)
+              : focused.matches('.status-request,.context-button') && dialog.querySelector('.' + focused.className + ':enabled');
+            (target || dialog.querySelector('button')).focus({preventScroll: true});
+          };
+          const question = dialog.querySelector('form[action$="/answer"]');
+          const updatedQuestion = next.querySelector('form[action$="/answer"]');
+          // Leave the wrapper's layout status alone until refreshStream can move it.
+          if (!dialog.querySelector('form[method=dialog]').isEqualNode(next.querySelector('form[method=dialog]')) ||
+              question?.getAttribute('action') !== updatedQuestion?.getAttribute('action')) {
+            dialog.replaceChildren(...next.querySelector('dialog').childNodes);
+            dialog.querySelectorAll('.status-request').forEach(restoreRequest);
+            restoreFocus();
+            return;
+          }
+          // ask can edit the question and options without changing its ID.
+          if (question) {
+            for (const selector of ['.question', '.question-context']) {
+              const current = dialog.querySelector(selector);
+              const updated = next.querySelector(selector);
+              if (current && !current.isEqualNode(updated)) current.replaceWith(updated);
+            }
+            if (!question.isEqualNode(updatedQuestion)) {
+              question.replaceWith(updatedQuestion);
+              if (question.contains(focused)) {
+                const option = Array.from(updatedQuestion.querySelectorAll('button')).find(b => b.value === focused.value);
+                (option || dialog.querySelector('button')).focus({preventScroll: true});
+              }
+            }
+          }
+          const article = dialog.querySelector('article');
+          const updated = next.querySelector('article');
+          article.className = updated.className;
+          article.querySelectorAll('.card-project,.context-requested,.live-line,.stages,.stale-mark,.creator').forEach(node => node.remove());
+          article.prepend(...updated.querySelectorAll('.card-project'));
+          const heading = article.querySelector('.card-heading');
+          heading.after(...updated.querySelectorAll('.context-requested,.live-line,.stages'));
+          const newHeading = updated.querySelector('.card-heading');
+          if (!heading.isEqualNode(newHeading)) heading.replaceWith(newHeading);
+          const footer = article.querySelector('.card-footer');
+          const context = article.querySelector('.context');
+          const newContext = updated.querySelector('.context');
+          if (context && newContext) context.querySelector('p').replaceWith(newContext.querySelector('p'));
+          else if (newContext) footer.before(newContext);
+          else context?.remove();
+          footer.before(...updated.querySelectorAll('.stale-mark'));
+          const newFooter = updated.querySelector('.card-footer');
+          newFooter.querySelectorAll('.status-request').forEach(restoreRequest);
+          if (!footer.isEqualNode(newFooter)) footer.replaceWith(newFooter);
+          article.append(...updated.querySelectorAll('.creator'));
+          if (!dialog.contains(document.activeElement)) restoreFocus();
+        };
         // Retain the scene, pause state and each button's animation phase even
         // when live updates reorder cards or move a thought between layers.
         const refreshStream = next => {
@@ -886,13 +1017,21 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         };
         const switching = () => main.matches('.stream-view') !== (streamToggle.getAttribute('aria-checked') === 'true');
         const hasDraft = () => Array.from(main.querySelectorAll('input[name=answer]')).some(input => input.value);
-        const blocked = () => document.querySelector('input:focus,button:focus-visible:not(.settings-button,.stream-pause,.stream-item),.copy-button.copied,dialog[open]') ||
-          (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
-            (main.matches('.board-columns') && hasDraft())));
+        const blocked = (allowCard = false) => {
+          const dialog = document.querySelector('dialog[open]');
+          if (dialog) return !allowCard || !dialog.matches('.stream-dialog');
+          return document.querySelector('input:focus:not(.stream-dialog input),button:focus-visible:not(.settings-button,.stream-pause,.stream-item,.stream-dialog button),.copy-button.copied,.live-line :focus') ||
+            (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
+              (main.matches('.board-columns') && hasDraft())));
+        };
         let clockOffset = Number(main.dataset.now) - Date.now();
+        const duration = minutes => minutes < 1 ? '<1m' : minutes < 60 ? minutes + 'm' : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
         const updateStaleMarks = () => {
           const now = Date.now() + clockOffset;
           let moved = false;
+          main.querySelectorAll('[data-stage-at]').forEach(age => {
+            age.textContent = 'in stage ' + duration(Math.floor((now - Number(age.dataset.stageAt)) / 60000));
+          });
           document.querySelectorAll('.card-footer[data-updated]').forEach(footer => {
             const elapsed = now - Number(footer.dataset.updated);
             let mark = footer.parentElement.querySelector('.stale-mark');
@@ -906,8 +1045,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               footer.before(mark);
             }
             const minutes = Math.floor(elapsed / 60000);
-            const age = minutes < 60 ? minutes + 'm' : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
-            mark.textContent = 'Stale · ' + age;
+            mark.textContent = 'Stale · ' + duration(minutes);
             mark.title = 'No update for ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
             // Progress can become stale without an event. Defer moving an
             // open dialog until close, so its controls and focus stay intact.
@@ -929,7 +1067,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         let pending = false;
         let running = false;
         const refresh = async () => {
-          if (!pending || running || blocked()) return;
+          if (!pending || running || blocked(true)) return;
           pending = false;
           running = true;
           const preference = streamPreference();
@@ -939,9 +1077,21 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const columns = doc.querySelector('main[data-now]');
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
-            if (blocked() || preference !== streamPreference()) {
+            if (blocked(true) || preference !== streamPreference()) {
               pending = true;
               return;
+            }
+            const dialog = main.querySelector('.stream-dialog[open]');
+            if (dialog) {
+              if (response.ok && columns) refreshOpenCard(dialog, columns);
+              if (dialog.open) {
+                dialog.addEventListener('close', signal, { once: true });
+                return;
+              }
+              if (blocked()) {
+                pending = true;
+                return;
+              }
             }
             if (!response.ok || (response.redirected && new URL(response.url).pathname === '/login') || !columns || !bots || !summary) {
               location.reload();
@@ -991,6 +1141,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               main.setAttribute('aria-label', columns.getAttribute('aria-label'));
               main.replaceChildren(...columns.childNodes);
             }
+            main.querySelectorAll('.status-request').forEach(restoreRequest);
             streamToggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
             doneToggle.disabled = !main.matches('.stream-view');
             clockOffset = nextOffset;
@@ -1124,12 +1275,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     req.on("close", cleanup);
     res.on("close", cleanup);
   });
-  app.get("/api/board", async (_req, res) =>
+  app.get("/api/board", async (_req, res) => {
+    const { cards, bots } = await board(pool, res.locals.s.workspace_id);
     res.json({
-      ...(await board(pool, res.locals.s.workspace_id)),
+      cards: cards.map(c => ({ ...c, kind: c.kind === "item" ? "item" : "workstream" })),
+      bots,
       csrf_token: res.locals.s.csrf,
-    }),
-  );
+    });
+  });
   const finish = (
     req: import("express").Request,
     res: import("express").Response,
@@ -1157,6 +1310,17 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       return true;
     });
     finish(req, res, ok);
+  });
+  app.post("/api/cards/:id/status-request", async (req, res) => {
+    if (!z.uuid().safeParse(req.params.id).success) {
+      res.sendStatus(400);
+      return;
+    }
+    const result = await requestStatus(pool, res.locals.s.workspace_id, req.params.id);
+    if (!result) finish(req, res, false);
+    else if (req.is("application/x-www-form-urlencoded") && req.accepts("html", "json") !== "json")
+      res.redirect(303, "/");
+    else res.json(result);
   });
   const questionState = async (workspaceId: string, id: string) => {
     const q = (await pool.query<{ answer: string | null; answered_at: Date | null; expired: boolean }>(

@@ -89,7 +89,7 @@ Server instructions on initialize explain the concepts and the purpose of the bo
 sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.
 
 The core rules are:
-- Keep your workstream cards current. Update a card only on a notable change.
+- Keep your workstream cards current. Update a card on a notable change. For a `status_request` push from the board owner, call `update` even if nothing changed.
 - Keep each card's status true. A card in progress with no update for 30 minutes shows as stale.
 - Always pass your own bot name in name.
 - Ask the human a question with options only through the `ask` tool.
@@ -126,7 +126,9 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 ## MCP tools
 
 - `start_workstream(subject, name?, project?)`: Start a workstream in In progress for a separate task or goal. Return its id. Pass your own bot name in `name` (1 to 100 characters after trimming). If you omit it, the card shows the OAuth client name. Optional `project` (1 to 40 characters after trimming, no NUL) shows as a small label above the card title.
-- `update(workstream_id, line, name?, project?)`: Set the short status on a workstream the bot owns only on a notable change. The line is required and can use Markdown, including lists. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to claim a card that has no bot name. This does not change an existing bot name. On a bot-created card with no bot name, the claim also sets the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
+- `update(workstream_id, line, name?, project?, stages?, stage?)`: Set the short status on a workstream the bot owns. The line is required and can use Markdown, including lists. Pass your own bot name in `name` (1 to 100 characters after trimming, no NUL) to claim a card that has no bot name. This does not change an existing bot name. On a bot-created card with no bot name, the claim also sets the creator name. Omitting it preserves the stored name. Returns `not found` for an unavailable workstream. Status and questions do not change. Optional `project` changes the card's project. The same limits apply. Omitting it keeps the stored project.
+  - Use `stages` to list 1 to 8 names in order. Use 1 to 24 plain text characters per name. Each name must use valid Unicode and have at least one visible character. Do not use control characters. Omit the field to keep the list. Use `null` or `[]` to clear it.
+  - Set `stage` to an exact name or a number in the list. The first stage is 0. You can use `stage` with the stored list. If you omit `stage`, sima keeps the current name if it is in the list. Otherwise, it selects the first stage. An invalid stage stops the update and leaves the card unchanged.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question. The question is marked answered and delivered. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress.
 - `post_item(name, routine, ask, artifact, artifact_type?, links?, expires_at?, dedupe_key?)` posts an artifact from a routine for a decision and returns `item_id`, the card ID. Supply a bot name (100 characters), routine (40), one-line ask (200) and Markdown artifact (2,000). Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Optional fields accept a free-text badge (40), up to 10 HTTP or HTTPS links (2,000 characters each), an ISO timestamp with a time zone, and a deduplication key (200). These lengths are maxima. Repeating a key for the same name and connection returns the existing open item unchanged.
@@ -172,7 +174,17 @@ Each card shows:
 
 A card is stale when its status is progress and `cards.updated_at` is 30 minutes old or more. `src/stale.ts` holds the 30-minute threshold.
 
-Cards have three optional fields: `context_requested_at`, `context_text`, and `context_added_at`. The human uses `POST /api/cards/:id/context-request` to ask for more context. This route keeps the first request time until the bot clears the request. The `context_requests` field in `check_answers` lists up to 50 open requests for the named bot's cards, oldest first. Without a name, it lists only requests on unnamed cards, as with answers. Each entry has a `workstream_id` and a `subject`. Other successful tool responses include the same field. Use `add_context(workstream_id, name?, text)` to add an explanation to your card. Write plain text, at most 600 characters. The tool sets the text and the time, and clears the request. These actions do not change the card status or update time. The board shows the text in a Context panel.
+If a card has `stages`, the board marks the completed steps and highlights the current step (`stage_index`). The time in this step starts at `stage_updated_at`. A new live line for the same step does not restart the timer.
+
+Select **Request update** on a workstream in progress or in review. The board sends `POST /api/cards/:id/status-request` with the session and CSRF token. A `status_request` push asks the owner bot to call `update` with its status and stage. The request does not change the card's status or update time.
+
+A form post returns 303 to `/`. JSON requests and forms with `Accept: application/json` return `ok` and `result`. The result is `sent` for a push attempt, `cooldown` with `retry_after_seconds`, or `no_webhook` if the bot cannot receive a push.
+
+During the first 35 seconds of a pending delivery, a second request gets a 3-second cooldown. A successful push or an uncertain delivery sets `status_requested_at`. If no attempt succeeds and any attempt has an uncertain result, sima returns `cooldown` for 300 seconds, even if a retry is rejected. Uncertain results include network errors, timeouts, HTTP 408, 429, 5xx and redirects. If the final database write fails, the pending claim blocks another push for 5 minutes from the start of the request. If the first attempt returns another 4xx response, sima clears the claim and returns `ok: false` so you can try again.
+
+When delivery ends, sima notifies the workspace. Each tab keeps the later cooldown deadline for the card. The button stays disabled for the remaining time, even after a reload.
+
+The three optional context fields are `context_requested_at`, `context_text`, and `context_added_at`. The human uses `POST /api/cards/:id/context-request` to ask for more context. This route keeps the first request time until the bot clears the request. The `context_requests` field in `check_answers` lists up to 50 open requests for the named bot's cards, oldest first. Without a name, it lists only requests on unnamed cards, as with answers. Each entry has a `workstream_id` and a `subject`. Other successful tool responses include the same field. Use `add_context(workstream_id, name?, text)` to add an explanation to your card. Write plain text, at most 600 characters. The tool sets the text and the time, and clears the request. These actions do not change the card status or update time. The board shows the text in a Context panel.
 
 ## Columns
 
@@ -186,7 +198,7 @@ Cards have three optional fields: `context_requested_at`, `context_text`, and `c
 - Needs your input holds requests for the board owner.
 - The card in Needs your input shows the question, the options and short context.
 - Give Needs your input priority over every other column. Every column lists the newest activity first.
-- Use no progress bars.
+- Show stage progress only when the bot supplies a list of stages.
 
 ## Board UI
 
@@ -197,7 +209,8 @@ Cards have three optional fields: `context_requested_at`, `context_text`, and `c
 - The landing, consent, and error pages always use Glass.
 - The Settings dialog contains Bot setup.
 - Connected apps is a `<details>` element that is closed by default.
-- The board pauses live refresh while the Settings dialog or Connected apps is open, an input has focus or contains text, a button other than Settings has keyboard focus, text is selected, or the copy button shows Copied.
+- The board pauses full refreshes while a dialog or Connected apps is open, an input has focus or contains text, a card button has keyboard focus, text is selected, or the copy button shows Copied.
+- In Stream view, an open card also refreshes while Connected apps is open. It shows changes to the bot, project, context, status, live line, stages, update time and question. It keeps your draft and focus for the same question. If the card leaves the Stream, the dialog closes. When full refreshes resume, active cards appear before Done cards.
 
 ## Who writes what
 

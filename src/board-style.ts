@@ -58,6 +58,13 @@ main.board-columns { display: grid; flex: 1 1 auto; min-height: 0; min-width: 0;
 .board .card-project { margin: 0 0 4px; color: var(--text-muted); font-size: calc(12px * var(--font-scale, 1)); }
 .board article h3 { font-size: calc(14px * var(--font-scale, 1)); line-height: 1.4; margin: 0; font-weight: 650; }
 .live-line { margin: 4px 0 0; color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
+.stages, .stages ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.stages { margin-top: 8px; font-size: calc(12px * var(--font-scale, 1)); color: var(--text-muted); }
+.stages ol { padding: 0; margin: 0; list-style: none; min-width: 0; }
+.stages li + li::before { content: "›"; margin-right: 6px; color: var(--text-muted); }
+.stages .complete::after { content: " ✓"; color: var(--status-done); }
+.stages [aria-current] { font-weight: 700; color: var(--status-progress); }
+.stages small { font-size: inherit; font-variant-numeric: tabular-nums; }
 .stale-mark { display: inline-block; margin-top: 8px; padding: 2px 7px; border: 1px solid var(--status-input);
   border-radius: 999px; background: var(--question-bg); color: var(--question-text); font-size: calc(12px * var(--font-scale, 1)); font-weight: 600; }
 .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
@@ -89,6 +96,10 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space); }
 .card-heading h3 { min-width: 0; }
 .board article .card-heading form { flex: none; margin: 0; }
+.card-footer:has(form) { flex-wrap: wrap; row-gap: 4px; }
+.board article .card-footer form { margin: 0 0 0 auto; }
+.board article .status-request { padding: 3px 7px; font-size: inherit; color: var(--text-muted); }
+.status-request:disabled { cursor: default; }
 .board article .context-button { display: grid; place-items: center; flex: none; min-width: 24px; min-height: 24px;
   padding: 3px; color: var(--text-muted); }
 .board article .context-button:disabled, .context-requested { background: var(--question-bg);
@@ -134,7 +145,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
   .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: calc(16px * var(--font-scale, 1)); }
-  .board :is(.live-line, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark) { font-size: calc(14px * var(--font-scale, 1)); }
+  .board :is(.live-line, .stages, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark) { font-size: calc(14px * var(--font-scale, 1)); }
   .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
     min-width: 44px; min-height: 44px;
   }

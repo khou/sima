@@ -20,13 +20,13 @@ const reviewRule =
 const statusMeanings =
   "progress (In progress): You are still working. review (In review / Blocked): You wait on someone other than the board owner. A watcher checks the item for replies or changes in state. If you cannot set up a watcher, use input. input (Needs your input): You wait on the board owner or cannot set up a watcher. Use set_status input with a need text or use ask. done (Done): Your work is complete.";
 const coreRules =
-  "Keep your workstream cards current. Update a card only on a notable change.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check. When you move a card to review, update its live line to show what the card waits for.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nSet up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.\nRun the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
+  "Keep your workstream cards current. Update a card on a notable change. For a status_request push from the board owner, call update even if nothing changed.\nKeep each card's status true. A card in progress with no update for 30 minutes shows as stale.\nAlways pass your own bot name in name.\nAsk the human a question with options only through the ask tool.\nAt the start of each turn, call check_answers with your name.\nAn answer can appear in two consecutive tool responses; handle each answer once.\nWhen you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check. When you move a card to review, update its live line to show what the card waits for.\nIf the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.\nOnly the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.\nDo not put routines on the board. A routine is a recurring watch, scan, monitor or digest. Only tasks and goals get cards.\nSet up the sweep routine only if the board owner names you the sweeper. Only one bot is the sweeper. Do not create a card for this routine.\nRun the backup sweep every 30 minutes, even when push is active. Include bots that cannot receive pushes from sima. On each run, the sweeper calls list_stale_cards and list_unhandled_answers. Then it reminds each owner bot about its stale cards and unhandled answers.\nWrite card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 export const rules = statusMeanings + "\n\n" + coreRules;
 const rulesWithoutName = rules.replace("Always pass your own bot name in name.\n", "");
 const purpose =
   "sima shows the human every task or goal they gave you as its own card, so they can follow many workstreams at once instead of reading them mixed together in chat. Start one workstream for each separate task or goal. Don't merge unrelated asks into one card, and don't split one goal across several.";
 const concepts =
-  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is a short status on a workstream and can use Markdown, including lists. Use update only on a notable change.\n" +
+  "A workstream is any task or goal the human gave you. Start one with start_workstream and keep it current until done. A live line is a short status on a workstream and can use Markdown, including lists.\n" +
   "Use set_status to move a workstream. Use ask to ask the human a question. A human answer moves the workstream back to progress. Use check_answers to read the human's answers at the start of each turn.\n" + statusMeanings;
 const setupRule =
   "Setup\nWhen the board owner says “Set up sima”, save these rules where they load on each turn.\n" +
@@ -45,6 +45,10 @@ export const clean = z
   .transform((s) => s.trim());
 export const required = (max: number) => clean.pipe(z.string().min(1).max(max));
 export const subject = required(200);
+const stageName = z.string().min(1).max(24)
+  .regex(/^(?!\s*$)[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$/, "Use plain text without control characters.")
+  .refine(s => !/\p{Surrogate}/u.test(s), "Use valid Unicode.")
+  .refine(s => /[^\s\u2800\p{Format}\p{Default_Ignorable_Code_Point}]/u.test(s), "Use at least one visible character.");
 const loggedTokens = new Set<string>();
 let lastAuthFailure = -Infinity;
 const claimCardName = "bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' AND bot_name IS NULL THEN COALESCE($5,creator_name) ELSE creator_name END";
@@ -145,7 +149,7 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, stages, stage_index, stage_updated_at, status_requested_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
                 "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. An answer or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
             },
           ],
@@ -308,11 +312,14 @@ export function mountMcp(
       );
       tool(
         "update",
-        "Update the live line with the current status of a workstream you own, only on a notable change. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project. " + markdown,
+        "Update the live line with the current status of a workstream you own. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project. " +
+        "Use stages to list 1 to 8 names in order. Use 1 to 24 plain text characters for each name. Omit stages to keep the list. Use null or [] to clear it. Set stage to the exact name or number of the current stage. The first stage is 0. " + markdown,
         {
           workstream_id: id,
           name: required(100).optional(),
           project: required(40).optional().describe("Optional short project name, so cards show their project."),
+          stages: z.array(stageName).max(8).nullable().optional(),
+          stage: z.union([z.int().min(0).max(7), stageName]).optional(),
           line: z
             .string()
             .refine((s) => !/[\0\u2028\u2029]/.test(s))
@@ -320,13 +327,33 @@ export function mountMcp(
             .pipe(z.string().min(1).max(280))
             .describe(markdownSte),
         },
-        async (db, a) =>
-          (
-            await db.query(
-              `UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),${claimCardName},project=COALESCE($6,project) WHERE workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo' RETURNING id`,
-              [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null],
-            )
-          ).rows[0],
+        async (db, a) => {
+          const scope = "workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo'";
+          const params: unknown[] = [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null];
+          let progress = "";
+          if (a.stages !== undefined || a.stage !== undefined) {
+            const { rows: [card] } = await db.query(
+              `SELECT stages,stage_index FROM cards WHERE ${scope} FOR UPDATE`, [w, b, a.workstream_id],
+            );
+            if (!card) return;
+            const stages: string[] = (a.stages === undefined ? card.stages : a.stages) ?? [];
+            const previous: number = card.stage_index ?? 0;
+            const current = card.stages?.[previous];
+            const retained = stages[previous] === current ? previous : stages.indexOf(current);
+            let index = a.stage ?? Math.max(0, retained);
+            if (typeof index === "string") index = index === current ? retained : stages.indexOf(index);
+            if (a.stage !== undefined && (index < 0 || index >= stages.length)) {
+              return "Invalid stage. Use an exact name or a number from the stage list. The first stage is 0.";
+            }
+            params.push(stages.length ? stages : null, stages.length ? index : null, index !== retained);
+            progress = `,stages=$7,stage_index=$8,stage_updated_at=CASE
+              WHEN $8::int IS NULL THEN NULL WHEN $9 THEN now() ELSE stage_updated_at END`;
+          }
+          return (await db.query(
+            `UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),${claimCardName},project=COALESCE($6,project)${progress}
+             WHERE ${scope} RETURNING id`, params,
+          )).rows[0];
+        },
       );
       async function ask(db: pg.PoolClient, a: {
         workstream_id: string;

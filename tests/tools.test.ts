@@ -6,7 +6,8 @@ const noRoutinesRule = "Do not put routines on the board. A routine is a recurri
 const steRule = "Write card text in ASD-STE100 Simplified Technical English: short sentences, active voice, simple words.";
 const rule = [
   "Keep your workstream cards current.",
-  "Update a card only on a notable change.",
+  "Update a card on a notable change.",
+  "For a status_request push from the board owner, call update even if nothing changed.",
   "Always pass your own bot name in name.",
   "Ask the human a question with options only through the ask tool.",
   "At the start of each turn, call check_answers with your name.",
@@ -206,6 +207,69 @@ test("board lists newest activity first", async () => {
   ]);
 });
 
+test("update changes the stage clock only when the current stage changes", async () => {
+  const h = await f.human(32);
+  const { client } = await f.bot(h);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Release" })).result.id;
+  const update = (args = {}) => call(client, "update", { workstream_id, line: "Checking", ...args });
+  const card = async () => (await f.board(h)).cards[0];
+  const html = async () => (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const empty = { stages: null, stage_index: null, stage_updated_at: null };
+  await update();
+  expect(await card()).toMatchObject({ ...empty, live_line: "Checking" });
+  expect(await html()).not.toContain("in stage ");
+
+  const stages = ["Audit", "<Edit>&", "Tests"];
+  await update({ stages, stage: 1 });
+  expect(await card()).toMatchObject({ stages, stage_index: 1, stage_updated_at: expect.any(String) });
+  await f.pool.query("UPDATE cards SET stage_updated_at=now()-interval '4 minutes' WHERE id=$1", [workstream_id]);
+  const since = (await card()).stage_updated_at;
+  await update({ line: "Still editing" });
+  expect(await card()).toMatchObject({ stages, stage_index: 1, stage_updated_at: since, live_line: "Still editing" });
+  await update({ stages, stage: "<Edit>&" });
+  expect((await card()).stage_updated_at).toBe(since);
+  const page = await html();
+  expect(page).toContain('aria-current="step">&lt;Edit&gt;&amp;');
+  expect(page).toContain("in stage 4m");
+  expect(page).toContain('class="age">just now');
+  await update({ stages: ["\u{20000}", ...stages], stage: "<Edit>&" });
+  expect(await card()).toMatchObject({ stage_index: 2, stage_updated_at: since });
+  await update({ stages });
+  expect(await card()).toMatchObject({ stage_index: 1, stage_updated_at: since });
+  await update({ stage: "Tests" });
+  const next = await card();
+  expect(next).toMatchObject({ stages, stage_index: 2, stage_updated_at: next.live_line_at });
+  expect(next.stage_updated_at).not.toBe(since);
+  await update({ stage: 0 });
+  expect((await card()).stage_index).toBe(0);
+  for (const clear of [null, []]) {
+    await update({ stages: clear });
+    expect(await card()).toMatchObject(empty);
+    await update({ stages });
+    expect(await card()).toMatchObject({ stages, stage_index: 0, stage_updated_at: expect.any(String) });
+  }
+});
+
+test("invalid stage updates leave the whole card unchanged", async () => {
+  const h = await f.human(33);
+  const { client } = await f.bot(h);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Build" })).result.id;
+  const args = { workstream_id, line: "Invalid", project: "Other", name: "Other" };
+  expect((await call(client, "update", { ...args, stage: 0 })).error).toMatch(/stage/i);
+  await call(client, "update", { workstream_id, line: "Running", stages: ["Build", "Test"] });
+  const before = await f.board(h);
+  for (const input of [{ stage: 2 }, { stage: "test" }, { stages: ["Review"], stage: 1 },
+    { stage: -1 }, { stage: 1.5 }, { stages: Array(9).fill("Test") }, { stages: [""] },
+    { stages: ["A".repeat(25)] }, { stages: ["A\nB"] }, { stages: ["A\u007f"] },
+    { stages: ["\u200b"] }, { stages: ["\u2800"] }, { stages: [" \u200d\ufe0f"] },
+    { stages: ["A\ud800"] }, { stages: ["\udc00B"] }]) {
+    const response = await client.callTool({ name: "update", arguments: { ...args, ...input } });
+    expect(response.isError).toBe(true);
+    expect((response.content as { text: string }[])[0].text).toMatch(/stage/i);
+  }
+  expect(await f.board(h)).toEqual(before);
+});
+
 test("discovery exposes the tools, instructions, setup prompt and schema", async () => {
   const h = await f.human(24),
     { client: c } = await f.bot(h);
@@ -234,6 +298,9 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     "update",
   ]);
   expect(tools.find(tool => tool.name === "list_unhandled_answers")?.annotations?.readOnlyHint).toBe(true);
+  const update = tools.find(tool => tool.name === "update")!;
+  expect(update.inputSchema.required).toEqual(["workstream_id", "line"]);
+  expect(update.inputSchema.properties).toMatchObject({ stages: expect.any(Object), stage: expect.any(Object) });
   expect(tools.find((tool) => tool.name === "set_avatar")?.description).toBe(
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );
@@ -290,6 +357,7 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     expect.objectContaining({ uri: "sima://schema" }),
   ]);
   const schema = await c.readResource({ uri: "sima://schema" });
+  expect(schema.contents[0]).toMatchObject({ text: expect.stringContaining("stages, stage_index, stage_updated_at") });
   expect(schema.contents[0]).toMatchObject({
     uri: "sima://schema",
     text: expect.stringContaining("kind (workstream)"),

@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { hash, token, type DB } from "./db.js";
+import type pg from "pg";
+import { hash, notifyBoard, token, tx, type DB } from "./db.js";
 import { logInfo, logFailure } from "./log.js";
 import { pushKeySchema } from "./config.js";
 import { stalePredicate } from "./stale.js";
@@ -76,22 +77,33 @@ export async function registerPush(db: DB, code: unknown, secret: unknown) {
 
 type Push = {
   workspace_id: string; card_id: string; title: string; owner: string;
-  kind: string; url: string; secret: Buffer;
+  kind: string; url: string | null; secret: Buffer | null;
 };
 
-async function deliver(key: Buffer, event: "answer" | "stale", row: Push) {
-  const { workspace_id, card_id, title, owner, url, secret } = row;
+function pushBearer(key: Buffer, { url, secret }: Push) {
+  if (!url || !secret || !validUrl(url)) return;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, secret.subarray(0, 12));
+    decipher.setAuthTag(secret.subarray(-16));
+    return Buffer.concat([decipher.update(secret.subarray(12, -16)), decipher.final()]).toString();
+  } catch { return; }
+}
+
+function retryable(status: number) {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+async function deliver(event: "answer" | "stale" | "status_request", row: Push, bearer: string | undefined) {
+  const { workspace_id, card_id, title, owner, url } = row;
   let status: number | null = null;
+  let uncertain = false;
   const fields = { workspace_id, card_id, push_event: event };
-  const hint = event === "stale" ? "Update the card or set its status."
+  const hint = event === "status_request" ? "The board owner asked for a status update. Call update on this card with the current status and stage progress."
+    : event === "stale" ? "Update the card or set its status."
     : row.kind === "item" ? "Call get_decisions with your name and act on the decision."
     : "Call check_answers with your name and act on the answer.";
   const body = JSON.stringify({ event, workspace_id, card_id, title, owner, at: new Date(), hint });
-  try {
-    if (!validUrl(url)) throw new Error();
-    const decipher = createDecipheriv("aes-256-gcm", key, secret.subarray(0, 12));
-    decipher.setAuthTag(secret.subarray(-16));
-    const bearer = Buffer.concat([decipher.update(secret.subarray(12, -16)), decipher.final()]).toString();
+  if (url && bearer) {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await delay(500 * attempt);
       try {
@@ -106,19 +118,67 @@ async function deliver(key: Buffer, event: "answer" | "stale", row: Push) {
           return true;
         }
         status = response.status;
-        if (status !== 408 && status !== 429 && status < 500) break;
       } catch { status = null; }
+      if (status !== null && !retryable(status)) {
+        if (status < 400) uncertain = true;
+        break;
+      }
+      uncertain = true;
     }
-  } catch { /* Invalid destination or authentication tag. */ }
+  }
   logInfo("push_failed", { ...fields, status });
-  return false;
+  return event === "status_request" && uncertain ? "uncertain" : false;
 }
 
 const columns = `c.workspace_id,c.id AS card_id,c.subject AS title,c.kind,
   COALESCE(c.bot_name,b.name) AS owner,p.url,p.secret`;
-const eligible = `p.workspace_id=c.workspace_id AND p.secret IS NOT NULL
-  AND b.id=c.bot_id AND b.workspace_id=c.workspace_id AND NOT b.removed
+const activeBot = "b.id=c.bot_id AND b.workspace_id=c.workspace_id AND NOT b.removed";
+const relay = `p.workspace_id=c.workspace_id AND p.secret IS NOT NULL
   AND COALESCE(c.bot_name,b.name)=ANY(p.push_owners)`;
+const eligible = `${activeBot} AND ${relay}`;
+export const STATUS_COOLDOWN_SECONDS = 300;
+export const STATUS_PENDING_SECONDS = 35;
+
+export async function requestStatus(pool: pg.Pool, workspace: string, card: string) {
+  const key = deliveryKey();
+  // Serialize claims for this card, but release the lock before sending the push.
+  // Give short replies during delivery. If the final write fails, the claim
+  // itself still prevents another push for the full cooldown.
+  const claim = await tx(pool, async db => {
+    const { rows: [row] } = await db.query<Push & { pending: boolean | null; retry_after_seconds: number | null }>(
+      `SELECT ${columns},c.status_request_pending_at > clock_timestamp()-interval '${STATUS_PENDING_SECONDS} seconds' AS pending,
+         ceil(extract(epoch FROM COALESCE(c.status_request_pending_at,c.status_requested_at)
+           +interval '${STATUS_COOLDOWN_SECONDS} seconds'-clock_timestamp()))::int AS retry_after_seconds
+       FROM cards c JOIN bots b ON ${activeBot} LEFT JOIN push_webhooks p ON ${relay}
+       WHERE c.workspace_id=$1 AND c.id=$2 AND c.kind='thread' AND c.status IN ('progress','review')
+       FOR UPDATE OF c`,
+      [workspace, card],
+    );
+    if (!row) return;
+    if (row.pending) return { ok: true, result: "cooldown", retry_after_seconds: 3 };
+    const { retry_after_seconds } = row;
+    if (retry_after_seconds && retry_after_seconds > 0) return { ok: true, result: "cooldown", retry_after_seconds };
+    const bearer = key && pushBearer(key, row);
+    if (!bearer) return { ok: true, result: "no_webhook" };
+    const { rows: [stamp] } = await db.query(
+      "UPDATE cards SET status_request_pending_at=clock_timestamp() WHERE id=$1 RETURNING status_request_pending_at::text AS claimed",
+      [card],
+    );
+    return { row, bearer, claimed: stamp.claimed };
+  });
+  if (!claim || "result" in claim) return claim;
+  const delivered = await deliver("status_request", claim.row, claim.bearer);
+  const { rowCount } = await pool.query(
+    `UPDATE cards SET status_request_pending_at=NULL,
+       status_requested_at=CASE WHEN $1 THEN clock_timestamp() ELSE status_requested_at END
+     WHERE id=$2 AND status_request_pending_at=$3`,
+    [delivered !== false, card, claim.claimed],
+  );
+  if (rowCount !== 1) throw new Error("Status request claim lost");
+  await notifyBoard(pool, workspace);
+  if (delivered === "uncertain") return { ok: true, result: "cooldown", retry_after_seconds: STATUS_COOLDOWN_SECONDS };
+  return { ok: delivered, result: "sent" };
+}
 
 export async function pushAnswer(db: DB, workspace: string, question: string) {
   const key = deliveryKey();
@@ -128,7 +188,7 @@ export async function pushAnswer(db: DB, workspace: string, question: string) {
       `SELECT ${columns} FROM questions q JOIN cards c ON c.id=q.card_id, bots b, push_webhooks p
        WHERE q.workspace_id=$1 AND q.id=$2 AND ${eligible}`, [workspace, question],
     );
-    if (rows[0]) await deliver(key, "answer", rows[0]);
+    if (rows[0]) await deliver("answer", rows[0], pushBearer(key, rows[0]));
   } catch {
     logInfo("push_failed", { status: null, workspace_id: workspace, push_event: "answer" });
   }
@@ -145,7 +205,7 @@ export async function pushStale(db: DB) {
      RETURNING ${columns},prior.last_stale_push_for::text AS previous,c.updated_at::text AS claimed`,
   );
   await Promise.all(rows.map(async row => {
-    if (!await deliver(key, "stale", row)) {
+    if (!await deliver("stale", row, pushBearer(key, row))) {
       await db.query("UPDATE cards SET last_stale_push_for=$1 WHERE id=$2 AND last_stale_push_for=$3",
         [row.previous, row.card_id, row.claimed]);
     }

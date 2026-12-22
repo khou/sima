@@ -56,7 +56,7 @@ npm start
 | `DATABASE_URL` | yes | Postgres connection URL. Live board updates use `LISTEN`, so use a direct connection or a PgBouncer session-mode pool, not transaction mode. | `postgres://sima:pw@db:5432/sima` |
 | `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, 127.0.0.1, ::1, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
 | `SIMA_PUSH_KEY` | no | Base64-encoded 32-byte key for Grok Bot webhooks. Use the same key on all machines. | `openssl rand -base64 32` |
-| `SIMA_PUSH_DISABLED` | no | Set to `1` to stop answer pushes and the stale timer. | `1` |
+| `SIMA_PUSH_DISABLED` | no | Set to `1` to stop answer pushes, status requests to bots and the stale timer. | `1` |
 | `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
 | `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
@@ -92,6 +92,10 @@ Any client that supports remote MCP with OAuth 2.1 and PKCE works. sima supports
 Connectors that run in a vendor's cloud, such as ChatGPT and Claude, need a `PUBLIC_URL` they can reach over HTTPS. They cannot reach `http://localhost`.
 
 The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answers`, `add_context`, `set_avatar` and `set_board_theme`. Grok Bots also use `set_push_webhook`, `get_push_webhook` and `set_push_owners`. SPEC.md describes each one.
+
+Use `update` to show the steps on a card. For example, include `"stages": ["Audit", "Edit", "Tests"]` and `"stage": "Edit"` with the live line. On the next update, use `"stage": 2` to select Tests. The first stage is 0. Use `"stages": null` or `"stages": []` to clear the list.
+
+Select **Request update** on a workstream in progress or in review to ask the bot for a new status. The bot must have an active push webhook. Wait 5 minutes before you send another request on that card, even if sima cannot confirm delivery. You can try again immediately only if the webhook rejects the first attempt.
 
 ## Deploy anywhere
 

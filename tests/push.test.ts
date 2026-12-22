@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import type pg from "pg";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { configSchema } from "../src/config.js";
-import { getWebhook, pushAnswer, pushStale, registerPush, setWebhook } from "../src/push.js";
+import { getWebhook, pushAnswer, pushStale, registerPush, requestStatus, setWebhook } from "../src/push.js";
 import type { DB } from "../src/db.js";
 import { call, fixture, question } from "./helpers.js";
 
@@ -38,6 +39,43 @@ test("registration encrypts the bearer and delivery retries without exposing the
     event: "answer", workspace_id: "w", card_id: "card", title: "Task", owner: "A",
     at: expect.any(String), hint: expect.stringContaining("check_answers"),
   });
+});
+
+async function statusPool(finalRowCount = 1) {
+  const query = vi.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValue({ rowCount: finalRowCount });
+  const claim = vi.fn();
+  const db = { query, connect: async () => ({ query: claim, release() {} }) } as unknown as pg.Pool;
+  await registerPush(db, "code", secret);
+  claim.mockResolvedValue({ rows: [{ url, secret: query.mock.calls[0][1][1], owner: "A", card_id: "card", workspace_id: "w", title: "Task" }] });
+  return db;
+}
+
+test("a rejected status push reports that the attempt failed", async () => {
+  const db = await statusPool();
+  post.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect(await requestStatus(db, "w", "card")).toEqual({ ok: false, result: "sent" });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(post.mock.calls[0][0].body)).event).toBe("status_request");
+});
+
+test("lost webhook responses consume the five-minute status request cooldown", async () => {
+  const db = await statusPool();
+  for (let i = 0; i < 3; i++) post.mockRejectedValueOnce(new Error("Response lost"));
+  expect(await requestStatus(db, "w", "card")).toEqual({ ok: true, result: "cooldown", retry_after_seconds: 300 });
+  expect(vi.mocked(db.query).mock.calls[1][1]?.[0]).toBe(true);
+});
+
+test("a lost response followed by a rejection keeps the five-minute cooldown", async () => {
+  const db = await statusPool();
+  post.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect(await requestStatus(db, "w", "card")).toEqual({ ok: true, result: "cooldown", retry_after_seconds: 300 });
+  expect(vi.mocked(db.query).mock.calls[1][1]?.[0]).toBe(true);
+});
+
+test("a successful push with a lost claim does not report a completed request", async () => {
+  const db = await statusPool(0);
+  await expect(requestStatus(db, "w", "card")).rejects.toThrow("Status request claim lost");
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("registration requires the key and a Grok routine path", async () => {
@@ -169,6 +207,113 @@ describe("workspace relay", () => {
       expect(init.body).not.toContain("private");
     }
     expect((await call(client, "check_answers", { name: "Dots" })).unread_answers[0].answer).toBe("private");
+  });
+
+  test("concurrent status requests wake the owner once in five minutes without refreshing the card", async () => {
+    const { human, client } = await active(54);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const path = "/cards/" + card + "/status-request";
+    const before = (await f.board(human)).cards[0];
+    const request = async () => (await f.api(human, path)).json();
+    const results = await Promise.all([request(), request()]);
+    expect(results).toContainEqual({ ok: true, result: "sent" });
+    expect(results).toContainEqual({ ok: true, result: "cooldown", retry_after_seconds: expect.any(Number) });
+    const cooldown = await request();
+    expect(cooldown).toEqual({ ok: true, result: "cooldown", retry_after_seconds: expect.any(Number) });
+    expect(cooldown.retry_after_seconds).toBeGreaterThan(240);
+    expect(cooldown.retry_after_seconds).toBeLessThanOrEqual(300);
+    expect((await f.board(human)).cards[0].updated_at).toBe(before.updated_at);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(post.mock.calls[0][0].body))).toEqual({
+      event: "status_request", workspace_id: before.workspace_id, card_id: card, title: "Task", owner: "A",
+      at: expect.any(String),
+      hint: "The board owner asked for a status update. Call update on this card with the current status and stage progress.",
+    });
+
+    await f.pool.query("UPDATE cards SET status='review',status_requested_at=now()-interval '5 minutes' WHERE id=$1", [card]);
+    const response = await f.form(human, "/api" + path, {});
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/");
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  test("a delivered push keeps its cooldown if the final database write fails", async () => {
+    const { human, client } = await active(59);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const request = () => f.api(human, "/cards/" + card + "/status-request");
+    // Allow the claim but reject the write that clears it after the webhook returns 204.
+    await f.pool.query("ALTER TABLE cards ADD CONSTRAINT keep_claim CHECK (status_request_pending_at IS NOT NULL) NOT VALID");
+    try {
+      expect((await request()).status).toBe(500);
+    } finally {
+      await f.pool.query("ALTER TABLE cards DROP CONSTRAINT keep_claim");
+    }
+    await f.pool.query("UPDATE cards SET status_request_pending_at=now()-interval '36 seconds' WHERE id=$1", [card]);
+    const result = await (await request()).json();
+    expect(result.result).toBe("cooldown");
+    expect(result.retry_after_seconds).toBeGreaterThan(240);
+    expect(result.retry_after_seconds).toBeLessThanOrEqual(264);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  test("a pending push gives a short cooldown and a rejected push permits an immediate retry", async () => {
+    const { human, client } = await active(58);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const request = async () => (await f.api(human, "/cards/" + card + "/status-request")).json();
+    const previous = "2025-01-01T00:00:00.123456Z";
+    await f.pool.query("UPDATE cards SET status_requested_at=$2 WHERE id=$1", [card, previous]);
+    let second;
+    post.mockImplementationOnce(async () => {
+      second = await request();
+      return new Response(null, { status: 403 });
+    });
+    expect(await request()).toEqual({ ok: false, result: "sent" });
+    expect(second).toEqual({ ok: true, result: "cooldown", retry_after_seconds: 3 });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect((await f.pool.query("SELECT status_requested_at=$2 AS restored FROM cards WHERE id=$1",
+      [card, previous])).rows[0].restored).toBe(true);
+    expect(await request()).toEqual({ ok: true, result: "sent" });
+  });
+
+  test("unavailable pushes do not start a status request cooldown", async () => {
+    const { human, client } = await active(55);
+    const card = (await call(client, "start_workstream", { name: "Other", subject: "Task" })).result.id;
+    const request = async () => (await f.req("/api/cards/" + card + "/status-request", {
+      method: "POST", headers: { cookie: human.cookie, origin: f.base, accept: "application/json" },
+      body: new URLSearchParams({ csrf: human.csrf }),
+    })).json();
+    expect(await request()).toEqual({ ok: true, result: "no_webhook" });
+    await call(client, "set_push_owners", { owners: ["Other"] });
+    vi.stubEnv("SIMA_PUSH_DISABLED", "1");
+    expect(await request()).toEqual({ ok: true, result: "no_webhook" });
+    vi.stubEnv("SIMA_PUSH_DISABLED", "0");
+    vi.stubEnv("SIMA_PUSH_KEY", randomBytes(32).toString("base64"));
+    for (const result of await Promise.all([request(), request()]))
+      expect(result).toEqual({ ok: true, result: "no_webhook" });
+    await call(client, "set_push_webhook", { url: null });
+    expect(await request()).toEqual({ ok: true, result: "no_webhook" });
+    expect((await f.pool.query("SELECT status_requested_at FROM cards WHERE id=$1", [card])).rows[0].status_requested_at).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test("status requests require a session, CSRF and an active workstream in this workspace", async () => {
+    const { human, client } = await active(56);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const path = "/cards/" + card + "/status-request";
+    expect((await f.req("/api" + path, { method: "POST" })).status).toBe(401);
+    expect((await f.form(human, "/api" + path, {}, false)).status).toBe(403);
+    expect((await f.api(human, "/cards/bad/status-request")).status).toBe(400);
+    expect((await f.api(await f.human(57), path)).status).toBe(404);
+    for (const [kind, status] of [["thread", "input"], ["thread", "done"], ["item", "progress"], ["todo", "progress"]]) {
+      await f.pool.query("UPDATE cards SET kind=$2,status=$3 WHERE id=$1", [card, kind, status]);
+      expect((await f.api(human, path)).status).toBe(404);
+      const page = await f.req("/", { headers: { cookie: human.cookie + "; sima_stream=0" } });
+      expect(await page.text()).not.toContain("Request update");
+    }
+    await f.pool.query("UPDATE cards SET kind='thread' WHERE id=$1", [card]);
+    await f.pool.query("UPDATE bots SET removed=true WHERE id=(SELECT bot_id FROM cards WHERE id=$1)", [card]);
+    expect((await f.api(human, path)).status).toBe(404);
+    expect(post).not.toHaveBeenCalled();
   });
 
   test("failed stale delivery restores the previous claim and retries on the next tick", async () => {
