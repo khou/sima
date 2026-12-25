@@ -1278,7 +1278,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
   app.get("/api/board", async (_req, res) => {
     const { cards, bots } = await board(pool, res.locals.s.workspace_id);
     res.json({
-      cards: cards.map(c => ({ ...c, kind: c.kind === "item" ? "item" : "workstream" })),
+      cards: cards.map(({ last_stale_event_for, ...c }) => ({ ...c, kind: c.kind === "item" ? "item" : "workstream" })),
       bots,
       csrf_token: res.locals.s.csrf,
     });
@@ -1302,7 +1302,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const ok = await tx(pool, async (db) => {
       await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
       const r = await db.query(
-        "UPDATE cards SET context_requested_at=COALESCE(context_requested_at, now()) WHERE workspace_id=$1 AND id=$2 AND kind IN ('thread','item') AND EXISTS (SELECT 1 FROM bots b WHERE b.workspace_id=cards.workspace_id AND b.id=cards.bot_id AND NOT b.removed)",
+        `UPDATE cards c SET context_requested_at=COALESCE(c.context_requested_at,now())
+         FROM cards prior,bots b WHERE c.workspace_id=$1 AND c.id=$2 AND c.kind IN ('thread','item')
+           AND prior.id=c.id AND b.workspace_id=c.workspace_id AND b.id=c.bot_id AND NOT b.removed
+         RETURNING CASE WHEN prior.context_requested_at IS NULL AND c.status<>'todo'
+           THEN record_mcp_event(c,'card.context_requested') END`,
         [w, req.params.id],
       );
       if (!r.rowCount) return false;
@@ -1376,7 +1380,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       );
       if (!result.rowCount) return false;
       await db.query(
-        "UPDATE cards SET status=$3,done_at=CASE WHEN $3='done' THEN statement_timestamp() END,updated_at=statement_timestamp() WHERE workspace_id=$1 AND id=$2 AND status='input'",
+        "UPDATE cards SET status=$3,done_at=CASE WHEN $3='done' THEN statement_timestamp() END,updated_at=statement_timestamp() WHERE workspace_id=$1 AND id=$2 AND status='input' RETURNING record_mcp_event(cards,'card.answered')",
         [w, card.id, item ? "done" : "progress"],
       );
       await notifyBoard(db, w);
@@ -1404,7 +1408,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const ok = await tx(pool, async (db) => {
       await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
       const r = await db.query(
-        "UPDATE bots SET removed=true WHERE workspace_id=$1 AND id=$2 AND NOT removed",
+        "SELECT id FROM bots WHERE workspace_id=$1 AND id=$2 AND NOT removed FOR UPDATE",
         [w, req.params.id],
       );
       if (!r.rowCount) return false;
@@ -1420,6 +1424,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         "UPDATE questions SET answer='bot removed',answered_at=now(),delivered_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND answered_at IS NULL",
         [w, req.params.id],
       );
+      // Lock in scan order before the first stale event locks the bot's event counter.
+      await db.query(
+        "SELECT id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','review') ORDER BY updated_at,id FOR UPDATE",
+        [w, req.params.id],
+      );
       await db.query(
         "UPDATE cards SET status='done',done_at=now(),live_line='bot removed',live_line_at=now(),updated_at=now() WHERE workspace_id=$1 AND bot_id=$2 AND status IN ('progress','input','review')",
         [w, req.params.id],
@@ -1428,6 +1437,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         "UPDATE cards SET context_requested_at=NULL WHERE workspace_id=$1 AND bot_id=$2",
         [w, req.params.id],
       );
+      // Event recording requires an active bot until its cards have closed.
+      await db.query("UPDATE bots SET removed=true WHERE workspace_id=$1 AND id=$2", [w, req.params.id]);
       await notifyBoard(db, w);
       return true;
     });

@@ -101,8 +101,8 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
   loginRoutes(app, pool, config, gh);
   const provider = oauth(app, pool, config);
   app.all(["/consent", "/authorize"], (_req, res) => res.sendStatus(404));
-  mountMcp(app, pool, provider, config.PUBLIC_URL, limits);
   const boardEvents = new BoardEvents(config.DATABASE_URL, config.DATABASE_SSL);
+  mountMcp(app, pool, provider, config.PUBLIC_URL, limits, boardEvents);
   mountBoard(app, pool, config, boardEvents, { keepaliveMs: options.keepaliveMs, limits });
   app.use(
     (

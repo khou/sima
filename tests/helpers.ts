@@ -42,6 +42,9 @@ export function fixture(publicUrl?: string, limits?: Partial<Limits>) {
       server.listen(0, "127.0.0.1", resolve),
     );
     base = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    startApp();
+  });
+  function startApp() {
     app = createApp(
       pool,
       {
@@ -56,7 +59,7 @@ export function fixture(publicUrl?: string, limits?: Partial<Limits>) {
       { limits },
     );
     server.on("request", app);
-  });
+  }
   afterAll(async () => {
     try {
       await Promise.all(clients.map((c) => c.close()));
@@ -244,6 +247,11 @@ export function fixture(publicUrl?: string, limits?: Partial<Limits>) {
   return {
     pool,
     gh,
+    async restartApp() {
+      server.off("request", app);
+      await app.boardEvents.close();
+      startApp();
+    },
     get events() { return app.boardEvents; },
     get base() {
       return base;

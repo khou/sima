@@ -1,3 +1,5 @@
+import { recordStale } from "./event-log.js";
+import { deliverWebhooks } from "./event-webhooks.js";
 import { startPushTimer } from "./push.js";
 import { logFailure } from "./log.js";
 import pg from "pg";
@@ -16,6 +18,17 @@ export async function startServer(config: Config) {
   pool.on("error", (err) => logFailure(err, 500, undefined, undefined, "pool"));
   await migrate(pool);
   const pushTimer = startPushTimer(pool);
+  let delivery: Promise<void> | undefined;
+  const deliveryTimer = setInterval(() => {
+    delivery ??= deliverWebhooks(pool, config.PUBLIC_URL)
+      .catch(err => { logFailure(err, 500, undefined, undefined, "events/webhook"); })
+      .finally(() => { delivery = undefined; });
+  }, 1000).unref();
+  let staleTimer = setTimeout(scanStale, 60_000).unref();
+  async function scanStale() {
+    const full = await recordStale(pool).catch(err => { logFailure(err, 500, undefined, undefined, "events/stale"); });
+    if (!stopping) staleTimer = setTimeout(scanStale, full ? 0 : 60_000).unref();
+  }
   const timer = setInterval(() => {
     void cleanup(pool).catch((err: unknown) =>
       logFailure(err, 500, undefined, undefined, "cleanup"),
@@ -28,9 +41,11 @@ export async function startServer(config: Config) {
     return (stopping ??= (async () => {
       clearInterval(timer);
       clearInterval(pushTimer);
+      clearInterval(deliveryTimer);
+      clearTimeout(staleTimer);
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       await app.boardEvents.close();
-      await closed;
+      await Promise.all([closed, delivery]);
       await pool.end();
     })());
   }

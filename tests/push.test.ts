@@ -3,7 +3,8 @@ import type pg from "pg";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { configSchema } from "../src/config.js";
 import { getWebhook, pushAnswer, pushStale, registerPush, requestStatus, setWebhook } from "../src/push.js";
-import type { DB } from "../src/db.js";
+import { tx, type DB } from "../src/db.js";
+import { recordStale } from "../src/event-log.js";
 import { call, fixture, question } from "./helpers.js";
 
 const url = "https://api2.cursor.sh/automations/webhook/test";
@@ -237,6 +238,43 @@ describe("workspace relay", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
+  test.each(["status", "context"])("a %s request records the stale revision a concurrent scan skips before the bot updates", async kind => {
+    const { human, client } = await active(kind === "status" ? 61 : 62);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const request = () => f.api(human, "/cards/" + card + "/" + kind + "-request");
+    const age = () => f.pool.query("UPDATE cards SET updated_at=now()-interval '31 minutes' WHERE id=$1", [card]);
+    const events = async () => (await f.pool.query("SELECT name FROM mcp_events WHERE card_id=$1 ORDER BY position", [card])).rows;
+    await age();
+    const { pending } = await tx(f.pool, async db => {
+      // Block the event write after the request locks the card.
+      await db.query("LOCK TABLE mcp_event_heads IN SHARE MODE");
+      const { rows: [{ pid }] } = await db.query("SELECT pg_backend_pid() AS pid");
+      const pending = request();
+      await vi.waitFor(async () => expect((await f.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))", [pid],
+      )).rowCount).toBe(1));
+      await recordStale(db);
+      return { pending };
+    });
+    expect(await (await pending).json()).toEqual(kind === "status" ? { ok: true, result: "sent" } : { ok: true });
+    expect((await call(client, "update", { name: "A", workstream_id: card, line: "Working" })).result.id).toBe(card);
+    await recordStale(f.pool);
+    expect(await events()).toEqual([{ name: "card.stale" }, { name: "card." + kind + "_requested" }]);
+    if (kind === "context") {
+      expect(post).not.toHaveBeenCalled();
+      return;
+    }
+
+    await age();
+    expect(await (await request()).json()).toMatchObject({ result: "cooldown" });
+    const next = [{ name: "card.stale" }, { name: "card.status_requested" }, { name: "card.stale" }];
+    expect(await events()).toEqual(next);
+    await recordStale(f.pool);
+    await request();
+    expect(await events()).toEqual(next);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   test("a delivered push keeps its cooldown if the final database write fails", async () => {
     const { human, client } = await active(59);
     const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
@@ -331,6 +369,29 @@ describe("workspace relay", () => {
     expect(post).toHaveBeenCalledTimes(4);
     await pushStale(f.pool);
     expect(post).toHaveBeenCalledTimes(4);
+    expect((await f.pool.query("SELECT 1 FROM mcp_events WHERE card_id=$1 AND name='card.stale'", [card])).rowCount).toBe(1);
+  });
+
+  test("overlapping Grok and MCP scans record each stale revision once before the bot updates it", async () => {
+    const { client } = await active(60);
+    const card = (await call(client, "start_workstream", { name: "A", subject: "Task" })).result.id;
+    const age = () => f.pool.query("UPDATE cards SET updated_at=now()-interval '31 minutes' WHERE id=$1", [card]);
+    const events = async () => (await f.pool.query("SELECT 1 FROM mcp_events WHERE card_id=$1 AND name='card.stale'", [card])).rowCount;
+    await age();
+    await tx(f.pool, async db => {
+      await pushStale(db);
+      await recordStale(f.pool);
+    });
+    expect((await call(client, "update", { name: "A", workstream_id: card, line: "Working" })).result.id).toBe(card);
+    await recordStale(f.pool);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(await events()).toBe(1);
+
+    await age();
+    await recordStale(f.pool);
+    await pushStale(f.pool);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(await events()).toBe(2);
   });
 
   test("concurrent stale claims wake the owner once per stale period", async () => {

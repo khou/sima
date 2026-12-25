@@ -49,7 +49,11 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
     "INSERT INTO oauth_tokens(hash,workspace_id,bot_id,kind,expires_at,grant_id,grant_expires_at,used) VALUES('old',$1,$2,'refresh',now()-interval '1 day',gen_random_uuid(),now()+interval '1 day',true),('expired',$1,$2,'refresh',now()-interval '1 day',gen_random_uuid(),now()-interval '1 second',true)",
     [w, bot],
   );
+  await f.pool.query(
+    "INSERT INTO mcp_webhook_cancellations(id,cancelled_at) VALUES('old',now()-interval '61 minutes'),('recent',now())",
+  );
   await cleanup(f.pool);
+  expect((await f.pool.query("SELECT id FROM mcp_webhook_cancellations")).rows).toEqual([{ id: "recent" }]);
   expect((await f.pool.query("SELECT hash FROM oauth_tokens")).rows).toEqual([
     { hash: "old" },
   ]);
@@ -66,7 +70,7 @@ test("HTTPS cookies and HSTS; database health and cleanup", async () => {
   expect(
     (await f.pool.query("SELECT name FROM schema_migrations ORDER BY name"))
       .rows,
-  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }, { name: "003_delivery_login.sql" }, { name: "004_bot_name.sql" }, { name: "005_done_at.sql" }, { name: "006_project.sql" }, { name: "007_bot_avatars.sql" }, { name: "008_client_assertions.sql" }, { name: "009_card_context.sql" }, { name: "010_workspace_theme.sql" }, { name: "011_items.sql" }, { name: "012_push_webhooks.sql" }, { name: "013_card_progress.sql" }]);
+  ).toEqual([{ name: "001_core.sql" }, { name: "002_review.sql" }, { name: "003_delivery_login.sql" }, { name: "004_bot_name.sql" }, { name: "005_done_at.sql" }, { name: "006_project.sql" }, { name: "007_bot_avatars.sql" }, { name: "008_client_assertions.sql" }, { name: "009_card_context.sql" }, { name: "010_workspace_theme.sql" }, { name: "011_items.sql" }, { name: "012_push_webhooks.sql" }, { name: "013_card_progress.sql" }, { name: "014_mcp_events.sql" }, { name: "015_mcp_webhook_recovery.sql" }, { name: "016_mcp_webhook_termination.sql" }, { name: "017_mcp_stale_before_update.sql" }, { name: "018_mcp_webhook_generation.sql" }, { name: "019_mcp_webhook_cancellations.sql" }, { name: "020_mcp_webhook_renewal.sql" }]);
   const spy = vi
     .spyOn(f.pool, "query")
     .mockRejectedValueOnce(new Error("unavailable"));

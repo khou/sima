@@ -8,7 +8,7 @@ import { stalePredicate } from "./stale.js";
 
 const prefix = "https://api2.cursor.sh/automations/webhook/";
 const keyError = "Set SIMA_PUSH_KEY to a base64-encoded 32-byte key.";
-function pushKey() {
+export function pushKey() {
   const raw = pushKeySchema.safeParse(process.env.SIMA_PUSH_KEY);
   if (raw.success) return Buffer.from(raw.data, "base64");
 }
@@ -63,9 +63,7 @@ export async function setOwners(db: DB, workspace: string, owners: string[]) {
 export async function registerPush(db: DB, code: unknown, secret: unknown) {
   const key = pushKey();
   if (!key || typeof code !== "string" || typeof secret !== "string" || !/^[!-~]+$/.test(secret)) return false;
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const encrypted = Buffer.concat([iv, cipher.update(secret), cipher.final(), cipher.getAuthTag()]);
+  const encrypted = encryptSecret(key, secret);
   const result = await db.query(
     `UPDATE push_webhooks SET url=pending_url,push_owners=pending_owners,secret=$2,
        pending_url=NULL,pending_owners=NULL,code_hash=NULL,expires_at=NULL
@@ -80,12 +78,22 @@ type Push = {
   kind: string; url: string | null; secret: Buffer | null;
 };
 
+export function encryptSecret(key: Buffer, secret: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  return Buffer.concat([iv, cipher.update(secret), cipher.final(), cipher.getAuthTag()]);
+}
+
+export function decryptSecret(key: Buffer, secret: Buffer) {
+  const decipher = createDecipheriv("aes-256-gcm", key, secret.subarray(0, 12));
+  decipher.setAuthTag(secret.subarray(-16));
+  return Buffer.concat([decipher.update(secret.subarray(12, -16)), decipher.final()]).toString();
+}
+
 function pushBearer(key: Buffer, { url, secret }: Push) {
   if (!url || !secret || !validUrl(url)) return;
   try {
-    const decipher = createDecipheriv("aes-256-gcm", key, secret.subarray(0, 12));
-    decipher.setAuthTag(secret.subarray(-16));
-    return Buffer.concat([decipher.update(secret.subarray(12, -16)), decipher.final()]).toString();
+    return decryptSecret(key, secret);
   } catch { return; }
 }
 
@@ -145,8 +153,9 @@ export async function requestStatus(pool: pg.Pool, workspace: string, card: stri
   // Give short replies during delivery. If the final write fails, the claim
   // itself still prevents another push for the full cooldown.
   const claim = await tx(pool, async db => {
-    const { rows: [row] } = await db.query<Push & { pending: boolean | null; retry_after_seconds: number | null }>(
-      `SELECT ${columns},c.status_request_pending_at > clock_timestamp()-interval '${STATUS_PENDING_SECONDS} seconds' AS pending,
+    const { rows: [row] } = await db.query<Push & { emit_stale: boolean; pending: boolean | null; retry_after_seconds: number | null }>(
+      `SELECT ${columns},${stalePredicate} AND c.last_stale_event_for IS DISTINCT FROM c.updated_at AS emit_stale,
+         c.status_request_pending_at > clock_timestamp()-interval '${STATUS_PENDING_SECONDS} seconds' AS pending,
          ceil(extract(epoch FROM COALESCE(c.status_request_pending_at,c.status_requested_at)
            +interval '${STATUS_COOLDOWN_SECONDS} seconds'-clock_timestamp()))::int AS retry_after_seconds
        FROM cards c JOIN bots b ON ${activeBot} LEFT JOIN push_webhooks p ON ${relay}
@@ -155,9 +164,22 @@ export async function requestStatus(pool: pg.Pool, workspace: string, card: stri
       [workspace, card],
     );
     if (!row) return;
+    // The stale scan skips this locked revision, and the bot may update it immediately.
+    if (row.emit_stale) await db.query(
+      "UPDATE cards c SET last_stale_event_for=c.updated_at WHERE c.id=$1 RETURNING record_mcp_event(c,'card.stale')",
+      [card],
+    );
     if (row.pending) return { ok: true, result: "cooldown", retry_after_seconds: 3 };
     const { retry_after_seconds } = row;
     if (retry_after_seconds && retry_after_seconds > 0) return { ok: true, result: "cooldown", retry_after_seconds };
+    // The card lock serializes clicks even when Grok has no webhook or allows a retry.
+    await db.query(
+      `SELECT record_mcp_event(c,'card.status_requested') FROM cards c
+       WHERE c.workspace_id=$1 AND c.id=$2 AND NOT EXISTS (
+         SELECT 1 FROM mcp_events WHERE card_id=c.id AND name='card.status_requested'
+           AND occurred_at>statement_timestamp()-interval '${STATUS_COOLDOWN_SECONDS} seconds'
+       )`, [workspace, card],
+    );
     const bearer = key && pushBearer(key, row);
     if (!bearer) return { ok: true, result: "no_webhook" };
     const { rows: [stamp] } = await db.query(
@@ -197,13 +219,26 @@ export async function pushAnswer(db: DB, workspace: string, question: string) {
 export async function pushStale(db: DB) {
   const key = deliveryKey();
   if (!key) return;
-  // Keep PostgreSQL microseconds intact so a failed delivery can only undo its own claim.
+  // Check the event marker under the card lock. The MCP scan skips locked
+  // rows, and the bot may update the card as soon as it gets this reminder.
   const { rows } = await db.query<Push & { previous: string | null; claimed: string }>(
-    `UPDATE cards c SET last_stale_push_for=c.updated_at FROM cards prior,bots b,push_webhooks p
-     WHERE prior.id=c.id AND ${eligible} AND ${stalePredicate}
-       AND c.last_stale_push_for IS DISTINCT FROM c.updated_at
-     RETURNING ${columns},prior.last_stale_push_for::text AS previous,c.updated_at::text AS claimed`,
+    `WITH prior AS (
+       SELECT ${columns},c.last_stale_push_for::text AS previous,
+         c.kind='thread' AND c.last_stale_event_for IS DISTINCT FROM c.updated_at AS emit
+       FROM cards c,bots b,push_webhooks p
+       WHERE ${eligible} AND ${stalePredicate} AND c.last_stale_push_for IS DISTINCT FROM c.updated_at
+       ORDER BY c.updated_at,c.id FOR UPDATE OF c
+     ), claimed AS (
+       UPDATE cards c SET last_stale_push_for=c.updated_at,
+         last_stale_event_for=CASE WHEN prior.emit THEN c.updated_at ELSE c.last_stale_event_for END
+       FROM prior WHERE c.id=prior.card_id
+       RETURNING prior.*,c.updated_at::text AS claimed,c AS card
+     )
+     SELECT workspace_id,card_id,title,kind,owner,url,secret,previous,claimed,
+       CASE WHEN emit THEN record_mcp_event(card,'card.stale') END
+     FROM claimed ORDER BY (card).bot_id,card_id`,
   );
+  // Keep PostgreSQL microseconds intact. A failed push only undoes its own claim.
   await Promise.all(rows.map(async row => {
     if (!await deliver("stale", row, pushBearer(key, row))) {
       await db.query("UPDATE cards SET last_stale_push_for=$1 WHERE id=$2 AND last_stale_push_for=$3",

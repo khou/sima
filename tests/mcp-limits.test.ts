@@ -64,6 +64,45 @@ describe("MCP rate limit", () => {
 describe("MCP in-flight limits", () => {
   const f = fixture(undefined, { mcpInflightPerBot: 2, mcpInflightTotal: 3 });
 
+  test("overlapping legacy uploads leave room for a modern event stream", async () => {
+    const token = await accessToken(f, 907);
+    const waitForLimit = (body: string) => vi.waitFor(async () => {
+      const response = await f.req("/mcp", { method: "POST", headers: headers(token), body });
+      await response.text();
+      expect(response.status).toBe(429);
+    });
+    const uploads = [holdPost(f.base, token), holdPost(f.base, token)];
+    try {
+      await waitForLimit(ping);
+      uploads.push(holdPost(f.base, token), holdPost(f.base, token));
+      // Invalid JSON returns 400 until the upload limit rejects it before parsing.
+      await waitForLimit("{");
+      const version = "2026-07-28", method = "events/stream", name = "card.stale";
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
+      };
+      const response = await f.req("/mcp", {
+        method: "POST",
+        headers: { ...headers(token), "MCP-Protocol-Version": version, "Mcp-Method": method, "Mcp-Name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params: { name, _meta } }),
+      });
+      await response.body!.cancel();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/event-stream");
+
+      // The two extra uploads still need an ordinary slot once parsed.
+      uploads[2].req.end(ping);
+      expect(await uploads[2].status).toBe(429);
+      uploads[0].req.end(ping);
+      expect(await uploads[0].status).toBe(200);
+      uploads[3].req.end(ping);
+      expect(await uploads[3].status).toBe(200);
+    } finally {
+      for (const upload of uploads) upload.req.destroy();
+    }
+  });
+
   test("caps POSTs per bot and across bots and releases finished and closed requests", async () => {
     const a = await accessToken(f, 903);
     const b = await accessToken(f, 904);

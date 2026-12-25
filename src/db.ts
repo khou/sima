@@ -66,6 +66,16 @@ export async function expireItems(db: DB, workspaceId?: string) {
 export async function cleanup(pool: pg.Pool) {
   await expireItems(pool);
   for (const sql of [
+    "DELETE FROM mcp_subscriptions WHERE expires_at<=now()",
+    // Any subscribe that started before cancellation has an expired access token after one hour.
+    "DELETE FROM mcp_webhook_cancellations WHERE cancelled_at<=now()-interval '1 hour'",
+    "UPDATE mcp_subscriptions SET previous_secret=NULL,rotate_until=NULL WHERE rotate_until<=now()",
+    `WITH expired AS (
+       DELETE FROM mcp_events WHERE occurred_at<now()-interval '7 days' RETURNING workspace_id,bot_id,position
+     )
+     UPDATE mcp_event_heads h SET discarded=greatest(h.discarded,e.last)
+     FROM (SELECT workspace_id,bot_id,max(position) AS last FROM expired GROUP BY workspace_id,bot_id) e
+     WHERE h.workspace_id=e.workspace_id AND h.bot_id=e.bot_id`,
     "DELETE FROM web_sessions WHERE expires_at<=now()",
     "DELETE FROM consents WHERE expires_at<=now()",
     "DELETE FROM oauth_codes WHERE expires_at<=now()",

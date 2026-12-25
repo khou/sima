@@ -118,7 +118,7 @@ The workstream rename changes the MCP and board API names; the old names are no 
 | `/api/board` card `kind`: `thread` | `workstream` |
 
 The signed-in board receives workspace-scoped change signals from `/api/board/events` and refreshes in place.
-`/api/board/events` returns 429 with `Retry-After: 5` when a workspace has 10 open streams or the process has 100. Authenticated `/mcp` requests return 429 when a bot sends more than 120 requests in a minute, or has 5 POST requests in flight, or the process has 50 POST requests in flight. A queued `/mcp` request that the client aborts does not run. Each limit is a default and can be changed with an environment variable.
+`/api/board/events` returns 429 with `Retry-After: 5` when a workspace has 10 open streams or the process has 100. Authenticated `/mcp` requests return 429 when a bot sends more than 120 requests in a minute. Ordinary POST requests are limited to 5 per bot and 50 per process. Uploads marked `Mcp-Method: events/stream` and open streams each have a separate count with the same limits. When ordinary slots fill, uploads without `Mcp-Method` use a fourth count with the same limits. Once parsed, these requests still need an ordinary or stream slot. Sima checks the routing headers against the request body before opening a stream. Exceeding a concurrency limit returns 429. A queued `/mcp` request that the client aborts does not run. Each limit is a default and can be changed with an environment variable.
 Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. Connected bots must reconnect and replace their saved rules text with the updated rules.
 
 **Breaking change: four-column board.** The To do column and `todo` status are removed from the public interface. The MCP tools `add_todo`, `list_todos`, and `claim_todo` and the Park action are removed. Existing to-do rows remain stored but hidden. `set_status` rejects `todo`. Remove bot now moves its open cards to Done, marked "bot removed", and resolves its open questions. Legacy open cards owned by already-removed bots are hidden. Connected bots must reconnect and refresh their tool lists and saved rules.
@@ -172,7 +172,7 @@ Each card shows:
 - Live line: optional short status with Markdown allowed, including lists, and an "updated 2m ago" timestamp.
 - Stale mark: a progress card with no update for 30 minutes shows "Stale · Nm". The browser updates it every 30 seconds.
 
-A card is stale when its status is progress and `cards.updated_at` is 30 minutes old or more. `src/stale.ts` holds the 30-minute threshold.
+A card is stale when its status is progress and `cards.updated_at` is 30 minutes old or more. The board and scans use the threshold in `src/stale.ts`. The trigger in migration 017 applies the same threshold before a card changes, so MCP records `card.stale` once per update even between scans.
 
 If a card has `stages`, the board marks the completed steps and highlights the current step (`stage_index`). The time in this step starts at `stage_updated_at`. A new live line for the same step does not restart the timer.
 

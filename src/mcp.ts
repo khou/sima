@@ -1,7 +1,9 @@
 import { setWebhook, getWebhook, setOwners } from "./push.js";
+import { randomUUID } from "node:crypto";
 import { logFailure, logInfo } from "./log.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
@@ -15,6 +17,9 @@ import { parseAvatar } from "./avatar.js";
 import { accentPattern, modes, fonts, fontSizes, boardThemeSettings, readBoardTheme } from "./board-theme.js";
 import { stalePredicate } from "./stale.js";
 import type { Limits } from "./limits.js";
+import type { BoardEvents } from "./events.js";
+import { handleEventRequest } from "./mcp-events.js";
+import { capabilities, discover, eventMethods, handleModern, isModern, serverInfo, validateRequest } from "./mcp-protocol.js";
 const reviewRule =
   "Use review only when you wait on someone else. First, set up a watcher for replies or state changes. If you cannot, use input. When you move a card to review, update its live line to show what the card waits for.";
 const statusMeanings =
@@ -59,11 +64,45 @@ export function mountMcp(
   provider: OAuthServerProvider,
   url: string,
   limits: Limits,
+  boardEvents: BoardEvents,
 ) {
   const resource = new URL(url + "/mcp");
+  const serverId = randomUUID();
   const pending = new Map<string, Promise<void>>();
-  const inflightByBot = new Map<string, number>();
-  let inflightTotal = 0;
+  const posts = { byBot: new Map<string, number>(), total: 0 };
+  const legacyUploads = { byBot: new Map<string, number>(), total: 0 };
+  const streamUploads = { byBot: new Map<string, number>(), total: 0 };
+  const streams = { byBot: new Map<string, number>(), total: 0 };
+  function full(bot: string, slots: typeof posts) {
+    return (slots.byBot.get(bot) ?? 0) >= limits.mcpInflightPerBot || slots.total >= limits.mcpInflightTotal;
+  }
+  function reserve(bot: string, res: express.Response, slots: typeof posts, streamId?: string | number) {
+    const count = slots.byBot.get(bot) ?? 0;
+    if (full(bot, slots)) {
+      res.status(429).set("Retry-After", "1");
+      if (streamId === undefined) res.sendStatus(429);
+      else {
+        const max = count >= limits.mcpInflightPerBot ? limits.mcpInflightPerBot : limits.mcpInflightTotal;
+        res.json({
+          jsonrpc: "2.0", id: streamId,
+          error: { code: -32025, message: "ResourceExhausted", data: { limit: "streams", max } },
+        });
+      }
+      return false;
+    }
+    slots.byBot.set(bot, count + 1);
+    slots.total++;
+    function release() {
+      res.off("close", release);
+      const remaining = slots.byBot.get(bot)! - 1;
+      if (remaining === 0) slots.byBot.delete(bot);
+      else slots.byBot.set(bot, remaining);
+      slots.total--;
+    }
+    res.on("close", release);
+    res.locals.releaseSlot = release;
+    return true;
+  }
   app.all(
     "/mcp",
     (req, res, next) => {
@@ -104,23 +143,16 @@ export function mountMcp(
       if (req.method !== "POST") return next();
       if (res.destroyed) return;
       const bot = req.auth!.extra!.bot_id as string;
-      const count = inflightByBot.get(bot) ?? 0;
-      if (count >= limits.mcpInflightPerBot || inflightTotal >= limits.mcpInflightTotal) {
-        res.set("Retry-After", "1").sendStatus(429);
-        return;
-      }
-      inflightByBot.set(bot, count + 1);
-      inflightTotal++;
-      res.on("close", () => {
-        const remaining = inflightByBot.get(bot)! - 1;
-        if (remaining === 0) inflightByBot.delete(bot);
-        else inflightByBot.set(bot, remaining);
-        inflightTotal--;
-      });
-      next();
+      const method = req.get("Mcp-Method");
+      // A headerless upload might be a stream. Give it a bounded fallback
+      // without taking a slot from requests marked events/stream.
+      const slots = method === "events/stream" ? streamUploads
+        : method === undefined && full(bot, posts) ? legacyUploads : posts;
+      if (reserve(bot, res, slots)) next();
     },
     express.json({ limit: "512kb" }),
     async (req, res) => {
+      if (res.destroyed) return;
       const {
         workspace_id: w,
         bot_id: b,
@@ -136,11 +168,20 @@ export function mountMcp(
         if (loggedTokens.size > 1000) loggedTokens.delete(loggedTokens.values().next().value!);
         logInfo("mcp_auth_ok", { client_id: req.auth!.clientId.slice(0, 6), bot_id: b }, req, res);
       }
+      const modern = isModern(req);
+      const method = req.body?.method;
+      const event = eventMethods.includes(method);
+      if ((modern || event || req.get("Mcp-Method") === "events/stream") && !validateRequest(req, res)) return;
+      if (req.method === "POST") {
+        res.locals.releaseSlot();
+        if (method === "events/stream") {
+          if (!reserve(b, res, streams, req.body.id)) return;
+        } else if (!reserve(b, res, posts)) return;
+      }
+      if (method === "server/discover") return discover(res, req.body.id, instructions);
+      if (event) return handleEventRequest(pool, boardEvents, req, res, serverId);
       const callId = res.locals.request_id;
-      const server = new McpServer(
-        { name: "sima", version: "1.0.0" },
-        { instructions },
-      );
+      const server = new McpServer(serverInfo, { instructions, capabilities });
       server.registerResource(
         "schema",
         "sima://schema",
@@ -608,10 +649,9 @@ export function mountMcp(
           return boardThemeSettings(row);
         },
       );
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-      });
+      const transport = modern
+        ? new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+        : new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       if (req.method !== "POST") res.on("close", () => {
         void transport.close();
         void server.close();
@@ -640,7 +680,9 @@ export function mountMcp(
         }
         if (res.destroyed) return;
         await server.connect(transport);
-        await transport.handleRequest(req, res, req.body);
+        if (transport instanceof WebStandardStreamableHTTPServerTransport)
+          await handleModern(transport, resource, req, res);
+        else await transport.handleRequest(req, res, req.body);
       } finally {
         try {
           await transport.close();

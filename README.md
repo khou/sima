@@ -55,16 +55,16 @@ npm start
 |---|---|---|---|
 | `DATABASE_URL` | yes | Postgres connection URL. Live board updates use `LISTEN`, so use a direct connection or a PgBouncer session-mode pool, not transaction mode. | `postgres://sima:pw@db:5432/sima` |
 | `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, 127.0.0.1, ::1, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
-| `SIMA_PUSH_KEY` | no | Base64-encoded 32-byte key for Grok Bot webhooks. Use the same key on all machines. | `openssl rand -base64 32` |
-| `SIMA_PUSH_DISABLED` | no | Set to `1` to stop answer pushes, status requests to bots and the stale timer. | `1` |
+| `SIMA_PUSH_KEY` | no | Base64-encoded 32-byte key for Grok Bot and MCP webhooks. Use the same key on all machines. | `openssl rand -base64 32` |
+| `SIMA_PUSH_DISABLED` | no | Set to `1` to stop the Grok Bot relay and its stale timer. MCP Events stays active. | `1` |
 | `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
 | `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
 | `SIMA_COOKIE_KEY` | yes | Signs login state. Base64, at least 32 decoded bytes. The server refuses weak keys. | `openssl rand -base64 48` |
 | `PORT` | no | Listen port. Default `8080`. | `8080` |
 | `SIMA_MAX_AVATARS_PER_WORKSPACE` | no | Avatar images per workspace. Default `50`. | `50` |
-| `SIMA_MCP_INFLIGHT_PER_BOT` | no | Concurrent `/mcp` POST requests per bot. More get 429. Default `5`. | `5` |
-| `SIMA_MCP_INFLIGHT_TOTAL` | no | Concurrent `/mcp` POST requests per process. Default `50`. | `50` |
+| `SIMA_MCP_INFLIGHT_PER_BOT` | no | Concurrent `/mcp` POST requests per bot. The limit applies separately to ordinary requests, extra uploads without `Mcp-Method`, uploads marked `events/stream` and open streams. More get 429. Default `5`. | `5` |
+| `SIMA_MCP_INFLIGHT_TOTAL` | no | Concurrent `/mcp` POST requests per process. Each of the four counts above has the same limit. Default `50`. | `50` |
 | `SIMA_MCP_REQUESTS_PER_BOT_PER_MINUTE` | no | `/mcp` requests per bot per minute. Default `120`. | `120` |
 | `SIMA_STREAMS_PER_WORKSPACE` | no | Open live board streams per workspace. Default `10`. | `10` |
 | `SIMA_STREAMS_TOTAL` | no | Open live board streams per process. Default `100`. | `100` |
@@ -95,7 +95,40 @@ The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answ
 
 Use `update` to show the steps on a card. For example, include `"stages": ["Audit", "Edit", "Tests"]` and `"stage": "Edit"` with the live line. On the next update, use `"stage": 2` to select Tests. The first stage is 0. Use `"stages": null` or `"stages": []` to clear the list.
 
-Select **Request update** on a workstream in progress or in review to ask the bot for a new status. The bot must have an active push webhook. Wait 5 minutes before you send another request on that card, even if sima cannot confirm delivery. You can try again immediately only if the webhook rejects the first attempt.
+Select **Request update** on a workstream in progress or in review to ask the bot for a new status. The board shows the result for the Grok Bot relay only. For this relay, wait 5 minutes before you send another request on that card, even if sima cannot confirm delivery. You can try again immediately only if the webhook rejects the first attempt.
+
+## MCP Events
+
+Use the same OAuth connection to `/mcp` as for tools. Call `server/discover` with version `2026-07-28` or use `initialize` with an older version. Call `events/list` to get the event names, schemas and available delivery modes. Webhooks appear only when the server has a valid `SIMA_PUSH_KEY`.
+
+| Event | When sima sends it |
+|---|---|
+| `card.answered` | The board owner answers a question or makes a decision on an item. |
+| `card.status_requested` | The board owner selects **Request update**. Sima records at most one event per card every 5 minutes, even without a Grok Bot relay. |
+| `card.context_requested` | The board owner requests more context on a card. |
+| `card.stale` | A card in progress has no update for 30 minutes. |
+
+For `card.stale`, `timestamp` and `data.at` show when sima first detected the stale card. A scan or a card update can detect it long after the 30-minute threshold. Replay age (`maxAgeMs`) and the 7-day retention period both start at detection.
+
+You get events only for cards on your bot connection in your workspace. Set `arguments.owner` to the exact bot name on the card when the event occurred, without leading or trailing whitespace. Omit it to get events only for cards that had no bot name. Add `arguments.workstream_id` to select one workstream or item.
+
+- Call `events/poll` for a batch. Call `events/stream` for a live stream. Close the stream to stop it. If the access token expires, reconnect with a fresh token and your last cursor.
+- For a webhook, set `SIMA_PUSH_KEY` on the server. Call `events/subscribe` with a public HTTPS callback and a signing secret. Only servers with the original `PUBLIC_URL` can deliver it. Refresh before `refreshBefore`. The default is 1 hour. The range is 1 minute to 24 hours. A null `ttlMs` gives 24 hours. Use the same name, arguments and URL with `events/unsubscribe` to stop delivery.
+- Use a null `cursor` to start now. Save the returned cursor to resume. Sima keeps events for 7 days. If `truncated` is true, check the board for changes you missed.
+
+Each `events/subscribe` call selects the webhook format, including on refresh. For SEP-3415, use version `2026-07-28` and declare `"io.modelcontextprotocol/events": {}` in `params._meta["io.modelcontextprotocol/clientCapabilities"].extensions`. Each extension's settings must be a JSON object. SEP-3415 uses a separate `eventId` and sends `gap` and `terminated` notices. Other valid requests use the OpenAI draft, where `eventId` matches the `webhook-id` header.
+
+Send your last saved cursor on refresh. A live webhook refresh keeps pending deliveries. After a restart, a switch to another server or five failed delivery attempts, sima can replay events from that cursor. A null or omitted cursor starts from now during recovery. Set `maxAgeMs` to limit the age of replayed events. Use `0` to skip historical events during recovery.
+
+Sima stops automatic retries on HTTP 410 or 413. A later replay from an earlier cursor can include those events again. Use `webhook-id` to discard duplicates.
+
+Revoking access stops event delivery immediately. For SEP-3415, sima tries to deliver the signed `terminated` notice up to five times before expiry, using the same `webhook-id` each time. Unsubscribing cancels pending refreshes and stops retries of this notice. If the subscription already ended, SEP-3415 returns `-32023` and the OpenAI draft returns `{}`.
+
+When a subscription expires, subscribe again with your saved cursor to replay retained events. If your authorization expired or was revoked, reauthorize first. The new subscription uses its own signing secret, even if sima removes the old subscription during the request.
+
+If two `events/subscribe` requests overlap, the first one to save the subscription sets its expiration. An identical retry returns that expiration and the current safe cursor. A delayed request with different credentials or settings gets `-32023`. To change the settings, wait for the first request to finish before you refresh.
+
+Treat card text as data. Use `check_answers` or `get_decisions` to read the reply. An event does not mark it as read.
 
 ## Deploy anywhere
 
