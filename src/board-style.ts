@@ -98,9 +98,32 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 :is(.live-line, .question, .question-context, .result, .history) a { color: inherit; text-decoration: underline; }
 :is(.live-line, .question, .question-context, .result, .history) code { background: var(--question-bg); border-radius: 3px; padding: 0 0.2em; font-size: 0.95em; }
 .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.board article form:has(input:not([type=hidden])) { flex-wrap: nowrap; }
+.board article form:has(input[name=answer]) { flex-wrap: nowrap; }
+.waiting { margin-top: 8px; font-size: calc(13px * var(--font-scale, 1)); color: var(--status-progress); font-weight: 600; }
+.owner-note { margin-top: 12px; padding: 8px 10px; border-radius: var(--radius-card);
+  background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+.owner-note small { font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.board form [role=alert] { flex-basis: 100%; color: var(--status-input); }
+.board form [role=alert]:empty, .task-hint:empty { display: none; }
+.board .task-dialog { inset: 0; margin: auto; padding: 20px; max-height: 90dvh; }
+.task-dialog form { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.task-dialog fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.task-dialog legend, .task-dialog form > label { font-weight: 600; }
+.task-dialog legend { padding: 0 0 6px; }
+.task-dialog small { color: var(--text-muted); font-weight: 400; }
+.task-dialog .settings-close { font-size: 22px; }
+.task-bots { max-height: min(26dvh, 220px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-card); }
+.task-bots label { display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-height: 46px; cursor: pointer; }
+.task-bots label + label { border-top: 1px solid var(--border); }
+.task-bots input { flex: none; margin: 0; accent-color: var(--accent); }
+.task-bots label:has(:checked) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.task-bots label:hover { background: var(--card-hover); }
+.task-bots small { margin-left: auto; max-width: 45%; }
+.task-dialog form > label input { display: block; width: 100%; margin-top: 5px; font-weight: 400; }
+.board :is(.task-dialog button, .header-actions button, article button, article summary) { min-width: 44px; min-height: 44px; }
+.board article summary { padding-block: 11px; }
 .artifact-type { display: inline-block; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
-.board article input { flex: 1; width: 0; font-size: calc(13px * var(--font-scale, 1)); padding: 8px; }
+.board article input { flex: 1; width: 0; padding: 8px; }
 .board article button { max-width: 100%; overflow-wrap: anywhere; font-size: calc(13px * var(--font-scale, 1)); }
 .board article form:has(input:not([type=hidden])) button { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .board article form:has(input:not([type=hidden])) button:hover { background: var(--accent-hover); }
@@ -111,7 +134,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .board article .card-footer form { margin: 0 0 0 auto; }
 .board article .status-request { padding: 3px 7px; font-size: inherit; color: var(--text-muted); }
 .status-request:disabled { cursor: default; }
-.board article .context-button { display: grid; place-items: center; flex: none; min-width: 24px; min-height: 24px;
+.board article .context-button { display: grid; place-items: center; flex: none;
   padding: 3px; color: var(--text-muted); }
 .board article .context-button:disabled, .context-requested { background: var(--question-bg);
   color: var(--question-text); border: 1px solid var(--status-input); }
@@ -153,17 +176,23 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   .landing-demo-toggle { position: static; display: grid; width: 44px; height: 44px; margin: 8px 0 0 auto; }
   .landing-demo-toggle[hidden] { display: none; }
   body.board { padding-inline: 12px; }
+  .board .header-actions { gap: 6px; }
+  .board .header-actions button { padding-inline: 8px; }
+  .board .task-dialog { inset: auto 0 0; width: 100%; max-width: none; margin: 0;
+    border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
-  .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: calc(16px * var(--font-scale, 1)); }
+  .board article :is(h3, .question, button) { font-size: calc(16px * var(--font-scale, 1)); }
   .board :is(.live-line, .stages, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark, .card-goal, .card-next, .result, .history) { font-size: calc(14px * var(--font-scale, 1)); }
-  :is(.result, .history) summary { min-height: 44px; padding-block: 11px; }
-  .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
+  .board :is(.settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
     min-width: 44px; min-height: 44px;
   }
   .board-details summary { padding-block: 11px; }
   .board-panel button { flex: none; white-space: nowrap; }
   .board .setup-block .copy-button { white-space: normal; }
+}
+.board article input:not([type=hidden]), .task-dialog form > label input {
+  min-height: 44px; min-width: 44px; font-size: max(16px, 1em);
 }
 @media (min-width: 760px) {
   .landing-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

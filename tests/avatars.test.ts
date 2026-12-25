@@ -210,7 +210,10 @@ describe("workspace avatars", () => {
     expect(stream).toContain('class="stream-float avatar-c-205090"');
     expect(stream).toContain('<span class="stream-avatar"');
     const html = await (await get("/", h.cookie + "; sima_stream=0")).text();
-    expect(html.split('<img class="avatar-img" src="' + path + '" alt="Icon &amp; &quot;bot&quot;">')).toHaveLength(3);
+    const [boardHtml, picker] = html.split('<dialog class="task-dialog');
+    const avatar = '<img class="avatar-img" src="' + path + '" alt="Icon &amp; &quot;bot&quot;">';
+    expect(boardHtml.split(avatar)).toHaveLength(3);
+    expect(picker.split(avatar)).toHaveLength(3); // Connected client and named bot.
     expect(html).toContain('class="avatar-c-205090"');
     expect(html).toContain('aria-hidden="true">A</span>');
     expect(html).toContain('href="/avatar-colors.css"');

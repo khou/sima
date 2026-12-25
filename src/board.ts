@@ -1,10 +1,11 @@
 import type { Express } from "express";
+import { rateLimit } from "express-rate-limit";
 import type pg from "pg";
 import { z } from "zod";
 import { csrf, escape as e, page, session } from "./web.js";
-import { setup, clean, required } from "./mcp.js";
+import { setup, clean, required, subject } from "./mcp.js";
 import type { BoardEvents } from "./events.js";
-import { tx, expireItems, notifyBoard } from "./db.js";
+import { tx, expireItems, notifyBoard, recordHistory } from "./db.js";
 import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { renderMarkdown } from "./markdown.js";
@@ -15,7 +16,8 @@ import { interFont, interFontUrl, interLicense } from "./font.js";
 import { demoVideo, demoPoster, mountDemoVideo } from "./demo-video.js";
 import { avatarHash, avatarColor } from "./avatar.js";
 import { logFailure } from "./log.js";
-import { pushAnswer, requestStatus, STATUS_COOLDOWN_SECONDS, STATUS_PENDING_SECONDS } from "./push.js";
+import { getWebhook, pushKey, pushAnswer, pushCard, requestStatus, STATUS_COOLDOWN_SECONDS, STATUS_PENDING_SECONDS } from "./push.js";
+import { activeSubscription } from "./event-webhooks.js";
 import { STALE_AFTER_MS } from "./stale.js";
 import type { Limits } from "./limits.js";
 
@@ -267,6 +269,28 @@ async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all") 
   ).rows;
   return { cards, bots };
 }
+async function taskOwners(pool: pg.Pool, workspace: string, url: string) {
+  const push = await getWebhook(pool, workspace);
+  const { rows } = await pool.query(
+    `WITH owners AS (
+       SELECT id,NULL::text AS bot_name FROM bots WHERE workspace_id=$1 AND NOT removed
+       UNION
+       SELECT bot_id,bot_name FROM cards WHERE workspace_id=$1 AND bot_name IS NOT NULL
+     )
+     SELECT b.id,b.name AS client,o.bot_name,COALESCE(o.bot_name,b.name) AS owner,a.sha256,
+       COALESCE(o.bot_name,b.name)=ANY($2::text[]) OR EXISTS (
+         SELECT 1 FROM mcp_subscriptions s WHERE s.workspace_id=b.workspace_id AND s.bot_id=b.id
+           AND s.name='card.task_assigned' AND s.resource=$3 AND NOT s.arguments ? 'workstream_id'
+           AND (s.arguments->>'owner'=COALESCE(o.bot_name,b.name)
+             OR (o.bot_name IS NULL AND NOT s.arguments ? 'owner')) AND ${activeSubscription}
+       ) AS connected
+     FROM owners o JOIN bots b ON b.id=o.id AND b.workspace_id=$1 AND NOT b.removed
+     LEFT JOIN bot_avatars a ON a.workspace_id=b.workspace_id AND a.bot_name=COALESCE(o.bot_name,b.name)
+     ORDER BY b.name,b.id,o.bot_name NULLS FIRST`,
+    [workspace, push.active ? push.owners : [], pushKey() ? url + "/mcp" : null],
+  );
+  return rows;
+}
 export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number; limits: Limits }) {
   mountDemoVideo(app);
   for (const [name, bytes] of Object.entries({
@@ -368,6 +392,14 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const streamView = req.cookies.sima_stream !== "0";
     const showDoneInStream = req.cookies.sima_stream_done === "1";
     const { cards, bots } = await board(pool, s.workspace_id, streamView && !showDoneInStream ? "active" : "all");
+    const owners = await taskOwners(pool, s.workspace_id, config.PUBLIC_URL);
+    const notes = await pool.query(
+      `SELECT DISTINCT ON (card_id) card_id,body,sent_call IS NOT NULL AS read
+       FROM owner_messages WHERE workspace_id=$1 AND kind='follow_up' AND card_id=ANY($2::uuid[])
+       ORDER BY card_id,created_at DESC,id DESC`,
+      [s.workspace_id, cards.map(card => card.id)],
+    );
+    const latestNote = new Map(notes.rows.map(note => [note.card_id, note]));
     const theme = await readBoardTheme(pool, s.workspace_id);
     const setupUrl = e(config.PUBLIC_URL + "/mcp.");
     const setupText = e(setup(config.PUBLIC_URL)).replace(
@@ -401,6 +433,26 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       hidden +
       body +
       "</form>";
+    const composer = `<dialog class="task-dialog settings-panel" aria-labelledby="task-heading">
+      <form method="post" action="/api/tasks">${hidden}
+        <div class="settings-heading"><h2 id="task-heading">New task</h2>
+          <button type="button" class="settings-close" aria-label="Close new task">&times;</button>
+        </div>
+        ${owners.length ? `<fieldset><legend>Bot</legend><div class="task-bots">${owners.map((bot, index) =>
+          '<label><input type="radio" name="bot_id" value="' + e(bot.id) + '"' +
+          (bot.bot_name ? ' data-name="' + e(bot.bot_name) + '"' : '') +
+          ' data-hint="' + (bot.connected ? '' : e(bot.owner) + ' reads new tasks on its next check.') + '"' +
+          (index ? '' : ' checked') + ' required>' + botBadge(bot.owner, bot.sha256) +
+          (bot.bot_name ? '<small>' + e(bot.client) + '</small>' : '') + '</label>'
+        ).join("")}</div></fieldset>
+        <small class="task-hint" role="status"></small>
+        <label>Title<input name="title" required maxlength="200"></label>
+        <label>Goal <small>(optional)</small><input name="goal" maxlength="200"></label>
+        <button class="primary">Create task</button>`
+        : '<p>Connect a bot in Settings to create a task.</p>'}
+        <small role="alert"></small>
+      </form>
+    </dialog>`;
     const emptyBoard = "Cards appear here when a bot asks you something.";
     const columns = [
       ["input", "Needs your input", cards.length ? "Nothing needs you" : emptyBoard],
@@ -439,6 +491,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       return '<details class="history" id="history-' + e(id) + '"><summary>History</summary><ol>' + timeline.join("") + '</ol></details>';
     };
     const renderCard = (c: Card) => {
+      const note = latestNote.get(c.id);
+      const noteLabel = "Send a note to " + e(c.bot_name);
       const pendingContext = c.context_requested_at !== null;
       const item = c.kind === "item";
       const canRequestContext = c.bot_id !== null && !c.bot_removed;
@@ -463,6 +517,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       '</div>' +
       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
       (c.goal ? '<div class="card-goal" title="' + e(c.goal) + '"><b>Goal</b> ' + e(c.goal) + '</div>' : '') +
+      (c.assigned_at && !c.assigned_seen_at && c.status !== "done"
+        ? '<div class="waiting">Waiting for ' + e(c.bot_name) + ' to pick up</div>' : '') +
       (doneHtml ? '<div class="live-line">' + (structured ? '<b>Done</b> ' : '') + doneHtml + '</div>' : '') +
       renderStages(c) +
       (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
@@ -494,6 +550,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       (c.context_text !== null
         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
         : '') +
+      (note ? '<div class="owner-note">' + e(note.body) + ' <small>' + (note.read ? 'Read' : 'Sent') + '</small></div>' : '') +
+      (canRequestContext && c.kind === "thread" && c.status !== "done" ?
+        form("/api/cards/" + c.id + "/messages",
+          '<input aria-label="' + noteLabel + '" name="body" required maxlength="2000" placeholder="' + noteLabel + '">' +
+          '<button>Send</button><small role="alert"></small>') : '') +
       (isStale(c)
         ? staleMark(c.updated_at, now) : '') +
       '<div class="card-footer"' + (c.status === "progress" ? ' data-updated="' + e(String(c.updated_at.getTime())) + '"' : '') + '>' + botBadge(c.bot_name, c.avatar_hash) +
@@ -548,7 +609,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     res.send(
       page(
         '<header><div class="brand">' + logo + "<h1>sima</h1></div>" +
-          '<div class="header-actions">' + settingsButtonHtml + form("/logout", "<button>Sign out</button>") + "</div>" +
+          '<div class="header-actions"><button type="button" class="new-task primary" aria-haspopup="dialog">New task</button>' + settingsButtonHtml + form("/logout", "<button>Sign out</button>") + "</div>" +
           "</header>" +
           '<div id="answer-banner" class="answer-banner" role="alert" hidden><span class="answer-banner-text"></span><button type="button" class="answer-banner-dismiss" aria-label="Dismiss">&times;</button></div>' +
           (streamView ? '<main class="stream-view" aria-label="Stream"' : '<main class="board-columns" aria-label="Work board"') +
@@ -574,7 +635,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
                 ${botSetup("welcome")}
                 <button class="primary">Got it</button>
               </form>
-            </dialog>` : "") + '<script src="/refresh.js"></script>',
+            </dialog>` : "") + composer + '<script src="/refresh.js"></script>',
         "board",
         { themeVersion: boardThemeVersion(theme), mode: boardThemeSettings(theme).mode },
       ),
@@ -613,6 +674,67 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           });
         });
         const main = document.querySelector('main[data-now]');
+        const composer = document.querySelector('.task-dialog');
+        const taskHint = () => {
+          const choice = composer.querySelector('input:checked');
+          if (choice) composer.querySelector('.task-hint').textContent = choice.dataset.hint;
+        };
+        document.querySelector('.new-task').addEventListener('click', () => {
+          taskHint();
+          composer.showModal();
+        });
+        composer.addEventListener('change', taskHint);
+        composer.addEventListener('click', event => {
+          if (event.target.closest('.settings-close')) composer.close();
+        });
+        composer.addEventListener('close', () => {
+          composer.querySelector('form').reset();
+          composer.querySelector('[role=alert]').textContent = '';
+        });
+        let newCard;
+        document.addEventListener('submit', async event => {
+          const form = event.target;
+          const task = composer.contains(form);
+          if (!task && !form.matches('form[action$="/messages"]')) return;
+          event.preventDefault();
+          if (form.ariaBusy === 'true') return;
+          const { csrf, ...fields } = Object.fromEntries(new FormData(form));
+          if (task) {
+            const name = form.querySelector('input:checked').dataset.name;
+            if (name) fields.bot_name = name;
+            if (!fields.goal) delete fields.goal;
+          }
+          const error = form.querySelector('[role=alert]');
+          error.textContent = '';
+          form.ariaBusy = 'true';
+          for (const control of form.elements) control.disabled = true;
+          try {
+            const response = await fetch(form.action, {
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+              body: JSON.stringify(fields), signal: AbortSignal.timeout(15000)
+            });
+            if (!response.ok) {
+              error.textContent = response.status === 429 ? 'Too many posts. Try again in a minute.'
+                : response.status === 400 ? 'Enter text in the required fields.'
+                : response.status === 404 ? 'This card or bot is no longer available.'
+                : 'Could not save. Check your session and try again.';
+              return;
+            }
+            const result = await response.json();
+            form.reset();
+            if (task) {
+              newCard = result.workstream_id;
+              composer.close();
+            }
+          } catch {
+            error.textContent = 'Could not confirm delivery. Check the board before sending again.';
+            return;
+          } finally {
+            form.removeAttribute('aria-busy');
+            for (const control of form.elements) control.disabled = false;
+          }
+          signal();
+        });
         // Live refreshes replace the forms. Keep feedback by card action until it expires.
         const requests = new Map();
         const showRequest = (action, button = main.querySelector('form[action="' + action + '"] .status-request')) => {
@@ -1042,19 +1164,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const article = dialog.querySelector('article');
           const updated = next.querySelector('article');
           article.className = updated.className;
-          article.querySelectorAll('.card-project,.context-requested,.card-goal,.live-line,.stages,.card-next,.result,.history,.stale-mark,.creator').forEach(node => node.remove());
+          article.querySelectorAll('.card-project,.context-requested,.card-goal,.waiting,.live-line,.stages,.card-next,.result,.history,.owner-note,.stale-mark,.creator').forEach(node => node.remove());
           article.prepend(...updated.querySelectorAll('.card-project'));
           const heading = article.querySelector('.card-heading');
-          heading.after(...updated.querySelectorAll('.context-requested,.card-goal,.live-line,.stages'));
+          heading.after(...updated.querySelectorAll('.context-requested,.card-goal,.waiting,.live-line,.stages'));
           const newHeading = updated.querySelector('.card-heading');
           if (!heading.isEqualNode(newHeading)) heading.replaceWith(newHeading);
           const footer = article.querySelector('.card-footer');
           const context = article.querySelector('.context');
           const newContext = updated.querySelector('.context');
-          (context || footer).before(...updated.querySelectorAll('.card-next,.result,.history'));
+          const noteForm = article.querySelector('form[action$="/messages"]');
+          (context || noteForm || footer).before(...updated.querySelectorAll('.card-next,.result,.history'));
           if (context && newContext) context.querySelector('p').replaceWith(newContext.querySelector('p'));
-          else if (newContext) footer.before(newContext);
+          else if (newContext) (noteForm || footer).before(newContext);
           else context?.remove();
+          (noteForm || footer).before(...updated.querySelectorAll('.owner-note'));
+          const newNote = updated.querySelector('form[action$="/messages"]');
+          if (noteForm && newNote && !noteForm.isEqualNode(newNote)) noteForm.replaceWith(newNote);
           footer.before(...updated.querySelectorAll('.stale-mark'));
           const newFooter = updated.querySelector('.card-footer');
           newFooter.querySelectorAll('.status-request').forEach(restoreRequest);
@@ -1089,11 +1215,16 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           for (const node of kept.values()) node.remove();
         };
         const switching = () => main.matches('.stream-view') !== (streamToggle.getAttribute('aria-checked') === 'true');
-        const hasDraft = () => Array.from(main.querySelectorAll('input[name=answer]')).some(input => input.value);
+        const draftFields = 'input[name=answer],input[name=body]';
+        const hasDraft = () => Array.from(main.querySelectorAll(draftFields)).some(input => input.value);
         const blocked = (allowCard = false) => {
+          if (document.querySelector('form[aria-busy=true]')) return true;
           const dialog = document.querySelector('dialog[open]');
-          if (dialog) return !allowCard || !dialog.matches('.stream-dialog');
-          return document.querySelector('input:focus:not(.stream-dialog input),button:focus-visible:not(.settings-button,.stream-pause,.stream-item,.stream-dialog button),.copy-button.copied,.live-line :focus') ||
+          if (dialog) {
+            const note = dialog.querySelector('input[name=body]');
+            return !allowCard || !dialog.matches('.stream-dialog') || note?.value || note === document.activeElement;
+          }
+          return document.querySelector('input:focus:not(.stream-dialog input),button:focus-visible:not(.settings-button,.new-task,.stream-pause,.stream-item,.stream-dialog button),.copy-button.copied,.live-line :focus') ||
             (!switching() && (document.querySelector('details[open]:not(dialog *,.result,.history)') || window.getSelection()?.toString() ||
               (main.matches('.board-columns') && hasDraft())));
         };
@@ -1199,12 +1330,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const focusedLabel = document.activeElement?.classList.contains('column-cards') ? document.activeElement.getAttribute('aria-label') : null;
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
-            // A closed dialog can hold a draft. Carry it only to the same
-            // question, including when the user switches layouts.
-            for (const draft of main.querySelectorAll('input[name=answer]')) {
+            // Carry drafts only to the same question or card across layouts.
+            for (const draft of main.querySelectorAll(draftFields)) {
               if (!draft.value) continue;
               const action = draft.form.getAttribute('action');
-              const target = columns.querySelector('form[action="' + action + '"] input[name=answer]');
+              const target = columns.querySelector('form[action="' + action + '"] input[name=' + draft.name + ']');
               if (target) target.value = draft.value;
             }
             const restorePanels = keepPanels(main, columns);
@@ -1221,6 +1351,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             doneToggle.disabled = !main.matches('.stream-view');
             clockOffset = nextOffset;
             updateStaleMarks();
+            composer.replaceChildren(...doc.querySelector('.task-dialog').childNodes);
             document.querySelector('.board-details .board-panel').replaceChildren(...bots.childNodes);
             document.querySelector('.board-details summary').textContent = summary.textContent;
             main.querySelectorAll('.column-cards').forEach(column => {
@@ -1233,6 +1364,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             // tracks once when the preference changes, not on live updates.
             layoutStream(true, renderedDone !== nextDone);
             renderedDone = nextDone;
+            if (newCard) {
+              const card = main.querySelector('form[action="/api/cards/' + newCard + '/messages"]')?.closest('article');
+              if (card) {
+                const dialog = card.closest('dialog');
+                if (dialog) dialog.showModal();
+                else card.scrollIntoView({ block: 'start', inline: 'nearest' });
+                newCard = undefined;
+              }
+            }
           } catch {
             pending = true;
             return;
@@ -1362,12 +1502,87 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     req: import("express").Request,
     res: import("express").Response,
     ok: boolean,
+    fields: { workstream_id?: string } = {},
   ) => {
     if (!ok) res.status(404).json({ error: "not found" });
     else if (req.is("application/x-www-form-urlencoded"))
       res.redirect(303, "/");
-    else res.json({ ok: true });
+    else res.json({ ok: true, ...fields });
   };
+  const ownerPosts = rateLimit({
+    windowMs: 60_000, limit: 30,
+    keyGenerator: (_req, res) => res.locals.s.csrf,
+    legacyHeaders: false,
+  });
+  const message = z.object({
+    body: required(2000), source: z.enum(["typed", "voice"]).default("typed"),
+  });
+  app.post("/api/cards/:id/messages", ownerPosts, async (req, res) => {
+    const parsed = message.safeParse(req.body);
+    const cardId = z.uuid().safeParse(req.params.id);
+    if (!parsed.success || !cardId.success) {
+      res.sendStatus(400);
+      return;
+    }
+    const w = res.locals.s.workspace_id;
+    const { body, source } = parsed.data;
+    const ok = await tx(pool, async db => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+      const { rows: [card] } = await db.query(
+        `SELECT c.bot_id,record_mcp_event(c,'card.message_added')
+         FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
+         WHERE c.workspace_id=$1 AND c.id=$2 AND NOT b.removed
+           AND c.kind='thread' AND c.status IN ('progress','review','input')`,
+        [w, cardId.data],
+      );
+      if (!card) return false;
+      await db.query(
+        `INSERT INTO owner_messages(workspace_id,card_id,bot_id,kind,body,source)
+         VALUES($1,$2,$3,'follow_up',$4,$5)`,
+        [w, cardId.data, card.bot_id, body, source],
+      );
+      await recordHistory(db, w, cardId.data, body);
+      return true;
+    });
+    if (ok) void pushCard(pool, w, cardId.data, "message");
+    finish(req, res, ok);
+  });
+  const task = z.object({
+    bot_id: z.uuid(), bot_name: required(100).optional(),
+    title: subject, goal: required(200).optional(),
+  });
+  app.post("/api/tasks", ownerPosts, async (req, res) => {
+    const parsed = task.safeParse(req.body);
+    if (!parsed.success) {
+      res.sendStatus(400);
+      return;
+    }
+    const w = res.locals.s.workspace_id;
+    const { bot_id, bot_name, title, goal } = parsed.data;
+    const card = await tx(pool, async db => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+      const { rows: [created] } = await db.query(
+        `INSERT INTO cards(workspace_id,kind,status,creator_kind,creator_name,bot_id,bot_name,subject,goal,assigned_at)
+         SELECT b.workspace_id,'thread','progress','human','board owner',b.id,$3,$4,$5,now()
+         FROM bots b WHERE b.workspace_id=$1 AND b.id=$2 AND NOT b.removed
+           AND ($3::text IS NULL OR $3=b.name OR EXISTS (
+             SELECT 1 FROM cards c WHERE c.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_name=$3
+           ))
+         RETURNING id,record_mcp_event(cards,'card.task_assigned')`,
+        [w, bot_id, bot_name, title, goal],
+      );
+      if (!created) return;
+      // Track delivery separately from the bot's first update on the card.
+      await db.query(
+        `INSERT INTO owner_messages(workspace_id,card_id,bot_id,kind,body)
+         VALUES($1,$2,$3,'task',$4)`,
+        [w, created.id, bot_id, title],
+      );
+      return created.id;
+    });
+    if (card) void pushCard(pool, w, card, "task_assigned");
+    finish(req, res, !!card, { workstream_id: card });
+  });
   app.post("/api/cards/:id/context-request", async (req, res) => {
     if (!z.uuid().safeParse(req.params.id).success) {
       res.sendStatus(400);

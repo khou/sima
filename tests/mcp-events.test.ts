@@ -58,7 +58,9 @@ test("the authenticated catalog describes the filters and payloads and rejects i
   expect((await send("invalid", "events/list")).status).toBe(401);
   const { result } = await rpc("events/list");
   expect(result).toMatchObject({ resultType: "complete" });
-  expect(result.events.map((e: {name: string}) => e.name).sort()).toEqual([answered, context, stale, status].sort());
+  expect(result.events.map((e: {name: string}) => e.name).sort()).toEqual(
+    [answered, context, stale, status, "card.message_added", "card.task_assigned"].sort(),
+  );
   for (const event of result.events) expect(event).toMatchObject({
     inputSchema: { properties: { owner: { type: "string" }, workstream_id: { type: "string" } }, additionalProperties: false },
     payloadSchema: { required: expect.arrayContaining(["card_id", "owner", "title", "status", "at"]) },

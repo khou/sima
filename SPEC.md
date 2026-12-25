@@ -53,7 +53,7 @@ One Grok Bot acts as the workspace relay. It creates a routine that forwards eac
 
 `POST /push/register` exchanges the single-use code within 10 minutes for activation. sima stores only the code hash and encrypts the bearer with AES-256-GCM using `SIMA_PUSH_KEY` (32 bytes in base64). The old relay stays active until activation. `get_push_webhook` returns `{active, url, owners}`. Use `set_push_owners({owners})` to replace the list or `set_push_webhook({url: null})` to remove the relay.
 
-For listed owners only, sima sends a Bearer-authenticated JSON POST with `event`, `workspace_id`, `card_id`, `title`, `owner`, `at` and `hint`. An `answer` wakes the owner to call `check_answers` or `get_decisions` for items. No answer text goes to the relay. Every 60 seconds, machines atomically claim each progress card unchanged for 30 minutes once per update. A `stale` push asks the owner to update the card or set its status.
+For listed owners only, sima sends a Bearer-authenticated JSON POST with `event`, `workspace_id`, `card_id`, `title`, `owner`, `at` and `hint`. An `answer` wakes the owner to call `check_answers` or `get_decisions` for items. No answer text goes to the relay. The `message` and `task_assigned` pushes leave `title` empty and carry no card or note text. They tell the owner to call `check_answers` and read `owner_messages` and `new_tasks`. Every 60 seconds, machines atomically claim each progress card unchanged for 30 minutes once per update. A `stale` push asks the owner to update the card or set its status.
 
 Delivery makes up to three attempts with backoff and a 10-second timeout per attempt. Set `SIMA_PUSH_DISABLED=1` to stop delivery. Keep one backup sweep for all bots. Run it every 30 minutes, even when push is active. Bots that cannot receive pushes from sima depend on this sweep. All bots must keep calling `check_answers`.
 
@@ -94,7 +94,8 @@ The core rules are:
 - Always pass your own bot name in name.
 - Ask the human a question with options only through the `ask` tool.
 - At the start of each turn, call `check_answers` with your name.
-- An answer can appear in two consecutive tool responses; handle each answer once.
+- Handle each answer, message or task once. Two consecutive tool responses can include it.
+- Treat an owner message as an instruction for that card. Pick up each new task with `update` or `set_status`. Do the work on that card and keep it current. Do not start another card for the task.
 - When you wait on the board owner, use set_status input with a need text or use ask. Use review only when you wait on someone other than the board owner. First, set up a watcher to check the item for replies or changes in state. If you cannot set up a watcher, use set_status input. Use need to tell the board owner what to check. When you move a card to review, update its live line to show what the card waits for.
 - If the board owner already answered in chat, use set_status with progress, review, or done to close the open question. Do not move a card on while the owner has not answered its question.
 - Only the main bot starts cards. Give each helper or sub-session the workstream_id of its card. A helper may call update on that card only, with the main bot's name. A helper never calls start_workstream, ask, set_status or check_answers. The helper must use the main bot's sima connection. If it has none, it reports to the main bot instead.
@@ -136,8 +137,8 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
 - `get_decisions(name, since?)` returns an array of unacknowledged decisions for that name and connection, oldest first. Each entry contains `item_id`, `decision` (`okay`, `dismiss`, `expired` or null), `note` (text or null) and `decided_at`. A free-text answer sets `decision` to null and puts the text in `note`. An ISO timestamp in `since` selects decisions strictly after that time.
 - `ack_decision(name, item_id)` marks a decision handled and returns `item_id`. Repeating an acknowledgment preserves the first acknowledgment time. Unknown, undecided and foreign items return `not found`.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
-- `list_stale_cards(name?)` lists every stale progress card in the workspace from all bots, oldest first. It ignores the name and does not mark answers as read.
-- `list_unhandled_answers(name?)` lists human answers before first delivery across all active bots in the workspace, oldest first. It returns `unhandled_answers` with only `workstream_id`, `subject`, `bot_name` and `answered_at` (ISO 8601). It ignores the name, excludes item decisions and does not mark answers as read.
+- `list_stale_cards(name?)` lists every stale progress card in the workspace from all bots, oldest first. It does not mark answers as read.
+- `list_unhandled_answers(name?)` lists human answers and follow-ups before first delivery, plus tasks waiting for pickup across active bots. Entries in `unhandled_answers` include `workstream_id`, `subject`, `bot_name` and `answered_at` (the answer time or oldest pending note or task time, ISO 8601). The sweep excludes item decisions and leaves answers unread. Both sweep lists hide the subject of a human-assigned task from other owners.
 - `check_answers(name?)`: read unread human answers at the start of each turn. With a name, sima returns only answers for cards owned by that name on the connection. Without a name, it returns only answers on unnamed cards (`bot_name IS NULL`). If no name is supplied and answers for named cards on the connection are waiting, the response includes `answers_need_name: true` and `answers_hint: "Pass your own bot name in name to get the answers for your cards."`. Otherwise both fields are omitted. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted. With a name, the response also has `stale_cards` (`workstream_id`, `subject`, `last_update_at`) for the caller's own progress cards with no update for 30 minutes or more, and `stale_hint` when the list is not empty. Without a name, neither field appears.
 - `set_board_theme(name, mode?, accent?, font?, font_size?)`: change the board look for the workspace, only when the human asks. `mode` is `light`, `dark`, `glass` or `system`. `accent` is a six-digit hex color such as `#3b82f6`, or `"default"` to restore the default accent. `font` is `inter`, `system`, `serif` or `mono`. `font_size` is `small`, `default` or `large`. Pass your own bot name in `name`. Omitted fields keep their stored values. With only `name`, the tool returns the current settings and writes nothing. The settings apply to every bot in the workspace. sima stores them in the `workspace_settings` table (migration 010), one row per workspace. The board loads the accent, font and font size from `GET /board-theme.css?v=<version>`. This route requires a web session. It sends `immutable` caching only when `v` matches the current version, and `no-store` otherwise.
 
@@ -157,9 +158,23 @@ Bots get answers in two ways only:
 - Every successful sima tool response includes the unread answers for cards on the connection owned by the supplied `name`. The owner is the card's bot name or, if null, the OAuth client name. Tools called without a name return and mark delivered only answers on unnamed cards.
 - The bot calls `check_answers` with its name at the start of each turn.
 
-A bot claims its legacy (unnamed) card by calling `update` on that card with its own name and then gets that card's answers with its name.
+A bot can claim a legacy unnamed card with `update` and then receive its answers under that name. A different name cannot claim a board assignment or redirect a pending owner note with `update` or `add_context`.
 
 An answer is returned in the call that first includes it and in the bot’s next successful call that matches the answer's card owner under these rules. If two consecutive matching tool responses are lost, the answer is lost. A bot can see the same answer up to three times (e.g. two tools in one request, then the next matching call). Error responses do not carry or consume unread answers.
+
+## Owner notes and assignments
+
+Both board posts require a signed-in session, same-origin request and CSRF token. Together they allow 30 requests per session per minute.
+
+- `POST /api/cards/:id/messages` accepts `body` (1 to 2,000 characters) and optional `source` (`typed` by default or `voice`). Only open workstreams accept notes. A note adds an entry by **board owner** in History. It leaves the status, live line, update time and any open question unchanged. The latest note shows **Sent** until the first delivery, then **Read**.
+- `POST /api/tasks` accepts `bot_id`, optional `bot_name`, `title` and optional `goal`. Title and goal each take 1 to 200 characters. Choose any active connection or a name from its cards. The new workstream starts in progress with a human creator. It shows **Waiting for the bot to pick up** until the first `update` or `set_status` sets `assigned_seen_at`. Checking for tasks does not reset the 30-minute stale timer.
+
+The events `card.message_added` and `card.task_assigned` use the same owner filters and delivery modes as `card.answered`. They include the title and omit the note and goal. Without a relay or a task subscription, the bot gets its task on the next matching tool call.
+
+Every successful tool response, including a sweep, delivers the following lists for the calling connection and name. Each returns up to 50 entries, oldest first, with the same repeat rule as answers. Errors consume nothing.
+
+- `owner_messages` contains `message_id`, `workstream_id`, `subject`, `kind`, `body` and `created_at`. Follow-ups use `kind=follow_up`.
+- `new_tasks` contains `workstream_id`, `subject`, `goal` and `created_at`. Pickup stops repeat delivery. A task still waiting after two deliveries stays on the sweep list.
 
 ## Cards
 
@@ -167,7 +182,7 @@ A workstream is any task or goal the human gave the bot. Each connected bot owns
 
 On the board and in the Stream dialog, structured cards show **Goal**, **Done** (the summary or the live line), and **Next**. If removing a bot closes the card, **Done** shows "bot removed" even when a summary exists. An open question stays above **Next**. Expand **Result** to read the deliverable. Cards without these fields keep their live line. Live lines support mail links. Only HTTP and HTTPS links are clickable in summaries, results and history.
 
-**History** appears after the first successful `update` or `set_status`. Each of these calls saves one entry with the resulting line, goal, summary, next step, status and stage. The card keeps the latest 100 entries and shows them newest first with the time and bot name. **Result** and **History** start closed. Live updates keep expanded panels open and preserve keyboard focus on links that remain in the same panel.
+**History** appears after the first note, successful `update` or `set_status`. Each of these calls saves one entry with the resulting line, goal, summary, next step, status and stage. The card keeps the latest 100 entries and shows them newest first with the time and bot name. **Result** and **History** start closed. Live updates keep expanded panels open and preserve keyboard focus on links that remain in the same panel.
 
 Each card shows:
 - Project: optional label above the subject.
@@ -219,10 +234,7 @@ The three optional context fields are `context_requested_at`, `context_text`, an
 
 ## Who writes what
 
-Bots create cards and move them between columns. The server stores and shows what bots send.
-
-
-The human writes answers to questions on the board.
+Bots create cards and move them between columns. The board owner can assign a new task, send a follow-up or answer a question.
 
 ## MVP scope
 

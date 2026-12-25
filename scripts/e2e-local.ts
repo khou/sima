@@ -111,7 +111,7 @@ async function main() {
     check(response.ok, "Board request failed");
     return await response.json() as {
       csrf_token: string;
-      cards: { id: string; status: string; subject: string; live_line: string; question_id: string | null; question: string; options: string[]; context: string; context_requested_at: string | null; context_text: string | null; context_added_at: string | null }[];
+      cards: { id: string; bot_id: string; status: string; subject: string; live_line: string; question_id: string | null; question: string; options: string[]; context: string; context_requested_at: string | null; context_text: string | null; context_added_at: string | null }[];
       bots: { name: string }[];
     };
   }
@@ -214,7 +214,14 @@ async function main() {
     console.log("Server instructions:\n" + instructions);
     console.log("Tools: " + names.join(", "));
   });
-  type ToolData = { result: { id: string } | { id: string }[] | null; unread_answers: { id: string; answer: string }[]; context_requests: { workstream_id: string; subject: string }[]; hint?: string };
+  type ToolData = {
+    result: { id: string } | { id: string }[] | null;
+    unread_answers: { id: string; answer: string }[];
+    context_requests: { workstream_id: string; subject: string }[];
+    owner_messages: { message_id: string; workstream_id: string; kind: string; body: string }[];
+    new_tasks: { workstream_id: string; subject: string; goal: string | null }[];
+    hint?: string;
+  };
   async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolData> {
     const response = await bot.callTool({ name, arguments: args });
     check(!response.isError && Array.isArray(response.content), "Tool failed");
@@ -303,6 +310,49 @@ async function main() {
     check(result.includes('href="https://example.org/guide"') && result.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "Missing rendered result");
     check(history?.split("</details>")[0].includes("Writer") && /Finished draft.*Outlined &lt;draft&gt;/s.test(history), "Incorrect history");
     check(!/<(setup|intro|steps|draft|script)>|href="(javascript|data):/i.test(card), "Unsafe card HTML");
+  });
+  const { csrf_token, cards } = await board();
+  async function post(path: string, body: Record<string, string>) {
+    const response = await browser(path, {
+      method: "POST",
+      headers: { origin: base, "x-csrf-token": csrf_token, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    check(response.ok, "Board post failed: " + response.status);
+    const data = await response.json();
+    check(data.ok, "Board rejected post");
+    return data;
+  }
+  await step("Owner note shows Sent, reaches the named bot twice and shows Read", async () => {
+    const body = "Explain <script>setup</script>";
+    await post("/api/cards/" + followup + "/messages", { body });
+    const sent = await cardHtml(followup);
+    check(sent.includes("Explain &lt;script&gt;setup&lt;/script&gt;") && !sent.includes("<script>"), "Unsafe or missing note");
+    check(/>Sent</.test(sent), "Missing Sent");
+    const { owner_messages } = await call("check_answers", { name: "Writer" });
+    const [note] = owner_messages;
+    check(owner_messages.length === 1 && note.message_id && note.workstream_id === followup && note.kind === "follow_up" && note.body === body, "Wrong owner message");
+    const read = await cardHtml(followup);
+    check(/>Read</.test(read) && !/>Sent</.test(read), "Missing Read");
+    check((await call("check_answers", { name: "Writer" })).owner_messages[0]?.message_id === note.message_id, "Missing repeat");
+    check(!(await call("check_answers", { name: "Writer" })).owner_messages.length, "Duplicate owner message");
+  });
+  await step("Owner assigns a task and the bot picks up the same card", async () => {
+    const bot_id = cards.find(c => c.id === followup)?.bot_id;
+    check(bot_id, "Missing bot connection");
+    const title = "Write <script>guide</script>", goal = "Cover <img src=x>";
+    const { workstream_id } = await post("/api/tasks", { bot_id, bot_name: "Writer", title, goal });
+    check(workstream_id, "Missing task ID");
+    const waiting = "Waiting for Writer to pick up";
+    const card = await cardHtml(workstream_id);
+    check(card.includes(waiting), "Missing waiting status");
+    check(card.includes("Write &lt;script&gt;guide&lt;/script&gt;") && card.includes("Cover &lt;img src=x&gt;") && !card.includes(title) && !card.includes(goal), "Unsafe or missing task text");
+    const { new_tasks } = await call("check_answers", { name: "Writer" });
+    check(new_tasks.length === 1 && new_tasks[0].workstream_id === workstream_id && new_tasks[0].subject === title && new_tasks[0].goal === goal, "Wrong new task");
+    check((await cardHtml(workstream_id)).includes(waiting), "Reading the task cleared waiting");
+    await call("update", { workstream_id, name: "Writer", line: "Writing the guide" });
+    const pickedUp = await cardHtml(workstream_id);
+    check(pickedUp.includes("Writing the guide") && !pickedUp.includes(waiting), "Task was not picked up");
   });
   await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
   await step("Final board columns", async () => {

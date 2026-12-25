@@ -650,5 +650,8 @@ test("board uses inline branding, intentional empty columns and favicon links", 
   expect(populated).toContain('<details class="board-details"><summary>Connected apps (1)</summary>');
   expect(populated.match(/<details class="board-details">[\s\S]*?<\/details>/)?.[0]).toContain("<button>Remove</button>");
   expect(populated).not.toContain("Creator: Codex");
-  expect(populated.match(new RegExp('class="avatar ' + avatarClass("Codex") + '"', "g"))).toHaveLength(2);
+  const [board, picker] = populated.split('<dialog class="task-dialog');
+  const avatar = new RegExp('class="avatar ' + avatarClass("Codex") + '"', "g");
+  expect(board.match(avatar)).toHaveLength(2);
+  expect(picker.match(avatar)).toHaveLength(1);
 });

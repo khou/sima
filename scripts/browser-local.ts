@@ -350,7 +350,7 @@ async function main() {
         received = undefined;
         violations.length = 0;
         const registration = await hopPage.request.post(base + "/register", { data: {
-          client_name: "Redirect hop test", redirect_uris: [callback], token_endpoint_auth_method: "none",
+          client_name: double ? "Maple" : "Harbor", redirect_uris: [callback], token_endpoint_auth_method: "none",
         } });
         check(registration.status() === 201, "DCR failed");
         const { client_id } = await registration.json();
@@ -527,7 +527,11 @@ async function main() {
     await client.connect(transport);
   });
   const bot = client!;
-  type ToolData = { result: { id: string } | { id: string }[] | null; unread_answers: { id: string; answer: string }[] };
+  type ToolData = {
+    result: { id: string } | { id: string }[] | null;
+    unread_answers: { id: string; answer: string }[];
+    new_tasks: { workstream_id: string; subject: string }[];
+  };
   async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolData> {
     const response = await bot.callTool({ name, arguments: args });
     check(!response.isError && Array.isArray(response.content), "Tool failed");
@@ -611,8 +615,93 @@ async function main() {
       });
     }
   }
-  for (const workstream_id of [ride, legacy]) await call("set_status", { workstream_id, status: "done" });
   await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const phone = width === 390;
+    const screenshot = async (name: string) => {
+      if (process.env.SCREENSHOT_DIR)
+        await page.screenshot({ path: process.env.SCREENSHOT_DIR + (phone ? "/phone-" : "/desktop-") + name + ".png" });
+    };
+    const card = page.locator("article", { hasText: "Pack for the ride" });
+    const form = card.locator('form[action="/api/cards/' + legacy + '/messages"]');
+    const note = form.getByRole("textbox", { name: "Send a note to Piper" });
+    await step("Send a note, preserve its draft during a live update and see the bot read it at " + width, async () => {
+      await page.setViewportSize({ width, height });
+      await page.goto(base);
+      await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const body = phone ? "Pack two water bottles." : "Keep the pack under 5 kg.";
+      const line = phone ? "Checked the water stops." : "Added a first aid kit.";
+      await note.fill(body);
+      await note.blur();
+      await call("update", { workstream_id: legacy, line });
+      await page.waitForFunction(() => pending && !running);
+      check(await note.inputValue() === body && !(await card.innerText()).includes(line), "Note draft did not pause refresh");
+      await form.getByRole("button", { name: "Send", exact: true }).click();
+      await card.getByText("Sent", { exact: true }).waitFor();
+      check((await card.innerText()).includes(body) && (await card.innerText()).includes(line) && !await note.inputValue(),
+        "Failed to render the note as text or resume refresh");
+      await screenshot("note");
+      await call("check_answers", { name: "Piper" });
+      await card.getByText("Sent", { exact: true }).waitFor({ state: "hidden" });
+      check(await card.getByText("Read", { exact: true }).first().isVisible(), "Missing read receipt");
+      check(!boardErrors && !cspViolations, "Console, page or CSP errors on note");
+    });
+    await step("Create a task and preserve its selected bot, title and goal during a live update at " + width, async () => {
+      await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const create = page.getByRole("button", { name: "New task", exact: true });
+      const dialog = page.locator("dialog.task-dialog");
+      const checkControl = async (control: typeof create) => check(await control.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 &&
+          (!el.matches("input,textarea") || parseFloat(getComputedStyle(el).fontSize) >= 16);
+      }), "Small target or text box in the note or task form");
+      for (const control of [note, form.getByRole("button"), card.locator(".status-request"), card.locator(".context-button"), create])
+        await checkControl(control);
+      if (phone) await create.click();
+      else await create.press("Enter");
+      const choice = dialog.locator('label:has(input[data-name="Scout"])');
+      await choice.click();
+      check(await choice.locator(".avatar, .avatar-img").isVisible(), "Missing bot avatar");
+      await dialog.getByText("Scout reads new tasks on its next check.").waitFor();
+      const title = phone ? "Find a cafe near the trail" : "Find a shorter route";
+      const goal = phone ? "Plan a lunch stop by the river." : "Keep the climb < 200 m.";
+      const titleBox = dialog.locator('[name="title"]'), goalBox = dialog.locator('[name="goal"]');
+      await titleBox.fill(title);
+      await goalBox.fill(goal);
+      const line = phone ? "Bottles are ready." : "Marked the essentials.";
+      await call("update", { workstream_id: legacy, line });
+      await page.waitForFunction(() => pending && !running);
+      check(await choice.getByRole("radio").isChecked() && await titleBox.inputValue() === title && await goalBox.inputValue() === goal,
+        "Live update lost the task draft");
+      check(await dialog.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth && box.left >= 0 && box.right <= innerWidth &&
+          box.top >= 0 && box.bottom <= innerHeight && (innerWidth > 640 || innerHeight - box.bottom < 1);
+      }), "Task dialog overflows or phone sheet is not at the bottom");
+      const submit = dialog.getByRole("button", { name: "Create task" });
+      for (const control of [choice, titleBox, goalBox, submit]) await checkControl(control);
+      await screenshot("composer");
+      if (phone) await submit.click();
+      else await goalBox.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      if (!phone) check(await create.evaluate(el => document.activeElement === el && el.matches(":focus-visible")),
+        "Closing the composer did not restore keyboard focus");
+      const task = page.locator(".column-progress article", { has: page.getByRole("heading", { name: title, exact: true }) });
+      await task.getByText("Waiting for Scout to pick up").waitFor();
+      check((await task.innerText()).includes(goal) && (await card.innerText()).includes(line), "Missing goal or deferred update");
+      await page.waitForFunction(text => {
+        const box = Array.from(document.querySelectorAll("article h3")).find(h => h.textContent === text)?.getBoundingClientRect();
+        return box && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      }, title);
+      await screenshot("task");
+      const { new_tasks } = await call("check_answers", { name: "Scout" });
+      check(new_tasks.length === 1 && new_tasks[0].subject === title, "Expected one task for Scout");
+      await call("set_status", { workstream_id: new_tasks[0].workstream_id, status: "done" });
+      await task.waitFor({ state: "detached" });
+      check(!boardErrors && !cspViolations, "Console, page or CSP errors on task");
+    });
+  }
+  for (const workstream_id of [ride, legacy]) await call("set_status", { workstream_id, status: "done" });
   await page.setViewportSize({ width: 1280, height: 720 });
   await step("Bot sets board theme and local mode overrides only the mode", async () => {
     await page.goto(base);
@@ -1063,8 +1152,14 @@ async function main() {
       const dialog = preview.getByRole("dialog", { name: "Stream question" });
       const close = dialog.getByRole("button", { name: "Close card" });
       await dialog.locator(".status-request").waitFor();
-      await close.focus();
+      const note = dialog.locator('input[name="body"]');
+      await note.fill("Remember the checklist");
       await call("ask", { workstream_id, question: "Proceed?", options: ["Yes"], context: "First draft" });
+      await preview.waitForFunction(() => pending && !running);
+      check(await note.inputValue() === "Remember the checklist" && await note.evaluate(el => el === document.activeElement),
+        "Stream lost the note draft or focus");
+      await note.fill("");
+      await close.focus();
       await dialog.getByText("Proceed?", { exact: true }).waitFor({ timeout: 5000 });
       check((await dialog.locator('form[method="dialog"]').textContent())?.includes("Needs your input") &&
         !await dialog.locator(".status-request").count() && await close.evaluate(el => el === document.activeElement),
@@ -1080,10 +1175,10 @@ async function main() {
         "Stream lost the draft or focus, or did not refresh the bot, project and context");
       await call("ask", { workstream_id, question: "Ready now?", options: ["Send"], context: "Updated draft" });
       await dialog.getByText("Ready now?", { exact: true }).waitFor({ timeout: 5000 });
-      check(await dialog.getByRole("button", { name: "Send" }).isVisible() && await dialog.getByText("Updated draft").isVisible() &&
+      const send = dialog.locator('form[action$="/answer"]').getByRole("button", { name: "Send" });
+      check(await send.isVisible() && await dialog.getByText("Updated draft").isVisible() &&
         await answer.inputValue() === "One more check" && await answer.evaluate(el => el === document.activeElement),
         "Stream lost the draft or did not refresh the question");
-      const send = dialog.getByRole("button", { name: "Send" });
       await send.focus();
       await call("ask", { workstream_id, question: "Ready now?", options: ["Wait", "Send"], context: "Updated draft" });
       await dialog.getByRole("button", { name: "Wait" }).waitFor({ timeout: 5000 });
@@ -1473,8 +1568,10 @@ async function main() {
     check(cspViolations === 0, "Glass landing CSP violations");
     // Submitting the stale answer form adds one POST with a 303 response.
     check(posts.filter(p => p.path === "/api/cards/" + workstream + "/status-request" && p.status === 200).length === 1, "Expected one status request");
-    check(posts.length === 10 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Expected one status request, one 200 consent, six 303 and two 403 form responses");
-    console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id") + " " + p.status).join(", "));
+    for (const path of ["/api/cards/" + legacy + "/messages", "/api/tasks"])
+      check(posts.filter(p => p.path === path && p.status === 200).length === 2, "Expected one successful POST per screen size");
+    check(posts.length === 14 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Unexpected form response counts");
+    console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id").replace(legacy, ":id") + " " + p.status).join(", "));
   });
 
 }

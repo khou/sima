@@ -158,10 +158,10 @@ describe("workspace relay", () => {
   });
   async function active(n: number) {
     const human = await f.human(n);
-    const { client } = await f.bot(human);
+    const { client, id } = await f.bot(human);
     const pending = await call(client, "set_push_webhook", { url, owners: ["A", "B"] });
     expect((await register(pending.result.code)).status).toBe(204);
-    return { human, client };
+    return { human, client, id };
   }
 
   test("only a fresh code activates the relay and removal revokes it", async () => {
@@ -208,6 +208,28 @@ describe("workspace relay", () => {
       expect(init.body).not.toContain("private");
     }
     expect((await call(client, "check_answers", { name: "Dots" })).unread_answers[0].answer).toBe("private");
+  });
+
+  test("tasks and notes wake only listed owners without sending card or note text", async () => {
+    const { human, client, id } = await active(63);
+    for (const name of ["Other", "A"]) {
+      await call(client, "start_workstream", { name, subject: "Existing" });
+      const response = await f.api(human, "/tasks", { bot_id: id, bot_name: name, title: "Private task", goal: "Private goal" });
+      expect(response.status).toBe(200);
+      const { workstream_id } = await response.json();
+      expect((await f.api(human, "/cards/" + workstream_id + "/messages", { body: "Private note" })).status).toBe(200);
+      if (name === "A") {
+        await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        const pushes = post.mock.calls.map(([init]) => JSON.parse(String(init.body)));
+        for (const event of ["task_assigned", "message"]) expect(pushes).toContainEqual({
+          event, workspace_id: expect.any(String), card_id: workstream_id, title: "", owner: name,
+          at: expect.any(String), hint: "Call check_answers with your name and read owner_messages and new_tasks.",
+        });
+      }
+    }
+    const html = await (await f.req("/", { headers: { cookie: human.cookie } })).text();
+    expect(html).toContain("Other reads new tasks on its next check.");
+    expect(html).not.toContain("A reads new tasks on its next check.");
   });
 
   test("concurrent status requests wake the owner once in five minutes without refreshing the card", async () => {

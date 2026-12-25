@@ -11,6 +11,8 @@ export class EventError extends Error {
 const names = {
   "card.answered": "The board owner answered a question or decided an item.",
   "card.context_requested": "The board owner asked for more context.",
+  "card.message_added": "The board owner sent a follow-up note. Call check_answers to read it.",
+  "card.task_assigned": "The board owner assigned a new task. Call check_answers for details.",
   "card.status_requested": "The board owner requested a status update.",
   "card.stale": "A card in progress had no update for 30 minutes.",
 };

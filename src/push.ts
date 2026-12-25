@@ -101,13 +101,18 @@ function retryable(status: number) {
   return status === 408 || status === 429 || status >= 500;
 }
 
-async function deliver(event: "answer" | "stale" | "status_request", row: Push, bearer: string | undefined) {
-  const { workspace_id, card_id, title, owner, url } = row;
+type CardEvent = "answer" | "message" | "task_assigned";
+
+async function deliver(event: CardEvent | "stale" | "status_request", row: Push, bearer: string | undefined) {
+  const { workspace_id, card_id, owner, url } = row;
+  const ownerInput = event === "message" || event === "task_assigned";
+  const title = ownerInput ? "" : row.title;
   let status: number | null = null;
   let uncertain = false;
   const fields = { workspace_id, card_id, push_event: event };
   const hint = event === "status_request" ? "The board owner asked for a status update. Call update on this card with the current status and stage progress."
     : event === "stale" ? "Update the card or set its status."
+    : ownerInput ? "Call check_answers with your name and read owner_messages and new_tasks."
     : row.kind === "item" ? "Call get_decisions with your name and act on the decision."
     : "Call check_answers with your name and act on the answer.";
   const body = JSON.stringify({ event, workspace_id, card_id, title, owner, at: new Date(), hint });
@@ -202,17 +207,22 @@ export async function requestStatus(pool: pg.Pool, workspace: string, card: stri
   return { ok: delivered, result: "sent" };
 }
 
-export async function pushAnswer(db: DB, workspace: string, question: string) {
+export function pushAnswer(db: DB, workspace: string, question: string) {
+  return pushCard(db, workspace, question, "answer");
+}
+
+export async function pushCard(db: DB, workspace: string, id: string, event: CardEvent) {
   const key = deliveryKey();
   if (!key) return;
   try {
+    const card = event === "answer" ? "(SELECT card_id FROM questions WHERE workspace_id=$1 AND id=$2)" : "$2";
     const { rows } = await db.query<Push>(
-      `SELECT ${columns} FROM questions q JOIN cards c ON c.id=q.card_id, bots b, push_webhooks p
-       WHERE q.workspace_id=$1 AND q.id=$2 AND ${eligible}`, [workspace, question],
+      `SELECT ${columns} FROM cards c,bots b,push_webhooks p
+       WHERE c.workspace_id=$1 AND c.id=${card} AND ${eligible}`, [workspace, id],
     );
-    if (rows[0]) await deliver("answer", rows[0], pushBearer(key, rows[0]));
+    if (rows[0]) await deliver(event, rows[0], pushBearer(key, rows[0]));
   } catch {
-    logInfo("push_failed", { status: null, workspace_id: workspace, push_event: "answer" });
+    logInfo("push_failed", { status: null, workspace_id: workspace, push_event: event });
   }
 }
 

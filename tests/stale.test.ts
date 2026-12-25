@@ -141,7 +141,7 @@ test("list_stale_cards shows all workspace owners with or without a caller name"
   const { client } = await f.bot(h, "Shared connection");
   const other = await f.bot(h, "Chief");
   const foreign = await f.bot(await f.human(925), "Chief");
-  expect(await callSweepTool(other.client, "list_stale_cards")).toEqual({ stale_cards: [] });
+  expect(await callSweepTool(other.client, "list_stale_cards")).toEqual({ owner_messages: [], new_tasks: [], stale_cards: [] });
 
   const sales = await age(await start(client, "Sales work", "Sales"), "45 minutes");
   const legacy = await age(await start(client, "Legacy work"), "30 minutes");
@@ -152,6 +152,7 @@ test("list_stale_cards shows all workspace owners with or without a caller name"
   await age(review, "60 minutes");
 
   const expected = {
+    owner_messages: [], new_tasks: [],
     stale_cards: [
       { ...sales, bot_name: "Sales", status: "progress" },
       { ...own, bot_name: "Ops", status: "progress" },
@@ -160,7 +161,7 @@ test("list_stale_cards shows all workspace owners with or without a caller name"
   };
   expect(await callSweepTool(other.client, "list_stale_cards", "Chief")).toEqual(expected);
   expect(await callSweepTool(other.client, "list_stale_cards")).toEqual(expected);
-  expect(await callSweepTool(foreign.client, "list_stale_cards")).toEqual({ stale_cards: [] });
+  expect(await callSweepTool(foreign.client, "list_stale_cards")).toEqual({ owner_messages: [], new_tasks: [], stale_cards: [] });
 });
 
 test("list_stale_cards leaves unread answers untouched for check_answers", async () => {
@@ -170,7 +171,7 @@ test("list_stale_cards leaves unread answers untouched for check_answers", async
   const q = (await call(client, "ask", question(id))).result.id;
   expect((await f.api(h, "/questions/" + q + "/answer", { answer: "yes" })).status).toBe(200);
 
-  expect(await callSweepTool(client, "list_stale_cards", "Chief")).toEqual({ stale_cards: [] });
+  expect(await callSweepTool(client, "list_stale_cards", "Chief")).toEqual({ owner_messages: [], new_tasks: [], stale_cards: [] });
   expect((await f.pool.query("SELECT sent_call,delivered_at FROM questions WHERE id=$1", [q])).rows)
     .toEqual([{ sent_call: null, delivered_at: null }]);
   expect((await call(client, "check_answers", { name: "Chief" })).unread_answers)
@@ -185,5 +186,5 @@ test("list_stale_cards skips cards of removed bots", async () => {
   expect((await callSweepTool(reader.client, "list_stale_cards")).stale_cards).toHaveLength(1);
   await f.pool.query("UPDATE bots SET removed=true WHERE id=(SELECT bot_id FROM cards WHERE id=$1)", [card.workstream_id]);
   expect(await f.pool.query("SELECT status FROM cards WHERE id=$1", [card.workstream_id]).then(r => r.rows[0].status)).toBe("progress");
-  expect(await callSweepTool(reader.client, "list_stale_cards")).toEqual({ stale_cards: [] });
+  expect(await callSweepTool(reader.client, "list_stale_cards")).toEqual({ owner_messages: [], new_tasks: [], stale_cards: [] });
 });

@@ -25,6 +25,23 @@ export async function tx<T>(
     db.release();
   }
 }
+export async function recordHistory(db: DB, workspace: string, card: string, note?: string) {
+  await db.query(
+    `INSERT INTO card_history(workspace_id,card_id,author,line,goal,summary,next_step,status,stage,created_at)
+     SELECT c.workspace_id,c.id,CASE WHEN $3::text IS NULL THEN COALESCE(c.bot_name,b.name) ELSE 'board owner' END,
+       COALESCE($3,c.live_line),c.goal,c.summary,c.next_step,c.status,c.stages[c.stage_index+1],statement_timestamp()
+     FROM cards c JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
+     WHERE c.workspace_id=$1 AND c.id=$2`,
+    [workspace, card, note],
+  );
+  await db.query(
+    `DELETE FROM card_history WHERE workspace_id=$1 AND card_id=$2 AND id IN (
+       SELECT id FROM card_history WHERE workspace_id=$1 AND card_id=$2
+       ORDER BY created_at DESC,id DESC OFFSET 100
+     )`,
+    [workspace, card],
+  );
+}
 export async function migrate(pool: pg.Pool) {
   await tx(pool, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(716228)");

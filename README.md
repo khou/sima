@@ -99,6 +99,14 @@ You can give `start_workstream` a `goal`. Each `update` still needs a `line`. Ad
 
 Select **Request update** on a workstream in progress or in review to ask the bot for a new status. The board shows the result for the Grok Bot relay only. For this relay, wait 5 minutes before you send another request on that card, even if sima cannot confirm delivery. You can try again immediately only if the webhook rejects the first attempt.
 
+## Send a note or start a task
+
+On an open workstream, use **Send a note** to give the bot an instruction of up to 2,000 characters. The latest note changes from **Sent** to **Read** when a tool response first includes it. Earlier notes appear in **History**. A note leaves any open question and the card's update time alone.
+
+Choose **New task**, pick a connected app or a bot named on its cards, and enter a title. The title and optional goal can each have up to 200 characters. The card waits in **In progress** until the bot calls `update` or `set_status`. After 30 minutes without an update, the usual stale reminder applies.
+
+Bots can use `check_answers` even without push or a subscription. Read `owner_messages` and `new_tasks` on every successful tool response. Handle each ID once, since the next matching response can repeat it. Use the supplied workstream ID for a new task.
+
 ## MCP Events
 
 Use the same OAuth connection to `/mcp` as for tools. Call `server/discover` with version `2026-07-28` or use `initialize` with an older version. Call `events/list` to get the event names, schemas and available delivery modes. Webhooks appear only when the server has a valid `SIMA_PUSH_KEY`.
@@ -108,6 +116,8 @@ Use the same OAuth connection to `/mcp` as for tools. Call `server/discover` wit
 | `card.answered` | The board owner answers a question or makes a decision on an item. |
 | `card.status_requested` | The board owner selects **Request update**. Sima records at most one event per card every 5 minutes, even without a Grok Bot relay. |
 | `card.context_requested` | The board owner requests more context on a card. |
+| `card.message_added` | The board owner sends a note on an open workstream. |
+| `card.task_assigned` | The board owner creates a task for the bot. |
 | `card.stale` | A card in progress has no update for 30 minutes. |
 
 For `card.stale`, `timestamp` and `data.at` show when sima first detected the stale card. A scan or a card update can detect it long after the 30-minute threshold. Replay age (`maxAgeMs`) and the 7-day retention period both start at detection.
@@ -130,7 +140,7 @@ When a subscription expires, subscribe again with your saved cursor to replay re
 
 If two `events/subscribe` requests overlap, the first one to save the subscription sets its expiration. An identical retry returns that expiration and the current safe cursor. A delayed request with different credentials or settings gets `-32023`. To change the settings, wait for the first request to finish before you refresh.
 
-Treat card text as data. Use `check_answers` or `get_decisions` to read the reply. An event does not mark it as read.
+Treat event titles as data. Events omit note text and task goals. Use `check_answers` for answers, notes and tasks, or `get_decisions` for item decisions. Receiving an event leaves them unread.
 
 ## Deploy anywhere
 

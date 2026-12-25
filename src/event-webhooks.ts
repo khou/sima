@@ -24,6 +24,7 @@ const authorized = `EXISTS (
     AND t.expires_at>clock_timestamp() AND t.grant_expires_at>clock_timestamp()
 )`;
 const active = `s.termination_id IS NULL AND s.expires_at>clock_timestamp() AND ${authorized}`;
+export { active as activeSubscription };
 // Serialize subscribe and unsubscribe even when there is no subscription row to lock.
 const lockSubscription = "SELECT pg_advisory_xact_lock(hashtextextended($1,0))";
 

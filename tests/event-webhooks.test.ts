@@ -64,14 +64,28 @@ async function request(token: string, method: string, params: object, sep = fals
     "io.modelcontextprotocol/protocolVersion": version,
     "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
   } : undefined;
+  const fields = { name, _meta, ...params };
   const response = await f.req("/mcp", {
     method: "POST", signal,
     headers: {
       authorization: "Bearer " + token, accept: "application/json, text/event-stream", "content-type": "application/json",
-      ...(sep ? { "MCP-Protocol-Version": version, "Mcp-Method": method, "Mcp-Name": name } : {}),
+      ...(sep ? { "MCP-Protocol-Version": version, "Mcp-Method": method, "Mcp-Name": fields.name } : {}),
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { name, _meta, ...params } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: fields }),
   });
+  if (method === "events/stream") {
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let frames = "";
+    try {
+      while (frames.split("\n\n").length < 3) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("Stream ended before replay");
+        frames += chunk.value;
+      }
+      return JSON.parse(frames.split("\n\n")[1].slice(6));
+    } finally { await reader.cancel(); }
+  }
   return response.json();
 }
 
@@ -124,6 +138,46 @@ test("draft verification, canonical refresh, signed delivery, rotation and idemp
     expect((await request(bot.tokens.access_token, "events/unsubscribe", stop)).result).toEqual({});
   await deliver();
   expect(posts).toHaveLength(2);
+});
+
+test.each([false, true])("task and note events deliver only card metadata by webhook, poll and stream (SEP %s)", async sep => {
+  const { human, bot, delivery } = await setup(sep ? 462 : 463);
+  const rpc = (method: string, params: object) => request(bot.tokens.access_token, method, params, sep);
+  const title = "Update the guide";
+  let card: string | undefined;
+  const page = async () => (await f.req("/", { headers: { cookie: human.cookie } })).text();
+  expect(await page()).toContain("Agent reads new tasks on its next check.");
+  for (const name of ["card.task_assigned", "card.message_added"]) {
+    const selection = { name, arguments: { owner } };
+    const { result } = await rpc("events/subscribe", { ...selection, delivery });
+    expect(result).toMatchObject({ id: expect.any(String), cursor: expect.any(String) });
+    posts.length = 0;
+    if (name === "card.task_assigned") {
+      expect(await page()).not.toContain("Agent reads new tasks on its next check.");
+      const response = await f.api(human, "/tasks", { bot_id: bot.id, bot_name: owner, title, goal: "Private goal" });
+      expect(response.status).toBe(200);
+      card = (await response.json()).workstream_id;
+    } else {
+      expect((await f.api(human, "/cards/" + card + "/messages", { body: "Private note" })).status).toBe(200);
+    }
+    await deliver();
+    expect(posts).toHaveLength(1);
+    const event = signed(posts[0], result.id, delivery.secret);
+    expect(posts[0].raw).not.toContain("Private");
+    expect(event.name).toBe(name);
+    expect(event.data).toEqual({
+      workspace_id: expect.any(String), card_id: card, owner, title, status: "progress", kind: "workstream", at: expect.any(String),
+    });
+    const { cursor } = result;
+    const { events } = (await rpc("events/poll", { ...selection, cursor })).result;
+    expect(events).toMatchObject([{ name, data: event.data }]);
+    expect(JSON.stringify(events)).not.toContain("Private");
+    const frame = await request(bot.tokens.access_token, "events/stream", { ...selection, cursor }, sep, AbortSignal.timeout(3000));
+    expect(frame).toMatchObject({ method: "notifications/events/event", params: events[0] });
+    expect(JSON.stringify(frame)).not.toContain("Private");
+    expect(event.eventId).toBe(sep ? events[0].eventId : posts[0].headers["webhook-id"]);
+    expect((await rpc("events/poll", { name, cursor, arguments: { owner: "Other" } })).result.events).toEqual([]);
+  }
 });
 
 test("invalid or unverified destinations cannot receive events", async () => {

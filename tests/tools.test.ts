@@ -353,7 +353,7 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
     "start_workstream",
     "update",
   ]);
-  expect(tools.find(tool => tool.name === "list_unhandled_answers")?.annotations?.readOnlyHint).toBe(true);
+  expect(tools.find(tool => tool.name === "list_unhandled_answers")?.annotations?.readOnlyHint).not.toBe(true);
   const update = tools.find(tool => tool.name === "update")!;
   expect(update.inputSchema.required).toEqual(["workstream_id", "line"]);
   expect(update.inputSchema.properties).toMatchObject({

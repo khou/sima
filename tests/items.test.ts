@@ -182,7 +182,7 @@ test("competing poll and stale answer produce exactly one expiry", async () => {
   expect((await call(client, "get_decisions", { name })).result).toEqual(poll.result);
 });
 
-const chrome = "/usr/bin/google-chrome";
+const chrome = process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/google-chrome";
 test.runIf(existsSync(chrome))("Enter in a note cannot approve an item, but keyboard users can choose either decision", async () => {
   const h = await f.human(10);
   const { client } = await f.bot(h);
@@ -198,6 +198,7 @@ test.runIf(existsSync(chrome))("Enter in a note cannot approve an item, but keyb
       const { item_id } = (await call(client, "post_item", item)).result;
       await page.goto(f.base);
       const input = page.locator(".column-input");
+      expect(await input.locator('form[action$="/messages"]').count()).toBe(0);
       if (choice) {
         await input.getByRole("button", { name: choice, exact: true }).press("Enter");
       } else {
