@@ -364,14 +364,11 @@ export function mountMcp(
           project: required(40).optional().describe("Optional short project name, so cards show their project."),
           goal: cardText(200),
         },
-        async (db, a) => {
-          const card = (await db.query(
+        async (db, a) =>
+          (await db.query(
             "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name,project,goal) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5,$6,$7) RETURNING id",
             [w, a.subject, b, a.name ?? name, a.name ?? null, a.project ?? null, a.goal],
-          )).rows[0];
-          await recordHistory(db, card.id);
-          return card;
-        },
+          )).rows[0],
       );
       tool(
         "update",

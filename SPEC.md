@@ -165,9 +165,9 @@ An answer is returned in the call that first includes it and in the bot’s next
 
 A workstream is any task or goal the human gave the bot. Each connected bot owns its workstream cards and keeps them current. A bot can mention its dispatched sessions in the live line.
 
-On the board and in the Stream dialog, structured cards show **Goal**, **Done** (the summary or the live line), and **Next**. An open question stays above **Next**. Expand **Result** to read the deliverable. Cards without these fields keep their live line.
+On the board and in the Stream dialog, structured cards show **Goal**, **Done** (the summary or the live line), and **Next**. If removing a bot closes the card, **Done** shows "bot removed" even when a summary exists. An open question stays above **Next**. Expand **Result** to read the deliverable. Cards without these fields keep their live line. Live lines support mail links. Only HTTP and HTTPS links are clickable in summaries, results and history.
 
-**History** shows the newest entries first with the time and bot name. Starting a workstream, calling `update` or calling `set_status` saves the resulting line, goal, summary, next step, status and stage. The latest 100 entries stay with the card until it is deleted. Result and History start closed and stay open during live updates if you expand them.
+**History** appears after the first successful `update` or `set_status`. Each of these calls saves one entry with the resulting line, goal, summary, next step, status and stage. The card keeps the latest 100 entries and shows them newest first with the time and bot name. **Result** and **History** start closed. Live updates keep expanded panels open and preserve keyboard focus on links that remain in the same panel.
 
 Each card shows:
 - Project: optional label above the subject.

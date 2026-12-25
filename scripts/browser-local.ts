@@ -544,8 +544,9 @@ async function main() {
   }
   const subject = "Plan a weekend ride";
   const ride = await idCall("start_workstream", { subject, goal: "Find a quiet loop.", name: "Scout", project: "Outdoors" });
-  await call("update", { workstream_id: ride, line: "Compared routes.", summary: "Found **two routes**.",
-    next: "Share the route.", deliverable: "**Route options**\n- River loop, 12 km on paved trails\n- Hill loop, 16 km with two climbs" });
+  const map = "[Trail map](https://example.org/map)";
+  await call("update", { workstream_id: ride, line: "Compared routes. " + map, summary: "Found **two routes**.",
+    next: "Share the route.", deliverable: "**Route options**\n- River loop, 12 km on paved trails\n- Hill loop, 16 km with two climbs\n" + map });
   await call("ask", { workstream_id: ride, question: "Which route?", options: ["River", "Hills"], context: "The river trail has less traffic." });
   const legacy = await idCall("start_workstream", { subject: "Pack for the ride", name: "Piper", project: "Outdoors" });
   await call("update", { workstream_id: legacy, line: "Checking the forecast." });
@@ -585,13 +586,19 @@ async function main() {
         if (process.env.SCREENSHOT_DIR && view === "Board")
           await page.screenshot({ path: process.env.SCREENSHOT_DIR + (width === 390 ? "/phone.png" : "/desktop.png") });
         const count = await history.locator("time").count();
+        const panel = width === 390 ? history : result;
+        const link = panel.getByRole("link", { name: "Trail map" });
+        await panel.locator("summary").press("Tab");
+        check(await link.evaluate(el => el === document.activeElement), "Tab skipped the panel link");
         await call("update", { workstream_id: ride, line: view === "Board" ? "Checked the trail map." : "Checked the elevation." });
         await history.locator("time").nth(count).waitFor({ timeout: 5000 });
         check(await card.locator("details[open]").count() === 2, "Refresh closed a panel");
+        check(await link.evaluate(el => el === document.activeElement), "Refresh lost focus on the panel link");
         if (width === 390 && view === "Stream") {
-          await call("update", { workstream_id: ride, line: "Mapped the route.", deliverable: "Trail notes\n".repeat(600) });
+          await call("update", { workstream_id: ride, line: "Mapped the [route](https://example.org/map).", deliverable: "Trail notes\n".repeat(600) });
           const notes = result.locator("div", { hasText: "Trail notes" });
           await notes.waitFor();
+          check(await link.evaluate(el => el === document.activeElement), "Focus moved to a newer history entry with the same URL");
           await notes.evaluate(el => { el.scrollTop = 120; });
           await call("set_status", { workstream_id: ride, status: "progress" });
           await card.locator(".question").waitFor({ state: "detached" });

@@ -4,6 +4,11 @@ import { call, fixture } from "./helpers.js";
 
 const f = fixture();
 
+async function renderedCard(cookie: string) {
+  const html = await (await f.req("/", { headers: { cookie: cookie + "; sima_stream=0" } })).text();
+  return html.match(/<article\b.*?<\/article>/s)![0];
+}
+
 async function history(workspace: string, card: string) {
   return (await f.pool.query(
     `SELECT author,line,goal,summary,next_step,status,stage FROM card_history
@@ -43,6 +48,9 @@ test("updates retain omitted fields and record each final status, line and stage
     subject: "Guide", goal: "Explain setup", name: "Writer",
   })).result.id;
   const card = async () => (await f.board(h)).cards[0];
+  const started = await card();
+  expect(started.goal).toBe("Explain setup");
+  expect(await history(started.workspace_id, workstream_id)).toEqual([]);
   const fields = { goal: "Explain installation", summary: "**Drafted**", next_step: "Review" };
   await call(client, "update", {
     workstream_id, line: "Writing", goal: fields.goal, summary: fields.summary, next: fields.next_step,
@@ -60,7 +68,6 @@ test("updates retain omitted fields and record each final status, line and stage
   expect(await card()).toMatchObject({ ...fields, deliverable: null, deliverable_at: null });
   const snapshot = { ...fields, author: "Writer", stage: "Write" };
   expect(await history(updated.workspace_id, workstream_id)).toEqual([
-    { author: "Writer", goal: "Explain setup", status: "progress", line: null, stage: null, summary: null, next_step: null },
     { ...snapshot, line: "Writing", status: "progress" },
     { ...snapshot, line: "Ready", status: "progress" },
     { ...snapshot, line: "Ready", status: "input" },
@@ -75,9 +82,10 @@ test("each card keeps its 100 newest snapshots, breaking timestamp ties by ID", 
   const workstream_id = (await call(client, "start_workstream", { subject: "Guide" })).result.id;
   const [{ workspace_id }] = (await f.board(h)).cards;
   const other = (await call(client, "start_workstream", { subject: "Other" })).result.id;
+  await call(client, "update", { workstream_id: other, line: "Separate update" });
   await f.pool.query(
     `INSERT INTO card_history(workspace_id,card_id,author,status,line,created_at)
-     SELECT $1,$2,'Bot','progress',i::text,now()-interval '1 hour' FROM generate_series(1,99) i`,
+     SELECT $1,$2,'Bot','progress',i::text,now()-interval '1 hour' FROM generate_series(1,100) i`,
     [workspace_id, workstream_id],
   );
   await call(client, "update", { workstream_id, line: "Latest" });
@@ -91,4 +99,38 @@ test("each card keeps its 100 newest snapshots, breaking timestamp ties by ID", 
   expect(reviewed[0].line).toBe("3");
   expect(reviewed.at(-1).status).toBe("review");
   expect(await history(workspace_id, other)).toHaveLength(1);
+});
+
+test("History shows the first status entry even without a line or goal", async () => {
+  const h = await f.human(4);
+  const { client } = await f.bot(h);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Guide" })).result.id;
+  expect(await renderedCard(h.cookie)).not.toContain(">History<");
+  await call(client, "set_status", { workstream_id, status: "progress" });
+  const card = await renderedCard(h.cookie);
+  expect(card).toMatch(/>History<.*In progress/s);
+  expect(card.match(/<time\b/g)).toHaveLength(1);
+});
+
+test("Done shows why a bot's open card closed even when it has a summary", async () => {
+  const h = await f.human(5);
+  const { client, id } = await f.bot(h);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Guide" })).result.id;
+  await call(client, "update", { workstream_id, line: "Writing", summary: "Draft ready" });
+  expect(await renderedCard(h.cookie)).toContain('<div class="live-line"><b>Done</b> Draft ready');
+  await f.api(h, "/bots/" + id, {}, "POST");
+  expect(await renderedCard(h.cookie)).toContain('<div class="live-line"><b>Done</b> bot removed');
+});
+
+test("Done keeps mail links only when it displays the live line", async () => {
+  const h = await f.human(6);
+  const { client } = await f.bot(h);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Guide" })).result.id;
+  const line = "[Email](mailto:editor@example.org)";
+  await call(client, "update", { workstream_id, line, goal: "Contact the editor" });
+  const [content, history] = (await renderedCard(h.cookie)).split(">History<");
+  expect(content).toContain('<b>Done</b> <a href="mailto:editor@example.org"');
+  expect(history).toContain(line);
+  await call(client, "update", { workstream_id, line, summary: line, deliverable: line });
+  expect(await renderedCard(h.cookie)).not.toContain('href="mailto:');
 });

@@ -422,7 +422,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         '<small data-stage-at="' + c.stage_updated_at.getTime() + '">in stage ' + e(age) + '</small></div>';
     };
     const renderHistory = (id: string, entries: HistoryEntry[]) => {
-      if (!entries.length || (entries.length === 1 && !entries[0].line && !entries[0].goal && entries[0].status === "progress")) return "";
+      if (!entries.length) return "";
       const timeline = entries.map((entry, index) => {
         const previous = entries[index + 1];
         const time = new Date(entry.created_at).toISOString();
@@ -448,7 +448,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const retryMs = requestedAt ? requestedAt.getTime() + STATUS_COOLDOWN_SECONDS * 1000 - now : 0;
       const color = avatarColor.test(c.avatar_color ?? "") ? ' class="avatar-c-' + c.avatar_color.slice(1) + '"' : '';
       const structured = c.goal || c.summary || c.next_step || c.deliverable !== null;
-      const done = c.summary || c.live_line;
+      const summary = c.bot_removed && c.live_line === "bot removed" ? null : c.summary;
+      const doneHtml = summary ? renderMarkdown(summary, "web") : c.live_line && renderMarkdown(c.live_line);
       return '<article' + color + '>' +
       (c.project ? '<p class="card-project">' + e(c.project) +
         (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
@@ -462,7 +463,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       '</div>' +
       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
       (c.goal ? '<div class="card-goal" title="' + e(c.goal) + '"><b>Goal</b> ' + e(c.goal) + '</div>' : '') +
-      (done ? '<div class="live-line">' + (structured ? '<b>Done</b> ' + renderMarkdown(done, "web") : renderMarkdown(done)) + '</div>' : '') +
+      (doneHtml ? '<div class="live-line">' + (structured ? '<b>Done</b> ' : '') + doneHtml + '</div>' : '') +
       renderStages(c) +
       (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
       (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
@@ -971,8 +972,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           layer.insertBefore(node, layer.querySelector(doneSelector));
           if (node.contains(focused)) focused.focus({preventScroll: true});
         };
+        const matchingLink = (root, link) => {
+          // A status update can repeat the same link in a newer history entry.
+          const time = link.closest('.history > ol > li')?.querySelector('time')?.dateTime;
+          if (time) root = root.querySelector('time[datetime="' + time + '"]')?.closest('li');
+          return root && Array.from(root.querySelectorAll('a')).find(a => a.href === link.href);
+        };
         const keepPanels = (current, next) => {
-          const focused = document.activeElement.closest('details[id] > summary')?.parentElement.id;
+          const focused = document.activeElement;
+          const panelId = focused.closest('details[id]')?.id;
           const scrollTops = new Map();
           for (const panel of current.querySelectorAll('details[id][open]')) {
             const replacement = next.querySelector('#' + panel.id);
@@ -982,7 +990,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           }
           return () => {
             for (const [content, top] of scrollTops) content.scrollTop = top;
-            if (focused) current.querySelector('#' + focused + ' > summary')?.focus({preventScroll: true});
+            const panel = panelId && current.querySelector('#' + panelId);
+            if (!panel) return;
+            const link = focused.matches('a') && matchingLink(panel, focused);
+            (link || panel.querySelector('summary')).focus({preventScroll: true});
           };
         };
         // Moving the card would close the modal. Keep the answer input for the same question.
@@ -998,7 +1009,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const restoreFocus = () => {
             restorePanels();
             if (dialog.contains(document.activeElement)) return;
-            const target = focused.matches('a') ? Array.from(dialog.querySelectorAll('a')).find(a => a.href === focused.href)
+            const target = focused.matches('a') ? matchingLink(dialog, focused)
               : focused.matches('.status-request,.context-button') && dialog.querySelector('.' + focused.className + ':enabled');
             (target || dialog.querySelector('button')).focus({preventScroll: true});
           };
