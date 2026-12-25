@@ -700,6 +700,37 @@ async function main() {
       await task.waitFor({ state: "detached" });
       check(!boardErrors && !cspViolations, "Console, page or CSP errors on task");
     });
+    await step("Show Sent and the new task while an answer stays unfinished at " + width, async () => {
+      await call("ask", { workstream_id: ride, question: "Which route?", options: ["River", "Hills"], context: "Choose a trail." });
+      const answer = page.getByRole("textbox", { name: "Your answer" });
+      const draft = "Maybe the river if";
+      await answer.fill(draft);
+      const body = phone ? "Bring a rain cover." : "Pack a light <jacket>.";
+      await note.fill(body);
+      await form.getByRole("button", { name: "Send", exact: true }).click();
+      const receipt = card.locator(".owner-note", { hasText: body }).getByText("Sent", { exact: true });
+      await receipt.waitFor({ timeout: 3000 });
+      check(await answer.inputValue() === draft && !await note.inputValue(), "Sending the note changed the wrong draft");
+
+      const title = phone ? "Check the bike lights" : "Check the tire pressure";
+      await page.getByRole("button", { name: "New task", exact: true }).click();
+      const dialog = page.locator("dialog.task-dialog");
+      await dialog.locator('label:has(input[data-name="Scout"])').click();
+      await dialog.getByLabel("Title").fill(title);
+      await dialog.getByRole("button", { name: "Create task" }).click();
+      const task = page.locator(".column-progress article", { hasText: title });
+      await task.getByText("Waiting for Scout to pick up").waitFor({ timeout: 3000 });
+      check(await receipt.isVisible() && await answer.inputValue() === draft, "Creating the task lost the receipt or draft");
+      await screenshot("draft");
+      const { new_tasks } = await call("check_answers", { name: "Scout" });
+      check(new_tasks.length === 1 && new_tasks[0].subject === title, "Expected one new task");
+      await call("set_status", { workstream_id: new_tasks[0].workstream_id, status: "done" });
+      await call("check_answers", { name: "Piper" });
+      await answer.fill("");
+      await answer.blur();
+      await task.waitFor({ state: "detached" });
+      await card.locator(".owner-note", { hasText: body }).getByText("Read", { exact: true }).waitFor();
+    });
   }
   for (const workstream_id of [ride, legacy]) await call("set_status", { workstream_id, status: "done" });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1569,8 +1600,8 @@ async function main() {
     // Submitting the stale answer form adds one POST with a 303 response.
     check(posts.filter(p => p.path === "/api/cards/" + workstream + "/status-request" && p.status === 200).length === 1, "Expected one status request");
     for (const path of ["/api/cards/" + legacy + "/messages", "/api/tasks"])
-      check(posts.filter(p => p.path === path && p.status === 200).length === 2, "Expected one successful POST per screen size");
-    check(posts.length === 14 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Unexpected form response counts");
+      check(posts.filter(p => p.path === path && p.status === 200).length === 4, "Expected two successful POSTs per screen size");
+    check(posts.length === 18 && posts.filter(p => p.status === 303).length === 6 && posts.filter(p => p.path === "/api/cards/" + workstream + "/context-request" && p.status === 303).length === 3 && posts.filter(p => p.path === "/consent" && p.status === 200).length === 1 && posts.filter(p => p.status === 403).length === 2, "Unexpected form response counts");
     console.log("Form responses: " + posts.map(p => p.path.replace(questionId, ":id").replace(workstream, ":id").replace(legacy, ":id") + " " + p.status).join(", "));
   });
 

@@ -103,7 +103,7 @@ Select **Request update** on a workstream in progress or in review to ask the bo
 
 On an open workstream, use **Send a note** to give the bot an instruction of up to 2,000 characters. The latest note changes from **Sent** to **Read** when a tool response first includes it. Earlier notes appear in **History**. A note leaves any open question and the card's update time alone.
 
-Choose **New task**, pick a connected app or a bot named on its cards, and enter a title. The title and optional goal can each have up to 200 characters. The card waits in **In progress** until the bot calls `update` or `set_status`. After 30 minutes without an update, the usual stale reminder applies.
+Choose **New task**, pick a connected app or a bot named on its cards, and enter a title. If two apps have the same name, match the ID beside the name with the one in **Connected apps**. The title and optional goal can each have up to 200 characters. The card waits in **In progress** until the bot calls `update` or `set_status`. After 30 minutes without an update, the usual stale reminder applies.
 
 Bots can use `check_answers` even without push or a subscription. Read `owner_messages` and `new_tasks` on every successful tool response. Handle each ID once, since the next matching response can repeat it. Use the supplied workstream ID for a new task.
 

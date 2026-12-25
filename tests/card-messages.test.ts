@@ -149,6 +149,45 @@ test("notes and tasks reach only their named connection twice, while the sweep t
   expect((await sweep()).unhandled_answers).toEqual([]);
 });
 
+test("ask and set_status deliver the card owner's notes and tasks without changing answer delivery", async () => {
+  const h = await f.human(11);
+  const { client, id: bot_id } = await f.bot(h, "Shared");
+  const unnamed = (await call(client, "start_workstream", { subject: "Plan" })).result.id;
+  const named = (await call(client, "start_workstream", { subject: "Guide", name: "Writer" })).result.id;
+  const q = (await call(client, "ask", question(unnamed))).result.id;
+  await f.api(h, "/questions/" + q + "/answer", { answer: "yes" });
+  await f.api(h, notes(unnamed), { body: "Plan note" });
+  await f.api(h, notes(named), { body: "Guide note" });
+  await f.api(h, "/tasks", { bot_id, title: "Plan task" });
+  await f.api(h, "/tasks", { bot_id, bot_name: "Writer", title: "Guide task" });
+
+  const writer = { owner_messages: [{ body: "Guide note" }], new_tasks: [{ subject: "Guide task" }] };
+  const shared = { owner_messages: [{ body: "Plan note" }], new_tasks: [{ subject: "Plan task" }] };
+  const unread_answers = [{ question_id: q, answer: "yes" }];
+  expect(await call(client, "ask", question(named))).toMatchObject({ ...writer, unread_answers });
+  expect(await call(client, "ask", question(unnamed))).toMatchObject({ ...shared, unread_answers });
+  expect(await call(client, "set_status", { workstream_id: named, status: "progress" })).toMatchObject(writer);
+  expect(await call(client, "check_answers", { name: "Shared" })).toMatchObject({ ...shared, unread_answers: [] });
+  for (const args of [{}, { name: "Writer" }])
+    expect(await call(client, "check_answers", args)).toMatchObject({ owner_messages: [], new_tasks: [] });
+});
+
+test("a second name can edit a named bot card without reading its note or claiming its assignment", async () => {
+  const h = await f.human(12);
+  const { client, id: bot_id } = await f.bot(h, "Shared");
+  const workstream_id = (await call(client, "start_workstream", { subject: "Guide", name: "Writer" })).result.id;
+  await f.api(h, notes(workstream_id), { body: "Guide note" });
+  const task = (await (await f.api(h, "/tasks", { bot_id, bot_name: "Writer", title: "Draft" })).json()).workstream_id;
+  const other = { workstream_id, name: "Other" };
+  const edited = { result: { id: workstream_id }, owner_messages: [], new_tasks: [] };
+  expect(await call(client, "update", { ...other, line: "Editing" })).toMatchObject(edited);
+  expect(await call(client, "add_context", { ...other, text: "Details" })).toMatchObject(edited);
+  expect((await call(client, "update", { ...other, workstream_id: task, line: "Claim" })).error).toBe("not found");
+  const pending = { owner_messages: [{ body: "Guide note" }], new_tasks: [{ workstream_id: task }] };
+  expect(await call(client, "update", { workstream_id, line: "Done editing" })).toMatchObject(pending);
+  expect(await call(client, "add_context", { workstream_id, text: "Ready" })).toMatchObject(pending);
+});
+
 test("naming an update cannot redirect queued owner input on an unnamed card", async () => {
   const h = await f.human(10);
   const { client, id: bot_id } = await f.bot(h, "Shared");

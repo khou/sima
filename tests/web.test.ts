@@ -609,6 +609,30 @@ test.each([
   expect(bytes).toEqual(await readFile("assets/" + name.replace("-precomposed", "")));
 });
 
+test("New task and Connected apps distinguish connections with the same name", async () => {
+  const h = await f.human(47);
+  for (const name of ["Shared", "Shared", "Solo"]) {
+    const { client } = await f.bot(h, name);
+    await call(client, "start_workstream", { name: "Writer", subject: "Draft" });
+  }
+  const { bots } = await f.board(h);
+  const html = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const choices = html.match(/<label><input type="radio"[\s\S]*?<\/label>/g)!;
+  const apps = html.match(/<form method="post" action="\/api\/bots\/[\s\S]*?<\/form>/g)!;
+  expect(choices).toHaveLength(6);
+  expect(apps).toHaveLength(3);
+  for (const { id, name } of bots) {
+    const rows = [...choices, ...apps].filter(row => row.includes(id));
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const text = row.replace(/<[^>]*>/g, "");
+      expect(text).toContain(name);
+      if (name === "Shared") expect(text).toContain(id.slice(-8));
+      else expect(text).not.toContain(id.slice(-8));
+    }
+  }
+});
+
 test("board uses inline branding, intentional empty columns and favicon links", async () => {
   const h = await f.human(43);
   const response = await f.req("/", { headers: { cookie: h.cookie + "; sima_stream=0" } });

@@ -60,9 +60,9 @@ let lastAuthFailure = -Infinity;
 const claimCardName = "bot_name=COALESCE(bot_name,$5),creator_name=CASE WHEN creator_kind='bot' AND bot_name IS NULL THEN COALESCE($5,creator_name) ELSE creator_name END";
 // A name can claim an old card, but it cannot redirect a task or a pending note.
 const canClaimCard = `($5::text IS NULL OR $5=COALESCE(bot_name,(SELECT name FROM bots WHERE workspace_id=$1 AND id=$2))
-  OR (assigned_at IS NULL AND NOT EXISTS (
+  OR (assigned_at IS NULL AND (bot_name IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM owner_messages WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND delivered_at IS NULL
-  )))`;
+  ))))`;
 const cardOwnerScope = (parameter: number) => `CASE WHEN $${parameter}::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$${parameter} END`;
 export function mountMcp(
   app: Express,
@@ -285,7 +285,14 @@ export function mountMcp(
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
               const callerName = "name" in input ? args.name : undefined;
-              const incoming = await ownerInput(db, callerName);
+              // Only notes and tasks infer a missing name from the card. Answers keep their original scope.
+              const ownerName = callerName === undefined && "workstream_id" in input
+                ? (await db.query(
+                    "SELECT bot_name FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3",
+                    [w, b, args.workstream_id],
+                  )).rows[0].bot_name
+                : callerName;
+              const incoming = await ownerInput(db, ownerName);
               if (pushTool) return { result: data, unread_answers: [], context_requests: [], ...incoming };
               if (sweep) return name === "list_stale_cards"
                 ? { stale_cards: data, ...incoming } : { unhandled_answers: data, ...incoming };

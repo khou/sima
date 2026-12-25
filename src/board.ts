@@ -393,6 +393,22 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     const showDoneInStream = req.cookies.sima_stream_done === "1";
     const { cards, bots } = await board(pool, s.workspace_id, streamView && !showDoneInStream ? "active" : "all");
     const owners = await taskOwners(pool, s.workspace_id, config.PUBLIC_URL);
+    const idsByName = new Map<string, string[]>();
+    for (const { name, id } of bots) {
+      const ids = idsByName.get(name);
+      if (ids) ids.push(id);
+      else idsByName.set(name, [id]);
+    }
+    const suffixes = new Map<string, string>();
+    for (const ids of idsByName.values()) {
+      if (ids.length < 2) continue;
+      const unique = new Set(ids.map(id => id.slice(-8))).size === ids.length;
+      for (const id of ids) suffixes.set(id, unique ? id.slice(-8) : id);
+    }
+    const connectionLabel = (id: string, client?: string) => {
+      const label = [client, suffixes.get(id)].filter(Boolean).join(" · ");
+      return label ? '<small>' + e(label) + '</small>' : '';
+    };
     const notes = await pool.query(
       `SELECT DISTINCT ON (card_id) card_id,body,sent_call IS NOT NULL AS read
        FROM owner_messages WHERE workspace_id=$1 AND kind='follow_up' AND card_id=ANY($2::uuid[])
@@ -443,7 +459,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           (bot.bot_name ? ' data-name="' + e(bot.bot_name) + '"' : '') +
           ' data-hint="' + (bot.connected ? '' : e(bot.owner) + ' reads new tasks on its next check.') + '"' +
           (index ? '' : ' checked') + ' required>' + botBadge(bot.owner, bot.sha256) +
-          (bot.bot_name ? '<small>' + e(bot.client) + '</small>' : '') + '</label>'
+          connectionLabel(bot.id, bot.bot_name ? bot.client : undefined) + '</label>'
         ).join("")}</div></fieldset>
         <small class="task-hint" role="status"></small>
         <label>Title<input name="title" required maxlength="200"></label>
@@ -619,7 +635,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           (bots.length ? "" : "<p>No apps connected yet.</p>") +
           bots
             .map((b) =>
-              form("/api/bots/" + b.id, botBadge(b.name, b.avatar_hash) + " <button>Remove</button>"),
+              form("/api/bots/" + b.id, botBadge(b.name, b.avatar_hash) + connectionLabel(b.id) + " <button>Remove</button>"),
             )
             .join("") +
           '</div></details>' + settingsPanelHtml(
@@ -691,7 +707,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           composer.querySelector('form').reset();
           composer.querySelector('[role=alert]').textContent = '';
         });
-        let newCard;
+        const postedForms = new Set();
+        let newTaskForm;
         document.addEventListener('submit', async event => {
           const form = event.target;
           const task = composer.contains(form);
@@ -723,8 +740,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const result = await response.json();
             form.reset();
             if (task) {
-              newCard = result.workstream_id;
+              newTaskForm = 'form[action="/api/cards/' + result.workstream_id + '/messages"]';
               composer.close();
+            }
+            if (main.matches('.board-columns')) {
+              postedForms.add(task ? newTaskForm : 'form[action="' + form.getAttribute('action') + '"]');
             }
           } catch {
             error.textContent = 'Could not confirm delivery. Check the board before sending again.';
@@ -1268,12 +1288,46 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         main.addEventListener('close', updateStaleMarks, true);
         updateStaleMarks();
         setInterval(updateStaleMarks, 30000);
+        const revealTask = () => {
+          if (!newTaskForm) return;
+          const card = main.querySelector(newTaskForm)?.closest('article');
+          if (!card) return;
+          const dialog = card.closest('dialog');
+          if (dialog) dialog.showModal();
+          else card.scrollIntoView({ block: 'start', inline: 'nearest' });
+          newTaskForm = undefined;
+        };
+        // While a full refresh is paused, show only the successful posts. Keep every draft input in place.
+        const showPosts = (columns, selectors) => {
+          if (!columns?.matches('.board-columns') || !main.matches('.board-columns')) return;
+          for (const selector of selectors) {
+            const next = columns.querySelector(selector)?.closest('article');
+            if (!next) continue;
+            const form = main.querySelector(selector);
+            if (form) {
+              const receipt = next.querySelector('.owner-note');
+              if (receipt) {
+                form.closest('article').querySelector('.owner-note')?.remove();
+                form.before(receipt);
+              }
+            } else {
+              const label = next.parentElement.getAttribute('aria-label');
+              const cards = main.querySelector('.column-cards[aria-label="' + label + '"]');
+              cards.querySelector('.column-empty')?.remove();
+              cards.prepend(next);
+              cards.closest('.board-column').querySelector('.count').textContent = cards.childElementCount;
+            }
+          }
+          revealTask();
+        };
         let pending = false;
         let running = false;
         const refresh = async () => {
-          if (!pending || running || blocked(true)) return;
+          if (!pending || running || (!postedForms.size && blocked(true))) return;
           pending = false;
           running = true;
+          const selectors = [...postedForms];
+          postedForms.clear();
           const preference = streamPreference();
           try {
             const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
@@ -1282,6 +1336,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const bots = doc.querySelector('.board-details .board-panel');
             const summary = doc.querySelector('.board-details summary');
             if (blocked(true) || preference !== streamPreference()) {
+              if (response.ok) showPosts(columns, selectors);
               pending = true;
               return;
             }
@@ -1324,6 +1379,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               colors.href = '/avatar-colors.css?v=' + Date.now();
             });
             if (blocked() || preference !== streamPreference()) {
+              showPosts(columns, selectors);
               pending = true;
               return;
             }
@@ -1364,15 +1420,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             // tracks once when the preference changes, not on live updates.
             layoutStream(true, renderedDone !== nextDone);
             renderedDone = nextDone;
-            if (newCard) {
-              const card = main.querySelector('form[action="/api/cards/' + newCard + '/messages"]')?.closest('article');
-              if (card) {
-                const dialog = card.closest('dialog');
-                if (dialog) dialog.showModal();
-                else card.scrollIntoView({ block: 'start', inline: 'nearest' });
-                newCard = undefined;
-              }
-            }
+            revealTask();
           } catch {
             pending = true;
             return;

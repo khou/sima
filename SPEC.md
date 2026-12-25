@@ -171,7 +171,7 @@ Both board posts require a signed-in session, same-origin request and CSRF token
 
 The events `card.message_added` and `card.task_assigned` use the same owner filters and delivery modes as `card.answered`. They include the title and omit the note and goal. Without a relay or a task subscription, the bot gets its task on the next matching tool call.
 
-Every successful tool response, including a sweep, delivers the following lists for the calling connection and name. Each returns up to 50 entries, oldest first, with the same repeat rule as answers. Errors consume nothing.
+Every successful tool response, including a sweep, delivers the following lists for the calling connection and name. When a tool takes a `workstream_id` and the caller omits `name`, these lists use the card's stored bot name. An unnamed card receives only unnamed input. This leaves answer delivery unchanged. Each list returns up to 50 entries, oldest first, with the same repeat rule as answers. Errors consume nothing.
 
 - `owner_messages` contains `message_id`, `workstream_id`, `subject`, `kind`, `body` and `created_at`. Follow-ups use `kind=follow_up`.
 - `new_tasks` contains `workstream_id`, `subject`, `goal` and `created_at`. Pickup stops repeat delivery. A task still waiting after two deliveries stays on the sweep list.
@@ -230,6 +230,7 @@ The three optional context fields are `context_requested_at`, `context_text`, an
 - The Settings dialog contains Bot setup.
 - Connected apps is a `<details>` element that is closed by default.
 - The board pauses full refreshes while a dialog or Connected apps is open, an input has focus or contains text, a card button has keyboard focus, text is selected, or the copy button shows Copied.
+- While a draft pauses a full refresh, sending a note or creating a task still shows the receipt or new card in place.
 - In Stream view, an open card also refreshes while Connected apps is open. It shows changes to the bot, project, context, status, live line, stages, update time and question. It keeps your draft and focus for the same question. If the card leaves the Stream, the dialog closes. When full refreshes resume, active cards appear before Done cards.
 
 ## Who writes what
