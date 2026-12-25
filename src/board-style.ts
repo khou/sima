@@ -99,6 +99,17 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 :is(.live-line, .question, .question-context, .result, .history) code { background: var(--question-bg); border-radius: 3px; padding: 0 0.2em; font-size: 0.95em; }
 .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .board article form:has(input[name=answer]) { flex-wrap: nowrap; }
+.revision { display: flex; align-items: center; min-height: 44px; font-size: .9em; }
+article:target { outline: 2px solid var(--focus); outline-offset: -2px; }
+.board article .proposal { max-height: min(35dvh, 20rem); overflow: auto; padding: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text); }
+fieldset[data-mode] { width: 100%; min-width: 0; padding: 0; margin: 0; border: none; }
+fieldset[data-mode]:not([hidden]) { display: flex; gap: 8px; flex-wrap: wrap; }
+.board article fieldset button { flex: 1 0 auto; padding-inline: 8px; }
+fieldset[data-mode] textarea { width: 100%; min-height: 76px; padding: 10px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card); background: var(--card); color: var(--text); font: inherit;
+  font-size: max(16px, 1em); resize: vertical; }
+textarea[name=edited_text] { height: min(35dvh, 20rem); }
 .waiting { margin-top: 8px; font-size: calc(13px * var(--font-scale, 1)); color: var(--status-progress); font-weight: 600; }
 .owner-note { margin-top: 12px; padding: 8px 10px; border-radius: var(--radius-card);
   background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -108,7 +119,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .board .task-dialog { inset: 0; margin: auto; padding: 20px; max-height: 90dvh; }
 .task-dialog form { display: grid; gap: 14px; overflow-wrap: anywhere; }
 .task-dialog fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
-.task-dialog legend, .task-dialog form > label { font-weight: 600; }
+.task-dialog legend, .task-dialog label[for] { font-weight: 600; }
 .task-dialog legend { padding: 0 0 6px; }
 .task-dialog small { color: var(--text-muted); font-weight: 400; }
 .task-dialog .settings-close { font-size: 22px; }
@@ -119,14 +130,22 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
 .task-bots label:has(:checked) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .task-bots label:hover { background: var(--card-hover); }
 .task-bots small { margin-left: auto; max-width: 45%; }
-.task-dialog form > label input { display: block; width: 100%; margin-top: 5px; font-weight: 400; }
+.task-dialog .voice-input { margin-top: 5px; }
+.voice-input { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; gap: 4px; }
+.voice-input input { flex: 1; width: 0; }
+.mic { display: none; padding: 0; touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.can-dictate .mic { display: grid; place-items: center; }
+.mic[aria-pressed=true] { background: var(--question-bg); color: var(--question-text); border-color: var(--status-input); }
+.voice-status { flex-basis: 100%; color: var(--text-muted); }
+.voice-status:empty { display: none; }
 .board :is(.task-dialog button, .header-actions button, article button, article summary) { min-width: 44px; min-height: 44px; }
 .board article summary { padding-block: 11px; }
 .artifact-type { display: inline-block; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
 .board article input { flex: 1; width: 0; padding: 8px; }
 .board article button { max-width: 100%; overflow-wrap: anywhere; font-size: calc(13px * var(--font-scale, 1)); }
-.board article form:has(input:not([type=hidden])) button { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
-.board article form:has(input:not([type=hidden])) button:hover { background: var(--accent-hover); }
+.board article form:has(input:not([type=hidden])) > button { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.can-dictate .board .voice-input + button { padding-inline: 7px; }
+.board article form:has(input:not([type=hidden])) > button:hover { background: var(--accent-hover); }
 .card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space); }
 .card-heading h3 { min-width: 0; }
 .board article .card-heading form { flex: none; margin: 0; }
@@ -191,7 +210,7 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   .board-panel button { flex: none; white-space: nowrap; }
   .board .setup-block .copy-button { white-space: normal; }
 }
-.board article input:not([type=hidden]), .task-dialog form > label input {
+.board article input:not([type=hidden]), .task-dialog .voice-input input {
   min-height: 44px; min-width: 44px; font-size: max(16px, 1em);
 }
 @media (min-width: 760px) {

@@ -133,12 +133,12 @@ Existing workstream IDs remain valid; to-do card IDs remain stored but hidden. C
   - Set `stage` to an exact name or a number in the list. The first stage is 0. You can use `stage` with the stored list. If you omit `stage`, sima keeps the current name if it is in the list. Otherwise, it selects the first stage. An invalid stage stops the update and leaves the card unchanged.
 - `set_status(workstream_id, status, need?)`: set the column (progress, review, input, done). Supply a need text only for input. This creates or replaces a question with one option: Done. Returns `need required` if input has no need text. Returns `need only with input` for a need text with another status. Returns `not found` if the workstream is unavailable. Use progress, review, or done when the owner already answered in chat. This closes an open question on the card as "answered in chat". Do not move a card on while the owner has not answered its question. The question is marked answered and delivered. See the Columns table for status meanings. For input, it returns the question.
 - `ask(workstream_id, question, options, context)`: ask the board owner a question. The card moves to Needs your input. An answer moves the card to In progress.
-- `post_item(name, routine, ask, artifact, artifact_type?, links?, expires_at?, dedupe_key?)` posts an artifact from a routine for a decision and returns `item_id`, the card ID. Supply a bot name (100 characters), routine (40), one-line ask (200) and Markdown artifact (2,000). Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Optional fields accept a free-text badge (40), up to 10 HTTP or HTTPS links (2,000 characters each), an ISO timestamp with a time zone, and a deduplication key (200). These lengths are maxima. Repeating a key for the same name and connection returns the existing open item unchanged.
-- `get_decisions(name, since?)` returns an array of unacknowledged decisions for that name and connection, oldest first. Each entry contains `item_id`, `decision` (`okay`, `dismiss`, `expired` or null), `note` (text or null) and `decided_at`. A free-text answer sets `decision` to null and puts the text in `note`. An ISO timestamp in `since` selects decisions strictly after that time.
+- `post_item(name, routine, ask, artifact, artifact_type?, links?, expires_at?, dedupe_key?, decision_kind?, action?, revision_of?)` posts an artifact from a routine for a decision and returns `item_id`, the card ID. Supply a bot name (100 characters), routine (40), one-line ask (200) and Markdown artifact (2,000). Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Optional fields accept a free-text badge (40), up to 10 HTTP or HTTPS links (2,000 characters each), an ISO timestamp with a time zone, and a deduplication key (200). These lengths are maxima. Repeating a key for the same name and connection returns the existing open item unchanged. See Approval cards for editable proposals.
+- `get_decisions(name, since?)` returns an array of unacknowledged decisions for that name and connection, oldest first. Each entry contains `item_id`, `decision` (`okay`, `dismiss`, `expired` or null), `note` (text or null) and `decided_at`. A free-text answer sets `decision` to null and puts the text in `note`. An ISO timestamp in `since` selects decisions strictly after that time. Only approvals add `decision_kind`, `decision_action` and `edited_text`.
 - `ack_decision(name, item_id)` marks a decision handled and returns `item_id`. Repeating an acknowledgment preserves the first acknowledgment time. Unknown, undecided and foreign items return `not found`.
 - `set_avatar(name, image_base64)`: upload a PNG bot icon (up to 256 KB, 1024×1024 pixels) for the named bot in the workspace. Call when `check_answers` returns `avatar_missing`, or when the user asks to update the sima icon.
 - `list_stale_cards(name?)` lists every stale progress card in the workspace from all bots, oldest first. It does not mark answers as read.
-- `list_unhandled_answers(name?)` lists human answers and follow-ups before first delivery, plus tasks waiting for pickup across active bots. Entries in `unhandled_answers` include `workstream_id`, `subject`, `bot_name` and `answered_at` (the answer time or oldest pending note or task time, ISO 8601). The sweep excludes item decisions and leaves answers unread. Both sweep lists hide the subject of a human-assigned task from other owners.
+- `list_unhandled_answers(name?)` lists human answers and follow-ups before first delivery, plus tasks waiting for pickup across active bots. Entries in `unhandled_answers` include `workstream_id`, `subject`, `bot_name` and `answered_at` (the answer time or oldest pending note or task time, ISO 8601). The sweep includes unread approval decisions, excludes ordinary item decisions and leaves answers unread. Sweep lists hide task and approval titles from other owners.
 - `check_answers(name?)`: read unread human answers at the start of each turn. With a name, sima returns only answers for cards owned by that name on the connection. Without a name, it returns only answers on unnamed cards (`bot_name IS NULL`). If no name is supplied and answers for named cards on the connection are waiting, the response includes `answers_need_name: true` and `answers_hint: "Pass your own bot name in name to get the answers for your cards."`. Otherwise both fields are omitted. If the supplied bot name has no avatar in the workspace, the response includes `avatar_missing: true` and `avatar_hint: "Send your app icon as a PNG with set_avatar, using your name and the image."`. If no name is supplied or the avatar exists, both fields are omitted. With a name, the response also has `stale_cards` (`workstream_id`, `subject`, `last_update_at`) for the caller's own progress cards with no update for 30 minutes or more, and `stale_hint` when the list is not empty. Without a name, neither field appears.
 - `set_board_theme(name, mode?, accent?, font?, font_size?)`: change the board look for the workspace, only when the human asks. `mode` is `light`, `dark`, `glass` or `system`. `accent` is a six-digit hex color such as `#3b82f6`, or `"default"` to restore the default accent. `font` is `inter`, `system`, `serif` or `mono`. `font_size` is `small`, `default` or `large`. Pass your own bot name in `name`. Omitted fields keep their stored values. With only `name`, the tool returns the current settings and writes nothing. The settings apply to every bot in the workspace. sima stores them in the `workspace_settings` table (migration 010), one row per workspace. The board loads the accent, font and font size from `GET /board-theme.css?v=<version>`. This route requires a web session. It sends `immutable` caching only when `v` matches the current version, and `no-store` otherwise.
 
@@ -150,7 +150,23 @@ A routine can post its result and finish on schedule. Its item appears in Needs 
 
 Request context, choose Okay or Dismiss, or type an answer of up to 2,000 characters. Any answer moves the item to Done. Only the Okay button approves the action. A bot can post a revision after Dismiss. An item without an expiry waits for a decision. At expiry the item closes as `expired` and rejects late answers. Done items and their questions are deleted after seven days, even if unacknowledged.
 
-Bots poll on their own schedule. Only `get_decisions` returns item decisions. The `unread_answers` delivery rules below apply to workstreams. sima takes no action on the artifact. A context request on an item reaches the bot in `context_requests` on its next tool call, with the item_id in the workstream_id field. Call add_context with the item_id as workstream_id.
+Bots poll on their own schedule. Only `get_decisions` returns ordinary item decisions. The `unread_answers` delivery rules below apply to workstreams. sima takes no action on the artifact. A context request on an item reaches the bot in `context_requests` on its next tool call, with the item_id in the workstream_id field. Call add_context with the item_id as workstream_id.
+
+## Approval cards
+
+Use `decision_kind: "approval"` and an `action` title of 1 to 80 characters on `post_item`. The Markdown `artifact` can contain up to 8,000 characters. The board shows the full proposal in a scrolling panel with HTTP and HTTPS links. An optional `revision_of` links an earlier item for the same workspace, connection and bot name. The first proposal has revision 0. Each revision adds 1 to its parent's revision number. Cleanup clears the link without deleting the newer card.
+
+`POST /api/items/:id/decision` takes the item ID. Only an open, unexpired approval accepts a decision.
+
+| Decision | What the bot receives |
+|---|---|
+| `approve` | Approval to use the original proposal. |
+| `approve_edited` | The required `edited_text` of 1 to 8,000 characters. The bot must use this version. |
+| `reject` | No approval. The optional `reason` of up to 2,000 characters appears in `note`. |
+
+Sima records the decision and moves the item to Done. It never executes the action. The usual `answer` push and `card.answered` event omit the proposal, edits and reason. Refresh preserves open edits and rejection drafts.
+
+For approvals, `get_decisions` returns `decision_kind: "approval"`, the choice in `decision_action`, and `edited_text` or null. The original `decision` field is null unless the item expired. Expiry returns `decision: "expired"` and a null `decision_action`. Handle the item only once across all delivery paths. Call `ack_decision` after handling it.
 
 ## Answers back to bots
 
@@ -164,17 +180,25 @@ An answer is returned in the call that first includes it and in the bot’s next
 
 ## Owner notes and assignments
 
-Both board posts require a signed-in session, same-origin request and CSRF token. Together they allow 30 requests per session per minute.
+Notes, tasks, approval decisions and server transcription require a signed-in session, same-origin request and CSRF token. Together they allow 30 requests per session per minute.
 
 - `POST /api/cards/:id/messages` accepts `body` (1 to 2,000 characters) and optional `source` (`typed` by default or `voice`). Only open workstreams accept notes. A note adds an entry by **board owner** in History. It leaves the status, live line, update time and any open question unchanged. The latest note shows **Sent** until the first delivery, then **Read**.
-- `POST /api/tasks` accepts `bot_id`, optional `bot_name`, `title` and optional `goal`. Title and goal each take 1 to 200 characters. Choose any active connection or a name from its cards. The new workstream starts in progress with a human creator. It shows **Waiting for the bot to pick up** until the first `update` or `set_status` sets `assigned_seen_at`. Checking for tasks does not reset the 30-minute stale timer.
+- `POST /api/tasks` accepts `bot_id`, optional `bot_name`, `title`, optional `goal` and the same optional `source` as notes. Title and goal each take 1 to 200 characters. Choose any active connection or a name from its cards. The new workstream starts in progress with a human creator. It shows **Waiting for the bot to pick up** until the first `update` or `set_status` sets `assigned_seen_at`. Checking for tasks does not reset the 30-minute stale timer.
 
 The events `card.message_added` and `card.task_assigned` use the same owner filters and delivery modes as `card.answered`. They include the title and omit the note and goal. Without a relay or a task subscription, the bot gets its task on the next matching tool call.
 
 Every successful tool response, including a sweep, delivers the following lists for the calling connection and name. When a tool takes a `workstream_id` and the caller omits `name`, these lists use the card's stored bot name. An unnamed card receives only unnamed input. This leaves answer delivery unchanged. Each list returns up to 50 entries, oldest first, with the same repeat rule as answers. Errors consume nothing.
 
-- `owner_messages` contains `message_id`, `workstream_id`, `subject`, `kind`, `body` and `created_at`. Follow-ups use `kind=follow_up`.
+- `owner_messages` contains `message_id`, `workstream_id`, `subject`, `kind`, `body` and `created_at`. Follow-ups use `kind=follow_up`. An `approval_decision` includes the item ID in `workstream_id`, plus `decision_kind`, `decision_action`, `edited_text` and `note`. Acknowledgment stops further delivery.
 - `new_tasks` contains `workstream_id`, `subject`, `goal` and `created_at`. Pickup stops repeat delivery. A task still waiting after two deliveries stays on the sweep list.
+
+## Voice input
+
+Hold the microphone to dictate, or toggle it with a tap or keyboard. Browser speech recognition uses the browser language. A transcript adds text to an answer, follow-up, task title or goal without submitting it. Dictated notes and tasks use `source=voice`. The page sends `Permissions-Policy: microphone=(self)`. The content security policy stays unchanged.
+
+If browser recognition is unavailable, the microphone is hidden unless recording is supported and both `SIMA_TRANSCRIBE_URL` and `SIMA_TRANSCRIBE_API_KEY` are set. If either setting is missing, `POST /api/transcribe` returns 404.
+
+The fallback uses MediaRecorder and converts clips to mono 16-bit little-endian samples at 16 kHz. `POST /api/transcribe` takes raw `audio/pcm` and allows 20 requests per workspace per minute. Recordings are limited to 5 MB and 60 seconds. The server enforces 60 seconds by accepting at most 1,920,000 sample bytes. It forwards a WAV file in memory with the [transcription request](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create) and returns only `text`. Sima never saves audio or logs clips, transcripts or keys.
 
 ## Cards
 

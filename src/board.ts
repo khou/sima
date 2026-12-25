@@ -9,6 +9,7 @@ import { tx, expireItems, notifyBoard, recordHistory } from "./db.js";
 import type { Config } from "./config.js";
 import { logo, themeCss, themeInitJs, settingsButtonHtml, settingsPanelHtml } from "./theme.js";
 import { renderMarkdown } from "./markdown.js";
+import { mic, mountTranscription, voiceJs } from "./voice.js";
 import { boardCss } from "./board-style.js";
 import { boardThemeCss, boardThemeSettings, boardThemeVersion, readBoardTheme } from "./board-theme.js";
 import { icons } from "./assets.js";
@@ -245,7 +246,7 @@ type HistoryEntry = {
   next_step: string | null;
 };
 
-async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all") {
+async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all", linkedItem?: string) {
   await expireItems(pool, w);
   const history = historyScope ? `ARRAY(
     SELECT row_to_json(entry) FROM (
@@ -257,8 +258,8 @@ async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all") 
   ) AS history,` : "";
   const cards = (
     await pool.query(
-      `SELECT c.*,${history}COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,CASE WHEN q.answered_at IS NULL THEN q.id END AS question_id,q.answer,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND (q.answered_at IS NULL OR c.kind='item') WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id`,
-      [w],
+      `SELECT c.*,${history}COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,CASE WHEN q.answered_at IS NULL THEN q.id END AS question_id,q.answer,q.decision,q.edited_text,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND (q.answered_at IS NULL OR c.kind='item') WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR (c.id=$2 AND c.kind='item') OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id`,
+      [w, linkedItem],
     )
   ).rows;
   const bots = (
@@ -292,6 +293,9 @@ async function taskOwners(pool: pg.Pool, workspace: string, url: string) {
   return rows;
 }
 export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: BoardEvents, options: { keepaliveMs?: number; limits: Limits }) {
+  const key = process.env.SIMA_TRANSCRIBE_API_KEY?.trim();
+  const endpoint = process.env.SIMA_TRANSCRIBE_URL?.trim();
+  if (!key || !endpoint) app.all("/api/transcribe", (_req, res) => res.sendStatus(404));
   mountDemoVideo(app);
   for (const [name, bytes] of Object.entries({
     ...icons,
@@ -389,9 +393,11 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       `, true));
       return;
     }
-    const streamView = req.cookies.sima_stream !== "0";
+    // Open a linked revision even when Stream hides Done or the item is past the first 100.
+    const linkedItem = z.uuid().safeParse(req.query.item).data;
+    const streamView = !linkedItem && req.cookies.sima_stream !== "0";
     const showDoneInStream = req.cookies.sima_stream_done === "1";
-    const { cards, bots } = await board(pool, s.workspace_id, streamView && !showDoneInStream ? "active" : "all");
+    const { cards, bots } = await board(pool, s.workspace_id, streamView && !showDoneInStream ? "active" : "all", linkedItem);
     const owners = await taskOwners(pool, s.workspace_id, config.PUBLIC_URL);
     const idsByName = new Map<string, string[]>();
     for (const { name, id } of bots) {
@@ -462,8 +468,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           connectionLabel(bot.id, bot.bot_name ? bot.client : undefined) + '</label>'
         ).join("")}</div></fieldset>
         <small class="task-hint" role="status"></small>
-        <label>Title<input name="title" required maxlength="200"></label>
-        <label>Goal <small>(optional)</small><input name="goal" maxlength="200"></label>
+        <div><label for="task-title">Title</label>
+          <div class="voice-input"><input id="task-title" name="title" required maxlength="200">${mic}</div></div>
+        <div><label for="task-goal">Goal <small>(optional)</small></label>
+          <div class="voice-input"><input id="task-goal" name="goal" maxlength="200">${mic}</div></div>
         <button class="primary">Create task</button>`
         : '<p>Connect a bot in Settings to create a task.</p>'}
         <small role="alert"></small>
@@ -506,6 +514,35 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       });
       return '<details class="history" id="history-' + e(id) + '"><summary>History</summary><ol>' + timeline.join("") + '</ol></details>';
     };
+    const byId = new Map(cards.map(card => [card.id, card]));
+    const renderApproval = (c: Card) => {
+      const previous = byId.get(c.revision_of);
+      const link = c.revision_of && (streamView || !previous ? '/?item=' + c.revision_of : '') + '#item-' + c.revision_of;
+      return (link ? '<a class="revision" href="' + e(link) + '"' + (link.startsWith('/') ? ' target="_blank" rel="noopener"' : '') +
+        '>Revision of ' + e(previous?.subject ?? c.revision_of) + '</a>' : '') +
+        '<div class="proposal question-context" role="region" aria-label="Proposal" tabindex="0">' +
+        renderMarkdown(c.context, "web") + '</div>' +
+        (c.question_id ? form("/api/items/" + c.id + "/decision", `
+          <fieldset data-mode="choose">
+            <button class="primary" name="decision" value="approve">Approve</button>
+            <button type="button" data-show="edit">Edit</button>
+            <button type="button" data-show="reject">Reject</button>
+          </fieldset>
+          <fieldset data-mode="edit" hidden disabled>
+            <textarea name="edited_text" aria-label="Edit proposal" maxlength="8000" required>
+${e(c.artifact)}</textarea>
+            <button class="primary" name="decision" value="approve_edited">Approve with edits</button>
+            <button type="button" data-show="choose">Cancel</button>
+          </fieldset>
+          <fieldset data-mode="reject" hidden disabled>
+            <textarea name="reason" aria-label="Reason (optional)" placeholder="Reason (optional)" maxlength="2000"></textarea>
+            <button name="decision" value="reject">Confirm rejection</button>
+            <button type="button" data-show="choose">Cancel</button>
+          </fieldset>
+          <small role="alert"></small>`) : '') +
+        (c.edited_text ? '<details class="result" id="result-' + e(c.id) + '"><summary>Approved text</summary><div>' +
+          renderMarkdown(c.edited_text, "web") + '</div></details>' : '');
+    };
     const renderCard = (c: Card) => {
       const note = latestNote.get(c.id);
       const noteLabel = "Send a note to " + e(c.bot_name);
@@ -520,7 +557,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const structured = c.goal || c.summary || c.next_step || c.deliverable !== null;
       const summary = c.bot_removed && c.live_line === "bot removed" ? null : c.summary;
       const doneHtml = summary ? renderMarkdown(summary, "web") : c.live_line && renderMarkdown(c.live_line);
-      return '<article' + color + '>' +
+      return '<article' + color + (item ? ' id="item-' + e(c.id) + '"' : '') + '>' +
       (c.project ? '<p class="card-project">' + e(c.project) +
         (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
       '<div class="card-heading"><h3>' +
@@ -538,9 +575,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       (doneHtml ? '<div class="live-line">' + (structured ? '<b>Done</b> ' : '') + doneHtml + '</div>' : '') +
       renderStages(c) +
       (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
-      (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
+      (c.decision_kind ? renderApproval(c) : c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
       (item && c.answer && !c.live_line ? '<div class="live-line">' + e(c.answer) + '</div>' : '') +
-      (c.question_id
+      (c.question_id && !c.decision_kind
         ? form(
             "/api/questions/" + c.question_id + "/answer",
             c.options
@@ -556,7 +593,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           ) +
           form(
             "/api/questions/" + c.question_id + "/answer",
-            '<input type="hidden" name="freeText" value="1"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
+            '<input type="hidden" name="freeText" value="1"><div class="voice-input"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer">' + mic + '</div><button>Answer</button>',
           )
         : "") +
       (c.next_step ? '<div class="card-next" title="' + e(c.next_step) + '"><b>Next</b> ' + e(c.next_step) + '</div>' : '') +
@@ -569,7 +606,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       (note ? '<div class="owner-note">' + e(note.body) + ' <small>' + (note.read ? 'Read' : 'Sent') + '</small></div>' : '') +
       (canRequestContext && c.kind === "thread" && c.status !== "done" ?
         form("/api/cards/" + c.id + "/messages",
-          '<input aria-label="' + noteLabel + '" name="body" required maxlength="2000" placeholder="' + noteLabel + '">' +
+          '<div class="voice-input"><input aria-label="' + noteLabel + '" name="body" required maxlength="2000" placeholder="' + noteLabel + '">' + mic + '</div>' +
           '<button>Send</button><small role="alert"></small>') : '') +
       (isStale(c)
         ? staleMark(c.updated_at, now) : '') +
@@ -629,7 +666,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           "</header>" +
           '<div id="answer-banner" class="answer-banner" role="alert" hidden><span class="answer-banner-text"></span><button type="button" class="answer-banner-dismiss" aria-label="Dismiss">&times;</button></div>' +
           (streamView ? '<main class="stream-view" aria-label="Stream"' : '<main class="board-columns" aria-label="Work board"') +
-          ' data-now="' + e(String(now)) + '">' +
+          (key && endpoint ? ' data-transcribe="/api/transcribe"' : '') + ' data-now="' + e(String(now)) + '">' +
           (streamView ? renderStream() : columns.map(renderColumn).join("")) +
           '</main><details class="board-details"><summary>Connected apps (' + bots.length + ')</summary><div class="board-panel">' +
           (bots.length ? "" : "<p>No apps connected yet.</p>") +
@@ -661,7 +698,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     res
       .type("js")
       .send(
-        `document.querySelector('.get-started-dialog')?.showModal();
+        `${voiceJs}
+        document.querySelector('.get-started-dialog')?.showModal();
         document.querySelectorAll('.setup-block').forEach(block => {
           const copy = block.querySelector('.copy-button');
           const code = block.querySelector('pre code');
@@ -707,15 +745,30 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           composer.querySelector('form').reset();
           composer.querySelector('[role=alert]').textContent = '';
         });
+        main.addEventListener('click', event => {
+          const button = event.target.closest('[data-show]');
+          if (!button) return;
+          const form = button.form;
+          const mode = button.dataset.show;
+          form.reset();
+          form.querySelector('[role=alert]').textContent = '';
+          for (const group of form.querySelectorAll('fieldset')) {
+            group.hidden = group.disabled = group.dataset.mode !== mode;
+          }
+          form.closest('article').querySelector('.proposal').hidden = mode === 'edit';
+          form.querySelector('fieldset:enabled :is(textarea,button)').focus();
+        });
         const postedForms = new Set();
         let newTaskForm;
         document.addEventListener('submit', async event => {
           const form = event.target;
           const task = composer.contains(form);
-          if (!task && !form.matches('form[action$="/messages"]')) return;
+          const approval = form.matches('form[action$="/decision"]');
+          if (!task && !approval && !form.matches('form[action$="/messages"]')) return;
           event.preventDefault();
           if (form.ariaBusy === 'true') return;
-          const { csrf, ...fields } = Object.fromEntries(new FormData(form));
+          const { csrf, ...fields } = Object.fromEntries(new FormData(form, event.submitter));
+          if (form.querySelector('input[data-voice]')) fields.source = 'voice';
           if (task) {
             const name = form.querySelector('input:checked').dataset.name;
             if (name) fields.bot_name = name;
@@ -724,7 +777,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const error = form.querySelector('[role=alert]');
           error.textContent = '';
           form.ariaBusy = 'true';
-          for (const control of form.elements) control.disabled = true;
+          const controls = Array.from(form.elements).filter(control => !control.disabled);
+          for (const control of controls) control.disabled = true;
           try {
             const response = await fetch(form.action, {
               method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
@@ -743,7 +797,13 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               newTaskForm = 'form[action="/api/cards/' + result.workstream_id + '/messages"]';
               composer.close();
             }
-            if (main.matches('.board-columns')) {
+            if (approval) {
+              const article = form.closest('article');
+              article.querySelector('.proposal').hidden = false;
+              form.replaceWith('Decision recorded');
+              article.closest('dialog')?.close();
+              if (main.matches('.board-columns')) postedForms.add('#' + article.id);
+            } else if (main.matches('.board-columns')) {
               postedForms.add(task ? newTaskForm : 'form[action="' + form.getAttribute('action') + '"]');
             }
           } catch {
@@ -751,7 +811,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             return;
           } finally {
             form.removeAttribute('aria-busy');
-            for (const control of form.elements) control.disabled = false;
+            for (const control of controls) control.disabled = false;
           }
           signal();
         });
@@ -817,7 +877,13 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             '; Path=/; SameSite=Lax; Max-Age=31536000' +
             (location.protocol === 'https:' ? '; Secure' : '');
           toggle.setAttribute('aria-checked', String(on));
-          if (toggle === streamToggle) doneToggle.disabled = !on;
+          if (toggle === streamToggle) {
+            doneToggle.disabled = !on;
+            if (url.searchParams.has('item')) {
+              url.searchParams.delete('item');
+              history.replaceState(history.state, '', url);
+            }
+          }
           toggle.closest('dialog').close();
           signal();
         }));
@@ -1236,13 +1302,15 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
         };
         const switching = () => main.matches('.stream-view') !== (streamToggle.getAttribute('aria-checked') === 'true');
         const draftFields = 'input[name=answer],input[name=body]';
-        const hasDraft = () => Array.from(main.querySelectorAll(draftFields)).some(input => input.value);
+        const approvalDraft = 'fieldset[data-mode=choose][hidden]';
+        const hasDraft = () => main.querySelector(approvalDraft) || Array.from(main.querySelectorAll(draftFields)).some(input => input.value);
         const blocked = (allowCard = false) => {
-          if (document.querySelector('form[aria-busy=true]')) return true;
+          if (document.querySelector('form[aria-busy=true],.mic[aria-pressed=true]')) return true;
           const dialog = document.querySelector('dialog[open]');
           if (dialog) {
             const note = dialog.querySelector('input[name=body]');
-            return !allowCard || !dialog.matches('.stream-dialog') || note?.value || note === document.activeElement;
+            return !allowCard || !dialog.matches('.stream-dialog') || dialog.querySelector(approvalDraft) ||
+              note?.value || note === document.activeElement;
           }
           return document.querySelector('input:focus:not(.stream-dialog input),button:focus-visible:not(.settings-button,.new-task,.stream-pause,.stream-item,.stream-dialog button),.copy-button.copied,.live-line :focus') ||
             (!switching() && (document.querySelector('details[open]:not(dialog *,.result,.history)') || window.getSelection()?.toString() ||
@@ -1304,7 +1372,12 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const next = columns.querySelector(selector)?.closest('article');
             if (!next) continue;
             const form = main.querySelector(selector);
-            if (form) {
+            if (form?.matches('article')) {
+              const column = form.closest('.board-column');
+              form.remove();
+              column.querySelector('.count').textContent = column.querySelectorAll('article').length;
+            }
+            if (form?.matches('form')) {
               const receipt = next.querySelector('.owner-note');
               if (receipt) {
                 form.closest('article').querySelector('.owner-note')?.remove();
@@ -1330,7 +1403,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           postedForms.clear();
           const preference = streamPreference();
           try {
-            const response = await fetch('/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
+            const response = await fetch(url.searchParams.has('item') ? '/' + url.search : '/', {credentials: 'same-origin', headers: {accept: 'text/html'}});
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
             const columns = doc.querySelector('main[data-now]');
             const bots = doc.querySelector('.board-details .board-panel');
@@ -1386,12 +1459,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             const focusedLabel = document.activeElement?.classList.contains('column-cards') ? document.activeElement.getAttribute('aria-label') : null;
             const scrollTops = new Map(Array.from(main.querySelectorAll('.column-cards'),
               column => [column.getAttribute('aria-label'), column.scrollTop]));
+            // Keep the actual editor when switching layouts or refreshing a closed Stream dialog.
+            for (const group of main.querySelectorAll(approvalDraft)) {
+              const article = group.closest('article');
+              const target = columns.querySelector('#' + article.id + ' form[action$="/decision"]');
+              if (!target) continue;
+              target.closest('article').querySelector('.proposal').hidden = article.querySelector('.proposal').hidden;
+              target.replaceWith(group.form);
+            }
             // Carry drafts only to the same question or card across layouts.
             for (const draft of main.querySelectorAll(draftFields)) {
               if (!draft.value) continue;
               const action = draft.form.getAttribute('action');
               const target = columns.querySelector('form[action="' + action + '"] input[name=' + draft.name + ']');
-              if (target) target.value = draft.value;
+              if (target) {
+                target.value = draft.value;
+                if (draft.hasAttribute('data-voice')) target.dataset.voice = '';
+              }
             }
             const restorePanels = keepPanels(main, columns);
             if (main.matches('.stream-view') && columns.matches('.stream-view')) {
@@ -1562,8 +1646,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
     keyGenerator: (_req, res) => res.locals.s.csrf,
     legacyHeaders: false,
   });
+  if (key && endpoint) mountTranscription(app, ownerPosts, endpoint, key);
+  const source = z.enum(["typed", "voice"]).default("typed");
   const message = z.object({
-    body: required(2000), source: z.enum(["typed", "voice"]).default("typed"),
+    body: required(2000), source,
   });
   app.post("/api/cards/:id/messages", ownerPosts, async (req, res) => {
     const parsed = message.safeParse(req.body);
@@ -1597,7 +1683,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
   });
   const task = z.object({
     bot_id: z.uuid(), bot_name: required(100).optional(),
-    title: subject, goal: required(200).optional(),
+    title: subject, goal: required(200).optional(), source,
   });
   app.post("/api/tasks", ownerPosts, async (req, res) => {
     const parsed = task.safeParse(req.body);
@@ -1622,9 +1708,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       if (!created) return;
       // Track delivery separately from the bot's first update on the card.
       await db.query(
-        `INSERT INTO owner_messages(workspace_id,card_id,bot_id,kind,body)
-         VALUES($1,$2,$3,'task',$4)`,
-        [w, created.id, bot_id, title],
+        `INSERT INTO owner_messages(workspace_id,card_id,bot_id,kind,body,source)
+         VALUES($1,$2,$3,'task',$4,$5)`,
+        [w, created.id, bot_id, title, parsed.data.source],
       );
       return created.id;
     });
@@ -1681,6 +1767,75 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       : "missing";
     res.redirect(303, state === "open" ? "/" : "/?answer=" + state);
   });
+  const decision = z.object({
+    decision: z.enum(["approve", "approve_edited", "reject"]),
+    edited_text: z.string().max(8000).refine(text => text.trim().length > 0).optional(),
+    reason: z.string().max(2000).trim().optional(),
+  }).refine(d => (d.decision === "approve_edited") === (d.edited_text !== undefined)
+    && (d.decision === "reject" || d.reason === undefined));
+  const saveAnswer = async (w: string, id: string, input: z.infer<typeof decision> | {
+    answer: string; freeText?: unknown; note?: unknown;
+  }) => {
+    const approval = "decision" in input;
+    const result = await tx(pool, async db => {
+      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
+      const { rows: [card] } = await db.query(
+        `SELECT c.id,c.kind,c.bot_id,q.id AS question_id
+         FROM questions q JOIN cards c ON c.workspace_id=q.workspace_id AND c.id=q.card_id
+         WHERE q.workspace_id=$1 AND q.answered_at IS NULL
+           AND ${approval ? "c.id=$2 AND c.kind='item' AND c.decision_kind='approval' AND c.status='input'"
+             : "q.id=$2 AND c.decision_kind IS NULL"} FOR UPDATE OF q`,
+        [w, id],
+      );
+      if (!card) return false;
+      const item = card.kind === "item";
+      let answer: string;
+      if (approval) {
+        answer = { approve: "Approved", approve_edited: "Approved with edits", reject: "Rejected" }[input.decision];
+        if (input.reason) answer += "\n\n" + input.reason;
+      } else {
+        answer = input.answer;
+        if (item && (input.freeText || (answer !== "Okay" && answer !== "Dismiss"))) {
+          answer = "Note\n\n" + answer;
+        } else if (item) {
+          const note = clean.pipe(z.string().max(2000)).optional().safeParse(input.note);
+          if (!note.success) return "invalid";
+          if (note.data) answer += "\n\n" + note.data;
+        }
+      }
+      const result = await db.query(
+        `UPDATE questions q SET answer=$3,decision=$4,edited_text=$5,answered_at=statement_timestamp()
+         FROM cards c WHERE q.workspace_id=$1 AND q.id=$2 AND q.card_id=c.id
+         AND (c.expires_at IS NULL OR c.expires_at>statement_timestamp())`,
+        [w, card.question_id, answer, approval ? input.decision : null, approval ? input.edited_text : null],
+      );
+      if (!result.rowCount) return false;
+      await db.query(
+        "UPDATE cards SET status=$3,done_at=CASE WHEN $3='done' THEN statement_timestamp() END,updated_at=statement_timestamp() WHERE workspace_id=$1 AND id=$2 AND status='input' RETURNING record_mcp_event(cards,'card.answered')",
+        [w, card.id, item ? "done" : "progress"],
+      );
+      if (approval) await db.query(
+        `INSERT INTO owner_messages(workspace_id,card_id,bot_id,kind,body)
+         VALUES($1,$2,$3,'approval_decision','Call get_decisions for this item.')`,
+        [w, card.id, card.bot_id],
+      );
+      await notifyBoard(db, w);
+      return { question: card.question_id };
+    });
+    if (result === "invalid" || !result) return result;
+    void pushAnswer(pool, w, result.question);
+    return true;
+  };
+  app.post("/api/items/:id/decision", ownerPosts, async (req, res) => {
+    const parsed = decision.safeParse(req.body);
+    const id = z.uuid().safeParse(req.params.id);
+    if (!parsed.success || !id.success) {
+      res.sendStatus(400);
+      return;
+    }
+    const ok = await saveAnswer(res.locals.s.workspace_id, id.data, parsed.data);
+    finish(req, res, ok === true);
+  });
   app.post("/api/questions/:id/answer", async (req, res) => {
     const a = required(2000).safeParse(req.body?.answer);
     const browserForm = req.is("application/x-www-form-urlencoded") && req.accepts(["json", "html"]) === "html";
@@ -1694,37 +1849,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       return;
     }
     const w = res.locals.s.workspace_id;
-    const ok = await tx(pool, async (db) => {
-      await db.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [w]);
-      const card = (await db.query(
-        "SELECT c.id,c.kind FROM questions q JOIN cards c ON c.id=q.card_id WHERE q.workspace_id=$1 AND q.id=$2 AND q.answered_at IS NULL FOR UPDATE OF q",
-        [w, req.params.id],
-      )).rows[0];
-      if (!card) return false;
-      const item = card.kind === "item";
-      let answer = a.data;
-      if (item && (req.body.freeText || (answer !== "Okay" && answer !== "Dismiss"))) {
-        answer = "Note\n\n" + answer;
-      } else if (item) {
-        const note = clean.pipe(z.string().max(2000)).optional().safeParse(req.body.note);
-        if (!note.success) return "invalid";
-        if (note.data) answer += "\n\n" + note.data;
-      }
-      const result = await db.query(
-        `UPDATE questions q SET answer=$3,answered_at=statement_timestamp()
-         FROM cards c WHERE q.workspace_id=$1 AND q.id=$2 AND q.card_id=c.id
-         AND (c.expires_at IS NULL OR c.expires_at>statement_timestamp())`,
-        [w, req.params.id, answer],
-      );
-      if (!result.rowCount) return false;
-      await db.query(
-        "UPDATE cards SET status=$3,done_at=CASE WHEN $3='done' THEN statement_timestamp() END,updated_at=statement_timestamp() WHERE workspace_id=$1 AND id=$2 AND status='input' RETURNING record_mcp_event(cards,'card.answered')",
-        [w, card.id, item ? "done" : "progress"],
-      );
-      await notifyBoard(db, w);
-      return true;
-    });
-    if (ok === true) void pushAnswer(pool, w, req.params.id);
+    const ok = await saveAnswer(w, req.params.id, { answer: a.data, freeText: req.body.freeText, note: req.body.note });
     if (ok === "invalid") {
       res.sendStatus(400);
       return;

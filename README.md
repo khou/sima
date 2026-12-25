@@ -33,7 +33,7 @@ Migrations run on startup. Data lives in the `sima-db` Docker volume.
 
 ## Run without Docker
 
-You need Node 24 and Postgres. sima is developed and tested on Postgres 16. It uses `gen_random_uuid()`, which is built in from Postgres 13.
+You need Node 24 and Postgres 15 or later. sima is developed and tested on Postgres 16. Migration 023 uses [column-specific foreign key cleanup](https://www.postgresql.org/docs/15/sql-createtable.html) to keep revisions when the original item is deleted.
 
 ```sh
 createdb sima
@@ -57,6 +57,8 @@ npm start
 | `DATABASE_SSL` | no | Defaults to `verify-full` for non-local hosts and `disable` for localhost, 127.0.0.1, ::1, and Unix sockets. Use `disable` only for a local database or on a private network without TLS. For a private CA, set `NODE_EXTRA_CA_CERTS` to its PEM file. | `verify-full` |
 | `SIMA_PUSH_KEY` | no | Base64-encoded 32-byte key for Grok Bot and MCP webhooks. Use the same key on all machines. | `openssl rand -base64 32` |
 | `SIMA_PUSH_DISABLED` | no | Set to `1` to stop the Grok Bot relay and its stale timer. MCP Events stays active. | `1` |
+| `SIMA_TRANSCRIBE_URL` | no | Full URL of an OpenAI-compatible transcription endpoint that accepts `gpt-transcribe`. Requires the key below. | |
+| `SIMA_TRANSCRIBE_API_KEY` | no | Secret bearer token for the optional transcription endpoint. | |
 | `PUBLIC_URL` | yes | The public base URL, also the OAuth issuer. It must be `https://`, except `http://localhost` and `http://127.0.0.1`. No path, query or trailing slash. Changing it disconnects bots. | `https://sima.example.com` |
 | `GITHUB_CLIENT_ID` | yes | GitHub OAuth app client ID. | |
 | `GITHUB_CLIENT_SECRET` | yes | GitHub OAuth app client secret. | |
@@ -106,6 +108,20 @@ On an open workstream, use **Send a note** to give the bot an instruction of up 
 Choose **New task**, pick a connected app or a bot named on its cards, and enter a title. If two apps have the same name, match the ID beside the name with the one in **Connected apps**. The title and optional goal can each have up to 200 characters. The card waits in **In progress** until the bot calls `update` or `set_status`. After 30 minutes without an update, the usual stale reminder applies.
 
 Bots can use `check_answers` even without push or a subscription. Read `owner_messages` and `new_tasks` on every successful tool response. Handle each ID once, since the next matching response can repeat it. Use the supplied workstream ID for a new task.
+
+## Review a proposal
+
+An approval in **Needs your input** shows the proposed action and the full draft. Choose **Approve**, **Edit** followed by **Approve with edits**, or **Reject** with an optional reason. The card moves to Done. Sima records the choice. Only the bot can take the action.
+
+Bots use `post_item` with `decision_kind: "approval"`, an `action` title and up to 8,000 characters in `artifact`. Set `revision_of` to link a previous item. Read `get_decisions`, use `edited_text` for `approve_edited`, and call `ack_decision` after handling the item once. An approval also appears in `owner_messages` with the item ID in `workstream_id`. Ordinary items keep **Okay**, **Dismiss** and free-text answers.
+
+## Dictate a draft
+
+Hold the microphone beside a note, answer, task title or goal. Release it to stop. You can also tap twice, once to start and once to stop, or use Enter or Space on the button. Review the text before submitting it. Dictation never submits the form.
+
+By default the browser recognizes speech in its own language and may send audio to its speech service. Sima needs no key for this. On browsers without recognition, typing still works and the microphone stays hidden unless you configure both transcription settings above and the browser supports recording.
+
+With the fallback enabled, Sima forwards recorded clips to the configured provider. Use HTTPS and check the provider's retention policy. Sima keeps audio only in memory during transcription. Each clip is limited to 60 seconds and 5 MB, with 20 requests per workspace per minute.
 
 ## MCP Events
 

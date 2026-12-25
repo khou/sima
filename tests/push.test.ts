@@ -210,6 +210,30 @@ describe("workspace relay", () => {
     expect((await call(client, "check_answers", { name: "Dots" })).unread_answers[0].answer).toBe("private");
   });
 
+  test("approval decisions wake the owner once without sending proposals, edits or reasons", async () => {
+    const { human, client } = await active(64);
+    for (const body of [
+      { decision: "approve" },
+      { decision: "approve_edited", edited_text: "Private edit" },
+      { decision: "reject", reason: "Private reason" },
+    ]) {
+      const { item_id } = (await call(client, "post_item", {
+        name: "A", routine: "Drafts", ask: "Review?", artifact: "Private proposal",
+        decision_kind: "approval", action: "Publish draft",
+      })).result;
+      const decide = () => f.api(human, "/items/" + item_id + "/decision", body);
+      expect((await decide()).status).toBe(200);
+      expect((await decide()).status).toBe(404);
+      await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      const push = JSON.parse(String(post.mock.calls[0][0].body));
+      expect(push).toMatchObject({ event: "answer", card_id: item_id, owner: "A", hint: expect.stringContaining("get_decisions") });
+      const { rows } = await f.pool.query("SELECT * FROM mcp_events WHERE card_id=$1", [item_id]);
+      expect(rows).toMatchObject([{ name: "card.answered", status: "done", owner: "A" }]);
+      expect(JSON.stringify([push, rows])).not.toContain("Private");
+      post.mockClear();
+    }
+  });
+
   test("tasks and notes wake only listed owners without sending card or note text", async () => {
     const { human, client, id } = await active(63);
     for (const name of ["Other", "A"]) {

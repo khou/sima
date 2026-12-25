@@ -64,6 +64,7 @@ const canClaimCard = `($5::text IS NULL OR $5=COALESCE(bot_name,(SELECT name FRO
     SELECT 1 FROM owner_messages WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND delivered_at IS NULL
   ))))`;
 const cardOwnerScope = (parameter: number) => `CASE WHEN $${parameter}::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$${parameter} END`;
+const itemNote = (answer: string) => answer.split("\n\n").slice(1).join("\n\n") || null;
 export function mountMcp(
   app: Express,
   pool: pg.Pool,
@@ -198,7 +199,7 @@ export function mountMcp(
               uri: "sima://schema",
               text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, goal, summary, next_step, deliverable, deliverable_at, stages, stage_index, stage_updated_at, status_requested_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at, assigned_at, assigned_seen_at. Owner messages: id, workspace_id, card_id, bot_id, kind, body, source, created_at, delivered_at, sent_call. " +
                 "Card history (latest 100 per card): id, workspace_id, card_id, author, line, goal, summary, next_step, status, stage, created_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
-                "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. An answer or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
+                "\nItem cards add artifact, artifact_type, expires_at, dedupe_key, acked_at, decision_kind, action, proposal_revision and revision_of. Approval questions add decision and edited_text. post_item creates an item in Needs your input. An answer or expiry moves it to Done for 7 days. Read get_decisions and use ack_decision after handling each item once. Approval decisions also appear in owner_messages.",
             },
           ],
         }),
@@ -217,14 +218,17 @@ export function mountMcp(
         // HTTP request share a call ID, just as they do for unread answers.
         const { rows } = await db.query(
           `WITH pending AS NOT MATERIALIZED (
-             SELECT m.id AS message_id,m.card_id AS workstream_id,c.subject,c.goal,m.kind,m.body,m.created_at,m.sent_call
+             SELECT m.id AS message_id,m.card_id AS workstream_id,c.subject,c.goal,m.kind,m.body,m.created_at,m.sent_call,
+               c.decision_kind,q.decision AS decision_action,q.edited_text,q.answer
              FROM owner_messages m JOIN cards c ON c.workspace_id=m.workspace_id AND c.bot_id=m.bot_id AND c.id=m.card_id
              JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
+             LEFT JOIN questions q ON q.workspace_id=m.workspace_id AND q.bot_id=m.bot_id AND q.card_id=m.card_id
+               AND q.decision IS NOT NULL AND m.kind='approval_decision'
              WHERE m.workspace_id=$1 AND m.bot_id=$2 AND (m.delivered_at IS NULL OR m.sent_call=$3)
-               AND c.kind='thread' AND ${cardOwnerScope(4)}
+               AND (c.kind='thread' OR (q.decision IS NOT NULL AND c.acked_at IS NULL)) AND ${cardOwnerScope(4)}
                AND (m.kind<>'task' OR (c.assigned_at IS NOT NULL AND c.assigned_seen_at IS NULL AND c.status<>'done'))
            )
-           (SELECT * FROM pending WHERE kind='follow_up' ORDER BY created_at,message_id LIMIT 50)
+           (SELECT * FROM pending WHERE kind<>'task' ORDER BY created_at,message_id LIMIT 50)
            UNION ALL
            (SELECT * FROM pending WHERE kind='task' ORDER BY created_at,message_id LIMIT 50)
            ORDER BY created_at,message_id`,
@@ -238,7 +242,8 @@ export function mountMcp(
         );
         if (rows.some(row => row.kind === "follow_up" && !row.sent_call)) await notifyBoard(db, w);
         return {
-          owner_messages: rows.filter(row => row.kind === "follow_up").map(({ goal, sent_call, ...note }) => note),
+          owner_messages: rows.filter(row => row.kind !== "task").map(({ goal, sent_call, decision_kind, decision_action, edited_text, answer, ...note }) =>
+            decision_kind ? { ...note, decision_kind, decision_action, edited_text, note: itemNote(answer) } : note),
           new_tasks: rows.filter(row => row.kind === "task").map(({ workstream_id, subject, goal, created_at }) =>
             ({ workstream_id, subject, goal, created_at })),
         };
@@ -285,7 +290,7 @@ export function mountMcp(
               if (data === undefined || typeof data === "string")
                 return { error: data ?? "not found", unread_answers: [], context_requests: [] };
               const callerName = "name" in input ? args.name : undefined;
-              // Only notes and tasks infer a missing name from the card. Answers keep their original scope.
+              // Only owner input infers a missing name from the card. Answers keep their original scope.
               const ownerName = callerName === undefined && "workstream_id" in input
                 ? (await db.query(
                     "SELECT bot_name FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3",
@@ -567,18 +572,35 @@ export function mountMcp(
       const timestamp = z.iso.datetime({ offset: true });
       tool(
         "post_item",
-        "Post an artifact from a routine for a decision. Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. Returns item_id. Reuse a dedupe_key to get the same open item. " + markdown,
+        "Post an artifact from a routine for a decision. Name one action in the ask. For example, ask 'Merge PR #42?', 'Apply this config?' or 'Send this email?'. Okay approves only that action. For an editable proposal, set decision_kind to approval and supply action as its title. Use revision_of to link an earlier item of yours. Returns item_id. Reuse a dedupe_key to get the same open item. " + markdown,
         {
           name: required(100),
           routine: required(40),
           ask: subject.refine(value => !/[\r\n\u2028\u2029]/.test(value)),
-          artifact: required(2000),
+          artifact: z.string().refine(s => !s.includes("\0") && !!s.trim()).describe("Up to 2000 characters, or 8000 for approval proposals."),
+          decision_kind: z.literal("approval").optional(),
+          action: cardText(80),
+          revision_of: id.optional(),
           artifact_type: required(40).optional(),
           links: z.array(required(2000).pipe(z.url()).refine(url => /^https?:\/\/[^\s]+$/i.test(url) && !/&(?:#|[a-z][a-z0-9]*;)/i.test(url))).max(10).optional(),
           expires_at: timestamp.optional(),
           dedupe_key: required(200).optional(),
         },
         async (db, a) => {
+          const approval = a.decision_kind === "approval";
+          if (approval && !a.action) return "action required";
+          if (!approval && (a.action || a.revision_of)) return "action and revision_of require approval";
+          const artifact = approval ? a.artifact : a.artifact.trim();
+          if (artifact.length > (approval ? 8000 : 2000)) return "artifact too long";
+          let revision = 0;
+          if (a.revision_of) {
+            const prior = (await db.query(
+              "SELECT proposal_revision FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND bot_name=$3 AND id=$4 AND kind='item' FOR KEY SHARE",
+              [w, b, a.name, a.revision_of],
+            )).rows[0];
+            if (!prior) return "not found";
+            revision = prior.proposal_revision + 1;
+          }
           if (a.dedupe_key) {
             await expireItems(db, w);
             const existing = (await db.query(
@@ -588,17 +610,19 @@ export function mountMcp(
             if (existing) return existing;
           }
           const item = (await db.query(
-            `INSERT INTO cards(workspace_id,bot_id,bot_name,creator_kind,creator_name,kind,status,subject,project,artifact,artifact_type,expires_at,dedupe_key)
-             VALUES($1,$2,$3,'bot',$3,'item','input',$4,$5,$6,$7,$8,$9) RETURNING id AS item_id`,
-            [w, b, a.name, a.ask, a.routine, a.artifact, a.artifact_type, a.expires_at, a.dedupe_key],
+            `INSERT INTO cards(workspace_id,bot_id,bot_name,creator_kind,creator_name,kind,status,subject,project,artifact,artifact_type,expires_at,dedupe_key,
+                               decision_kind,action,revision_of,proposal_revision)
+             VALUES($1,$2,$3,'bot',$3,'item','input',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id AS item_id`,
+            [w, b, a.name, a.action ?? a.ask, a.routine, artifact, a.artifact_type, a.expires_at, a.dedupe_key,
+              a.decision_kind, a.action, a.revision_of, revision],
           )).rows[0];
           const links = a.links?.map(link => {
             const url = new URL(link);
             const destination = url.href.replaceAll("(", "%28").replaceAll(")", "%29").replaceAll("'", "%27");
             return "- [" + url.host.replace(/[\[\]]/g, "") + "](" + destination + ")";
           });
-          const context = links?.length ? a.artifact + "\n\n" + links.join("\n") : a.artifact;
-          await insertQuestion(db, item.item_id, a.ask, ["Okay", "Dismiss"], context);
+          const context = links?.length ? artifact + "\n\n" + links.join("\n") : artifact;
+          await insertQuestion(db, item.item_id, a.ask, approval ? [] : ["Okay", "Dismiss"], context);
           return item;
         },
       );
@@ -607,19 +631,21 @@ export function mountMcp(
         AND q.workspace_id=c.workspace_id AND q.card_id=c.id AND q.answered_at IS NOT NULL AND q.answer<>'bot removed'`;
       tool(
         "get_decisions",
-        "Read your unacknowledged item decisions, optionally after an ISO timestamp. Each has item_id, decision (okay, dismiss, expired or null), note and decided_at. A free-text answer sets decision to null and puts the text in note. A context request on an item arrives in context_requests; call add_context with the item_id as workstream_id.",
+        "Read your unacknowledged item decisions, optionally after an ISO timestamp. Each has item_id, decision (okay, dismiss, expired or null), note and decided_at. A free-text answer sets decision to null and puts the text in note. For decision_kind approval use decision_action. On approve_edited use edited_text instead of the proposal. Only approve or approve_edited authorizes the action. A rejection reason is in note. A context request on an item arrives in context_requests; call add_context with the item_id as workstream_id.",
         { name: required(100), since: timestamp.optional() },
         async (db, a) => {
           await expireItems(db, w);
           const { rows } = await db.query(
-            `SELECT c.id AS item_id,q.answer,to_char(q.answered_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS decided_at
+            `SELECT c.id AS item_id,c.decision_kind,q.decision AS decision_action,q.edited_text,q.answer,
+               to_char(q.answered_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS decided_at
              FROM cards c,bots b,questions q WHERE ${decidedItem} AND c.acked_at IS NULL
                AND ($4::timestamptz IS NULL OR q.answered_at>$4) ORDER BY q.answered_at,c.id`,
             [w, b, a.name, a.since],
           );
-          return rows.map(({ item_id, answer, decided_at }) => {
-            const [decision, ...note] = answer.split("\n\n");
-            return { item_id, decision: decision === "Note" ? null : decision.toLowerCase(), note: note.join("\n\n") || null, decided_at };
+          return rows.map(({ item_id, answer, decided_at, decision_kind, decision_action, edited_text }) => {
+            const [decision] = answer.split("\n\n", 1);
+            return { item_id, decision: decision_action || decision === "Note" ? null : decision.toLowerCase(),
+              note: itemNote(answer), decided_at, ...(decision_kind ? { decision_kind, decision_action, edited_text } : {}) };
           });
         },
       );
@@ -659,8 +685,8 @@ export function mountMcp(
           return { message: "Avatar saved" };
         },
       );
-      // Sweepers can remind another owner by ID without seeing task text.
-      const sweepSubject = `CASE WHEN c.assigned_at IS NULL OR (c.bot_id=$2 AND ${cardOwnerScope(3)})
+      // Sweepers can remind another owner by ID without seeing task or approval text.
+      const sweepSubject = `CASE WHEN (c.assigned_at IS NULL AND c.decision_kind IS NULL) OR (c.bot_id=$2 AND ${cardOwnerScope(3)})
         THEN c.subject ELSE '' END AS subject`;
       tool(
         "list_stale_cards",
@@ -684,7 +710,7 @@ export function mountMcp(
              WHERE workspace_id=$1 AND answered_at IS NOT NULL AND sent_call IS NULL AND delivered_at IS NULL
              UNION ALL
              SELECT card_id,bot_id,created_at,NULL FROM owner_messages
-             WHERE workspace_id=$1 AND kind='follow_up' AND sent_call IS NULL AND delivered_at IS NULL
+             WHERE workspace_id=$1 AND kind<>'task' AND sent_call IS NULL AND delivered_at IS NULL
              UNION ALL
              SELECT id,bot_id,assigned_at,NULL FROM cards WHERE workspace_id=$1 AND assigned_at IS NOT NULL
                AND assigned_seen_at IS NULL AND status<>'done'
@@ -692,7 +718,7 @@ export function mountMcp(
            SELECT c.id AS workstream_id,${sweepSubject},COALESCE(c.bot_name,b.name) AS bot_name,min(q.answered_at) AS answered_at
            FROM waiting q JOIN cards c ON c.workspace_id=$1 AND c.id=q.card_id AND c.bot_id=q.bot_id
            JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id
-           WHERE NOT b.removed AND c.kind<>'item'
+           WHERE NOT b.removed AND (c.kind<>'item' OR (c.decision_kind='approval' AND q.question_id IS NULL AND c.acked_at IS NULL))
            GROUP BY c.id,b.name,q.question_id ORDER BY min(q.answered_at),q.question_id,c.id`,
           [w, b, a.name],
         )).rows,

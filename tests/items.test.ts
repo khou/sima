@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
 import { expect, test } from "vitest";
-import { cleanup } from "../src/db.js";
-import { call, fixture } from "./helpers.js";
+import { cleanup, migrate } from "../src/db.js";
+import { call, callSweepTool, fixture } from "./helpers.js";
 
 const f = fixture();
 const name = "Marketing";
@@ -12,6 +12,99 @@ const item = {
   artifact_type: "draft", links: ["https://example.com/post", "https://example.org/info?filter[]=*"],
   dedupe_key: "post-1",
 };
+const approval = { ...item, decision_kind: "approval", action: "Publish draft" };
+
+test("023 applies to a fresh database and preserves existing items when upgrading from 022", async () => {
+  const h = await f.human(11);
+  const { client } = await f.bot(h);
+  await call(client, "post_item", item);
+  const [before] = (await f.board(h)).cards;
+  expect(before).toMatchObject({ decision_kind: null, action: null, proposal_revision: 0, revision_of: null });
+  await f.pool.query(`
+    ALTER TABLE questions DROP COLUMN decision, DROP COLUMN edited_text;
+    ALTER TABLE cards DROP COLUMN decision_kind, DROP COLUMN action, DROP COLUMN proposal_revision, DROP COLUMN revision_of;
+    DELETE FROM schema_migrations WHERE name='023_approvals.sql'`);
+  await migrate(f.pool);
+  expect((await f.board(h)).cards).toEqual([before]);
+  expect((await f.api(h, "/questions/" + before.question_id + "/answer", { answer: "Okay" })).status).toBe(200);
+  expect((await call(client, "get_decisions", { name })).result).toEqual([
+    { item_id: before.id, decision: "okay", note: null, decided_at: expect.any(String) },
+  ]);
+});
+
+test("post_item keeps the full approval text, validates revisions and preserves them after cleanup", async () => {
+  const h = await f.human(12);
+  const { client } = await f.bot(h);
+  const artifact = "    " + "x".repeat(7995) + "\n";
+  expect((await client.callTool({ name: "post_item", arguments: { ...approval, artifact } })).isError).toBeFalsy();
+  const [card] = (await f.board(h)).cards;
+  const item_id = card.id;
+  expect(card).toMatchObject({
+    kind: "item", status: "input", subject: approval.action, action: approval.action, artifact,
+    decision_kind: "approval", proposal_revision: 0, revision_of: null,
+  });
+  const revision = { ...approval, dedupe_key: "next", revision_of: item_id };
+  const other = await f.bot(h, "Second");
+  const foreign = await f.bot(await f.human(13));
+  for (const [caller, owner] of [[client, "Sales"], [other.client, name], [foreign.client, name]] as const)
+    expect((await call(caller, "post_item", { ...revision, name: owner })).error).toBe("not found");
+  const thread = (await call(client, "start_workstream", { name, subject: "Draft" })).result.id;
+  for (const revision_of of [thread, randomUUID()])
+    expect((await call(client, "post_item", { ...revision, revision_of })).error).toBe("not found");
+  await f.pool.query("UPDATE cards SET expires_at=now() WHERE id=$1", [item_id]);
+  const [expired] = (await call(client, "get_decisions", { name })).result;
+  expect(expired).toMatchObject({ item_id, decision: "expired", decision_kind: "approval", decision_action: null, edited_text: null });
+  const next = (await call(client, "post_item", revision)).result.item_id;
+  expect((await f.board(h)).cards[0]).toMatchObject({ id: next, proposal_revision: 1, revision_of: item_id });
+  await f.pool.query("UPDATE cards SET done_at=now()-interval '8 days' WHERE id=$1", [item_id]);
+  await cleanup(f.pool);
+  expect((await f.board(h)).cards).toMatchObject([{ id: next, revision_of: null, proposal_revision: 1 }, { id: thread }]);
+});
+
+test("post_item rejects missing or oversized approval fields and keeps ordinary items limited to 2000", async () => {
+  const h = await f.human(14);
+  const { client } = await f.bot(h);
+  for (const args of [
+    { ...approval, action: undefined }, { ...approval, action: "  " }, { ...approval, action: "x".repeat(81) },
+    { ...approval, artifact: "x".repeat(8001) }, { ...approval, decision_kind: "unknown" },
+    { ...item, action: "Publish" }, { ...item, revision_of: randomUUID() }, { ...item, artifact: "x".repeat(2001) },
+  ]) expect((await client.callTool({ name: "post_item", arguments: args })).isError).toBe(true);
+  expect((await f.board(h)).cards).toHaveLength(0);
+});
+
+test("approval decisions reach only the owner twice and stay in get_decisions until acknowledgment", async () => {
+  const h = await f.human(15);
+  const { client } = await f.bot(h);
+  const other = await f.bot(h, "Other");
+  const foreign = await f.bot(await f.human(16));
+  const check = () => call(client, "check_answers", { name });
+  const sweep = async () => (await callSweepTool(other.client, "list_unhandled_answers", name)).unhandled_answers;
+  for (const { decision, edited_text, reason } of [
+    { decision: "approve" }, { decision: "approve_edited", edited_text: "    Revised\n" },
+    { decision: "reject", reason: "Wait.\n\nRevise the introduction." }, { decision: "reject" },
+  ]) {
+    const { item_id } = (await call(client, "post_item", approval)).result;
+    expect((await f.api(h, "/items/" + item_id + "/decision", { decision, edited_text, reason })).status).toBe(200);
+    const fields = { decision_kind: "approval", decision_action: decision, edited_text: edited_text ?? null, note: reason ?? null };
+    expect(await sweep()).toMatchObject([{ workstream_id: item_id, bot_name: name, subject: "" }]);
+    expect((await callSweepTool(foreign.client, "list_unhandled_answers")).unhandled_answers).toEqual([]);
+    for (const [caller, owner] of [[client, "Sales"], [other.client, name], [foreign.client, name]] as const) {
+      expect(await call(caller, "get_decisions", { name: owner })).toMatchObject({ result: [], owner_messages: [] });
+      expect((await call(caller, "ack_decision", { name: owner, item_id })).error).toBe("not found");
+    }
+    const first = await check();
+    expect(first.owner_messages).toMatchObject([{ workstream_id: item_id, kind: "approval_decision", ...fields }]);
+    expect(first.unread_answers).toEqual([]);
+    expect(await sweep()).toEqual([]);
+    expect((await check()).owner_messages).toEqual(first.owner_messages);
+    expect((await check()).owner_messages).toEqual([]);
+    expect((await call(client, "get_decisions", { name })).result).toEqual([
+      { item_id, decision: null, decided_at: expect.any(String), ...fields },
+    ]);
+    expect((await call(client, "ack_decision", { name, item_id })).result).toEqual({ item_id });
+    expect((await call(client, "get_decisions", { name })).result).toEqual([]);
+  }
+});
 
 test("post_item creates one input card and one question per open key and owner", async () => {
   const h = await f.human(1);

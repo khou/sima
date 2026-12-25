@@ -215,7 +215,10 @@ async function main() {
     console.log("Tools: " + names.join(", "));
   });
   type ToolData = {
-    result: { id: string } | { id: string }[] | null;
+    result: { id?: string; item_id?: string } | {
+      item_id: string; decision: string | null; note: string | null; decided_at: string;
+      decision_kind?: string; decision_action?: string | null; edited_text?: string | null;
+    }[] | null;
     unread_answers: { id: string; answer: string }[];
     context_requests: { workstream_id: string; subject: string }[];
     owner_messages: { message_id: string; workstream_id: string; kind: string; body: string }[];
@@ -354,6 +357,48 @@ async function main() {
     const pickedUp = await cardHtml(workstream_id);
     check(pickedUp.includes("Writing the guide") && !pickedUp.includes(waiting), "Task was not picked up");
   });
+  cookies.set("sima_stream", "0"); // Include Done cards after each decision.
+  const item = { name: "Writer", routine: "Drafts", ask: "Publish this draft?", artifact: "**Draft** <script>proposal</script>" };
+  async function postItem(fields: Record<string, string> = {}) {
+    const { result } = await call("post_item", { ...item, ...fields });
+    check(result && !Array.isArray(result) && result.item_id, "Missing item ID");
+    const card = (await board()).cards.find(c => c.id === result.item_id);
+    check(card?.status === "input" && card.question_id, "Missing open item");
+    return card;
+  }
+  async function readDecision(id: string) {
+    check((await board()).cards.some(c => c.id === id && c.status === "done"), "Item did not move to Done");
+    const { result } = await call("get_decisions", { name: item.name });
+    const decision = Array.isArray(result) && result.find(d => d.item_id === id);
+    check(decision && decision.decided_at, "Missing item decision");
+    return decision;
+  }
+  await step("Legacy item keeps Okay, Dismiss and its original decision fields", async () => {
+    const card = await postItem();
+    const html = await cardHtml(card.id);
+    check(html.includes('value="Okay"') && html.includes('value="Dismiss"'), "Missing item choices");
+    await post("/api/questions/" + card.question_id + "/answer", { answer: "Okay", note: "Use the draft." });
+    const result = await readDecision(card.id);
+    check(result.decision === "okay" && result.note === "Use the draft.", "Wrong legacy decision");
+    check(Object.keys(result).sort().join(",") === "decided_at,decision,item_id,note", "Changed legacy decision shape");
+  });
+  for (const decision of ["approve", "approve_edited", "reject"]) {
+    await step("Approval from board to get_decisions: " + decision, async () => {
+      const action = "Publish <img src=x>";
+      const card = await postItem({ decision_kind: "approval", action });
+      const html = await cardHtml(card.id);
+      check(html.includes("<h3>Publish &lt;img src=x&gt;</h3>") && !html.includes(action), "Unsafe or missing action title");
+      check(html.includes("<strong>Draft</strong> &lt;script&gt;proposal&lt;/script&gt;") && !html.includes("<script>"), "Unsafe or missing proposal");
+      const body: Record<string, string> = { decision };
+      if (decision === "approve_edited") body.edited_text = "Use <script>edited</script>.";
+      if (decision === "reject") body.reason = "Remove <script>reason</script>.";
+      await post("/api/items/" + card.id + "/decision", body);
+      const result = await readDecision(card.id);
+      check(result.decision_kind === "approval" && result.decision_action === decision && result.decision === null, "Wrong approval decision");
+      check(result.edited_text === (body.edited_text ?? null) && result.note === (body.reason ?? null), "Wrong edited text or reason");
+      check(!(await cardHtml(card.id)).includes("<script>"), "Unsafe text on completed approval");
+    });
+  }
   await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
   await step("Final board columns", async () => {
     const data = await board();

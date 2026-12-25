@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { createServer } from "node:http";
 import { randomUUID, createHash, randomBytes } from "node:crypto";
 import pg from "pg";
@@ -62,7 +62,7 @@ async function main() {
     }, {
       url: (state) => mockBase + "/login/oauth/authorize?" + new URLSearchParams({ state }),
       user: async () => ({ id: Date.now(), login: "e2e-human" }),
-    });
+    }, { limits: { mcpRequestsPerBotPerMinute: 200 } }); // One test bot drives both viewport sizes in under a minute.
     appServer.on("request", app);
     return { base, port };
   });
@@ -530,7 +530,8 @@ async function main() {
   type ToolData = {
     result: { id: string } | { id: string }[] | null;
     unread_answers: { id: string; answer: string }[];
-    new_tasks: { workstream_id: string; subject: string }[];
+    owner_messages: { workstream_id: string; body: string }[];
+    new_tasks: { workstream_id: string; subject: string; goal: string | null }[];
   };
   async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolData> {
     const response = await bot.callTool({ name, arguments: args });
@@ -616,12 +617,17 @@ async function main() {
     }
   }
   await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
+  const checkControl = async (control: Locator) => check(await control.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.width >= 44 && box.height >= 44 &&
+      (!el.matches("input,textarea") || parseFloat(getComputedStyle(el).fontSize) >= 16);
+  }), "Small target or text box in the board form");
+  const screenshot = async (page: Page, name: string) => {
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({ path: process.env.SCREENSHOT_DIR + (page.viewportSize()?.width === 390 ? "/phone-" : "/desktop-") + name + ".png" });
+  };
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     const phone = width === 390;
-    const screenshot = async (name: string) => {
-      if (process.env.SCREENSHOT_DIR)
-        await page.screenshot({ path: process.env.SCREENSHOT_DIR + (phone ? "/phone-" : "/desktop-") + name + ".png" });
-    };
     const card = page.locator("article", { hasText: "Pack for the ride" });
     const form = card.locator('form[action="/api/cards/' + legacy + '/messages"]');
     const note = form.getByRole("textbox", { name: "Send a note to Piper" });
@@ -640,7 +646,7 @@ async function main() {
       await card.getByText("Sent", { exact: true }).waitFor();
       check((await card.innerText()).includes(body) && (await card.innerText()).includes(line) && !await note.inputValue(),
         "Failed to render the note as text or resume refresh");
-      await screenshot("note");
+      await screenshot(page, "note");
       await call("check_answers", { name: "Piper" });
       await card.getByText("Sent", { exact: true }).waitFor({ state: "hidden" });
       check(await card.getByText("Read", { exact: true }).first().isVisible(), "Missing read receipt");
@@ -650,12 +656,7 @@ async function main() {
       await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
       const create = page.getByRole("button", { name: "New task", exact: true });
       const dialog = page.locator("dialog.task-dialog");
-      const checkControl = async (control: typeof create) => check(await control.evaluate(el => {
-        const box = el.getBoundingClientRect();
-        return box.width >= 44 && box.height >= 44 &&
-          (!el.matches("input,textarea") || parseFloat(getComputedStyle(el).fontSize) >= 16);
-      }), "Small target or text box in the note or task form");
-      for (const control of [note, form.getByRole("button"), card.locator(".status-request"), card.locator(".context-button"), create])
+      for (const control of [note, form.getByRole("button", { name: "Send", exact: true }), card.locator(".status-request"), card.locator(".context-button"), create])
         await checkControl(control);
       if (phone) await create.click();
       else await create.press("Enter");
@@ -680,7 +681,7 @@ async function main() {
       }), "Task dialog overflows or phone sheet is not at the bottom");
       const submit = dialog.getByRole("button", { name: "Create task" });
       for (const control of [choice, titleBox, goalBox, submit]) await checkControl(control);
-      await screenshot("composer");
+      await screenshot(page, "composer");
       if (phone) await submit.click();
       else await goalBox.press("Enter");
       await dialog.waitFor({ state: "hidden" });
@@ -693,7 +694,7 @@ async function main() {
         const box = Array.from(document.querySelectorAll("article h3")).find(h => h.textContent === text)?.getBoundingClientRect();
         return box && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
       }, title);
-      await screenshot("task");
+      await screenshot(page, "task");
       const { new_tasks } = await call("check_answers", { name: "Scout" });
       check(new_tasks.length === 1 && new_tasks[0].subject === title, "Expected one task for Scout");
       await call("set_status", { workstream_id: new_tasks[0].workstream_id, status: "done" });
@@ -721,7 +722,7 @@ async function main() {
       const task = page.locator(".column-progress article", { hasText: title });
       await task.getByText("Waiting for Scout to pick up").waitFor({ timeout: 3000 });
       check(await receipt.isVisible() && await answer.inputValue() === draft, "Creating the task lost the receipt or draft");
-      await screenshot("draft");
+      await screenshot(page, "draft");
       const { new_tasks } = await call("check_answers", { name: "Scout" });
       check(new_tasks.length === 1 && new_tasks[0].subject === title, "Expected one new task");
       await call("set_status", { workstream_id: new_tasks[0].workstream_id, status: "done" });
@@ -731,6 +732,210 @@ async function main() {
       await task.waitFor({ state: "detached" });
       await card.locator(".owner-note", { hasText: body }).getByText("Read", { exact: true }).waitFor();
     });
+  }
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const phone = width === 390;
+    const tab = await chrome.newPage({
+      storageState: await page.context().storageState(), viewport: { width, height }, hasTouch: phone, isMobile: phone,
+    });
+    tab.setDefaultTimeout(10000);
+    await watchCsp(tab);
+    tab.on("console", msg => { if (msg.type() === "error") boardErrors++; });
+    tab.on("pageerror", () => { boardErrors++; });
+    let submissions = 0;
+    tab.on("request", req => { if (req.method() === "POST") submissions++; });
+    await tab.addInitScript(phone => {
+      class Recognition {
+        lang = "";
+        onresult?: (event: unknown) => void;
+        onend?: () => void;
+        start() {
+          if (this.lang !== navigator.language || Reflect.get(window, "recording")) throw new Error("Invalid recording");
+          Reflect.set(window, "recording", true);
+        }
+        stop() {
+          Reflect.set(window, "recording", false);
+          const transcript = Reflect.get(window, "transcript");
+          this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal: true })] });
+          this.onend?.();
+        }
+      }
+      const speech = sessionStorage.getItem("unsupported") ? undefined : Recognition;
+      Object.assign(window, { SpeechRecognition: phone ? undefined : speech, webkitSpeechRecognition: phone ? speech : undefined });
+    }, phone);
+    const artifact = "**Saturday ride**\n\nMeet at the station at 9 am. Bring water and a spare tube.\n\n" +
+      "- Follow the river path to the old bridge.\n- Pause at the lookout for photos.\n- Return through the park.\n\n" +
+      "The route is 12 km and mostly flat. We will take a break at the cafe.\n\n" +
+      "Meet near the bike racks on the south side of the station. We will leave at 9:15 and return by noon.\n\n" +
+      "There is a water fountain beside the cafe and another at the park entrance. Both stops have space to lock bikes.\n\n" +
+      "The last train before the ride arrives at 8:45. Take the ramp down to the riverside exit.\n\n" +
+      "If rain is in the forecast, check for an update before you leave.\n\n" + map;
+    const edited = "Meet at the station at 10 am. We will ride the river loop together.";
+    const reason = "Check the weather first.";
+    await tab.goto(base);
+    for (const [decision, action, button] of [
+      ["approve", "Share the route", "Approve"],
+      ["approve_edited", "Send the ride invitation", "Approve with edits"],
+      ["reject", "Publish the weekend plan", "Confirm rejection"],
+    ]) {
+      await step(button + " on an approval card at " + width, async () => {
+        await tab.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+        await call("post_item", { name: "Piper", routine: "Outdoors", ask: "Ready to share?", artifact, decision_kind: "approval", action });
+        const heading = tab.getByRole("heading", { name: action, exact: true });
+        const card = tab.locator(".column-input article", { has: heading });
+        const done = tab.locator(".column-done article", { has: heading });
+        const before = await done.count();
+        const panel = card.locator(".proposal");
+        await panel.getByText("Saturday ride", { exact: true }).waitFor();
+        const select = (name: string) => card.getByRole("button", { name, exact: true });
+        for (const name of ["Approve", "Edit", "Reject"]) await checkControl(select(name));
+        check(await panel.locator("strong").innerText() === "Saturday ride" && await panel.evaluate(el =>
+          el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth), "Expected a scrollable Markdown proposal");
+        if (decision === "approve") {
+          await screenshot(tab, "approval");
+          await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
+          check(await panel.evaluate(el => el.scrollTop > 0) && await select(button).evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+          }), "Scrolling the proposal hid the approval controls");
+        } else {
+          const edit = decision === "approve_edited";
+          await select(edit ? "Edit" : "Reject").click();
+          const draft = card.locator(edit ? "textarea[name=edited_text]" : "textarea[name=reason]");
+          await checkControl(draft);
+          check(await draft.inputValue() === (edit ? artifact : ""), "Incorrect starting draft");
+          await draft.fill(edit ? edited : reason);
+          await draft.blur();
+          await call("update", { workstream_id: legacy, line: edit ? "Checked the tire kit." : "Packed the water bottles." });
+          await tab.waitForFunction(() => pending && !running);
+          check(await draft.isVisible() && await draft.inputValue() === (edit ? edited : reason), "Live update lost the decision draft");
+          if (edit) await screenshot(tab, "edit");
+        }
+        await checkControl(select(button));
+        const [post] = await Promise.all([
+          tab.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/decision")),
+          select(button).click(),
+        ]);
+        const body = post.postDataJSON();
+        check(body.decision === decision && (decision !== "approve_edited" || body.edited_text === edited) &&
+          (decision !== "reject" || body.reason === reason), "Wrong approval submission");
+        await card.waitFor({ state: "detached" });
+        await done.nth(before).waitFor();
+        check(!boardErrors && !cspViolations, "Approval console, page or CSP errors");
+      });
+    }
+    const dictate = async (input: Locator, transcript: string, mode: "hold" | "click" | "keyboard") => {
+      const mic = input.locator("..").locator("button.mic");
+      const before = submissions;
+      await tab.evaluate(text => Reflect.set(window, "transcript", text), transcript);
+      // A receipt and its live notification can each refresh the form. Focus pins the input while measuring the touch point.
+      await input.focus();
+      await mic.scrollIntoViewIfNeeded();
+      await checkControl(input);
+      await checkControl(mic);
+      const box = (await mic.boundingBox())!;
+      check(box.x > (await input.boundingBox())!.x && box.x + box.width <= width, "Mic should sit on the right");
+      if (mode === "hold") {
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        const touch = phone && await tab.context().newCDPSession(tab);
+        if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        else {
+          await tab.mouse.move(x, y);
+          await tab.mouse.down();
+        }
+        await tab.waitForFunction(() => Reflect.get(window, "recording"));
+        await tab.waitForTimeout(400);
+        if (touch) {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await touch.detach();
+        } else await tab.mouse.up();
+      } else {
+        const toggle = () => mode === "keyboard" ? mic.press("Enter") : mic.click();
+        await toggle();
+        check(await tab.evaluate(() => Reflect.get(window, "recording")), "Mic toggle did not start");
+        await toggle();
+      }
+      check(await input.inputValue() === transcript && !await tab.evaluate(() => Reflect.get(window, "recording")) &&
+        submissions === before, "Dictation failed to stop, lost the transcript or submitted automatically");
+    };
+    const create = tab.getByRole("button", { name: "New task", exact: true });
+    const task = tab.locator("dialog.task-dialog");
+    await step("Dictate and send a follow-up, answer and task at " + width, async () => {
+      const question = await idCall("ask", { workstream_id: ride, question: "Which route?", options: ["River", "Hills"], context: "Choose a trail." });
+      await tab.goto(base);
+      await tab.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      const route = tab.locator(".column-input article", { hasText: subject });
+      const note = route.getByRole("textbox", { name: "Send a note to Scout" });
+      const body = phone ? "Check the weather at noon." : "Check the weather at nine.";
+      await dictate(note, "Check the weather.", "hold");
+      await note.fill(body);
+      await route.getByRole("button", { name: "Send", exact: true }).click();
+      await route.locator(".owner-note", { hasText: body }).getByText("Sent", { exact: true }).waitFor();
+      const reply = "Take the river loop.";
+      await dictate(route.getByRole("textbox", { name: "Your answer" }), reply, "hold");
+      await screenshot(tab, "mic");
+      await route.getByRole("button", { name: "Answer", exact: true }).click();
+      await route.waitFor({ state: "detached" });
+      await create.click();
+      await task.locator('label:has(input[data-name="Scout"])').click();
+      const title = "Find a bike repair shop", goal = "Pick a stop near the trail.";
+      await dictate(task.locator("[name=title]"), title, "click");
+      await dictate(task.locator("[name=goal]"), goal, "keyboard");
+      await screenshot(tab, "mic-task");
+      await task.getByRole("button", { name: "Create task" }).click();
+      await task.waitFor({ state: "hidden" });
+      const { unread_answers, owner_messages, new_tasks } = await call("check_answers", { name: "Scout" });
+      check(unread_answers.some(a => a.id === question && a.answer === reply) &&
+        owner_messages.some(m => m.workstream_id === ride && m.body === body) &&
+        new_tasks.length === 1 && new_tasks[0].subject === title && new_tasks[0].goal === goal, "Missing dictated input at the bot");
+      const dictated = await pool.query(
+        "SELECT kind FROM owner_messages WHERE source='voice' AND ((card_id=$1 AND body=$2) OR card_id=$3)",
+        [ride, body, new_tasks[0].workstream_id],
+      );
+      check(dictated.rows.map(r => r.kind).sort().join() === "follow_up,task", "Missing voice source");
+      await call("set_status", { workstream_id: new_tasks[0].workstream_id, status: "done" });
+      check(!boardErrors && !cspViolations, "Voice console, page or CSP errors");
+    });
+    await step("Hide microphones and keep typing available without speech recognition at " + width, async () => {
+      await call("ask", { workstream_id: ride, question: "When should we start?", options: ["9 am", "10 am"], context: "Pick a time." });
+      await tab.evaluate(() => sessionStorage.setItem("unsupported", "1"));
+      await tab.reload();
+      const note = tab.getByRole("textbox", { name: "Send a note to Scout" });
+      await tab.getByRole("textbox", { name: "Your answer" }).fill("11 am");
+      await note.fill("Typed note");
+      check(await note.inputValue() === "Typed note" && !await tab.locator("button.mic:visible").count(), "Unexpected mic or lost typing");
+      await create.click();
+      await task.getByLabel("Title").fill("Typed title");
+      check(!await task.locator("button.mic:visible").count() && !boardErrors && !cspViolations, "Unsupported browser mic or errors");
+    });
+    if (phone) await step("Follow a revision and reopen a Stream edit after a live update", async () => {
+      const prior = await tab.locator(".column-done article:has(.proposal)").first().getAttribute("id");
+      check(prior, "Missing prior approval");
+      const action = "Share the revised plan";
+      await call("post_item", { name: "Piper", routine: "Outdoors", ask: "Ready?", artifact, decision_kind: "approval",
+        action, revision_of: prior.slice("item-".length) });
+      await tab.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
+      await tab.goto(base);
+      const open = tab.locator(".stream-item", { hasText: action });
+      await open.press("Enter");
+      const dialog = tab.locator(".stream-dialog[open]");
+      const link = dialog.getByRole("link", { name: "Revision of Publish the weekend plan" });
+      const [previous] = await Promise.all([tab.waitForEvent("popup"), link.click()]);
+      await previous.locator(".column-done #" + prior + ":target").waitFor();
+      await previous.close();
+      await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+      await dialog.locator("textarea[name=edited_text]").fill(edited);
+      await tab.keyboard.press("Escape");
+      await call("update", { workstream_id: legacy, line: "Checked the brakes." });
+      await tab.locator(".stream-dialog .live-line", { hasText: "Checked the brakes." }).waitFor({ state: "attached", timeout: 4000 });
+      await open.press("Enter");
+      check(await dialog.locator("textarea[name=edited_text]").inputValue() === edited, "Stream lost the draft");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+      await open.waitFor({ state: "detached" });
+      check(!boardErrors && !cspViolations, "Revision console, page or CSP errors");
+    });
+    await tab.close();
   }
   for (const workstream_id of [ride, legacy]) await call("set_status", { workstream_id, status: "done" });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1050,7 +1255,7 @@ async function main() {
       await page.setViewportSize({ width, height: 900 });
       check(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), "Populated board overflow");
       const row = await page.getByRole("textbox", { name: "Your answer" }).evaluate(input => {
-        const button = input.parentElement!.querySelector("button")!;
+        const button = input.closest("form")!.querySelector("button:not([type=button])")!;
         return Math.abs(input.getBoundingClientRect().top - button.getBoundingClientRect().top) < 2;
       });
       check(row, "Answer controls must share a row");

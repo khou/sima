@@ -25,6 +25,7 @@ export function createApp(pool: pg.Pool, config: Config, gh = github(config), op
       "Content-Security-Policy":
         "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "X-Frame-Options": "DENY",
+      "Permissions-Policy": "microphone=(self)",
       "Cache-Control": "no-store",
       "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
