@@ -67,7 +67,9 @@ async function main() {
     return { base, port };
   });
 
-  chrome = await step("Launch installed Chrome", () => chromium.launch({ channel: "chrome", executablePath: "/usr/bin/google-chrome", headless: true }));
+  chrome = await step("Launch installed Chrome", () => chromium.launch({
+    channel: "chrome", executablePath: process.platform === "linux" ? "/usr/bin/google-chrome" : undefined, headless: true,
+  }));
   const page = await chrome.newPage();
   await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
   page.setDefaultTimeout(10000);
@@ -540,6 +542,71 @@ async function main() {
     check(result && !Array.isArray(result) && result.id, "Missing result ID");
     return result.id;
   }
+  const subject = "Plan a weekend ride";
+  const ride = await idCall("start_workstream", { subject, goal: "Find a quiet loop.", name: "Scout", project: "Outdoors" });
+  await call("update", { workstream_id: ride, line: "Compared routes.", summary: "Found **two routes**.",
+    next: "Share the route.", deliverable: "**Route options**\n- River loop, 12 km on paved trails\n- Hill loop, 16 km with two climbs" });
+  await call("ask", { workstream_id: ride, question: "Which route?", options: ["River", "Hills"], context: "The river trail has less traffic." });
+  const legacy = await idCall("start_workstream", { subject: "Pack for the ride", name: "Piper", project: "Outdoors" });
+  await call("update", { workstream_id: legacy, line: "Checking the forecast." });
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    for (const view of ["Board", "Stream"]) {
+      await step(view + " shows structured cards and preserves open panels at " + width, async () => {
+        await page.setViewportSize({ width, height });
+        await page.context().addCookies([{ name: "sima_stream", value: view === "Stream" ? "1" : "0", url: base }]);
+        await page.goto(base);
+        await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+        if (view === "Stream") {
+          await page.getByRole("button", { name: /Plan a weekend ride/ }).press("Enter");
+        } else {
+          const old = page.locator("article", { hasText: "Pack for the ride" });
+          check(await old.locator(".live-line").innerText() === "Checking the forecast." &&
+            (await old.locator("summary").allTextContents()).join() === "History" &&
+            !/Goal|Done|Next/.test(await old.innerText()), "Legacy card changed");
+        }
+        const card = page.locator("article", { hasText: subject });
+        const text = await card.innerText();
+        check(/Goal.*Find a quiet loop.*Done.*Found two routes.*Which route\?.*Next.*Share the route.*Result.*History/is.test(text),
+          "Missing or unordered card sections");
+        const result = card.locator("details.result"), history = card.locator("details.history");
+        check(!await card.locator("details[open]").count(), "Panels should start closed");
+        for (const panel of [result, history]) {
+          const toggle = panel.locator("summary");
+          if (width === 390) check(await toggle.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return rect.height >= 44 && rect.width >= 44;
+          }), "Small panel target");
+          await toggle.click();
+        }
+        check(await result.locator("strong").innerText() === "Route options" && (await history.innerText()).includes("Scout") &&
+          await history.locator("time").first().isVisible(), "Missing Markdown result or history details");
+        check(await card.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth),
+          "Expanded card overflows");
+        if (process.env.SCREENSHOT_DIR && view === "Board")
+          await page.screenshot({ path: process.env.SCREENSHOT_DIR + (width === 390 ? "/phone.png" : "/desktop.png") });
+        const count = await history.locator("time").count();
+        await call("update", { workstream_id: ride, line: view === "Board" ? "Checked the trail map." : "Checked the elevation." });
+        await history.locator("time").nth(count).waitFor({ timeout: 5000 });
+        check(await card.locator("details[open]").count() === 2, "Refresh closed a panel");
+        if (width === 390 && view === "Stream") {
+          await call("update", { workstream_id: ride, line: "Mapped the route.", deliverable: "Trail notes\n".repeat(600) });
+          const notes = result.locator("div", { hasText: "Trail notes" });
+          await notes.waitFor();
+          await notes.evaluate(el => { el.scrollTop = 120; });
+          await call("set_status", { workstream_id: ride, status: "progress" });
+          await card.locator(".question").waitFor({ state: "detached" });
+          check(await notes.evaluate(el => el.scrollTop === 120), "Lost position in a long result");
+        }
+        await history.locator("summary").click();
+        await result.locator("summary").click();
+        check(!await card.locator("details[open]").count(), "Panels did not collapse");
+        check(!boardErrors && !cspViolations, "Console, page or CSP errors on structured card");
+      });
+    }
+  }
+  for (const workstream_id of [ride, legacy]) await call("set_status", { workstream_id, status: "done" });
+  await page.context().addCookies([{ name: "sima_stream", value: "0", url: base }]);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await step("Bot sets board theme and local mode overrides only the mode", async () => {
     await page.goto(base);
     await page.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
@@ -942,7 +1009,7 @@ async function main() {
       const close = dialog.getByRole("button", { name: "Close card" });
       await close.focus();
       await call("update", { workstream_id: workstream, line: "Tests passed", stage: "Review" });
-      await dialog.getByText("Tests passed", { exact: true }).waitFor({ timeout: 5000 });
+      await dialog.locator(".live-line", { hasText: "Tests passed" }).waitFor({ timeout: 5000 });
       check(await dialog.locator('[aria-current="step"]').textContent() === "Review" &&
         await dialog.locator(".age").textContent() === "just now" && !await dialog.locator(".stale-mark").count() &&
         await close.evaluate(el => document.activeElement === el), "Stream refresh lost the stage, age or focus");
@@ -1014,8 +1081,10 @@ async function main() {
       await call("ask", { workstream_id, question: "Ready now?", options: ["Wait", "Send"], context: "Updated draft" });
       await dialog.getByRole("button", { name: "Wait" }).waitFor({ timeout: 5000 });
       check(await send.evaluate(el => el === document.activeElement), "Stream lost focus on an unchanged answer option");
+      await dialog.locator(".context summary").click();
       await call("set_status", { workstream_id, status: "progress" });
       await dialog.locator(".status-request").waitFor({ timeout: 5000 });
+      check(await dialog.locator(".context p").isVisible(), "A status change closed the Context panel");
       await call("set_status", { workstream_id, status: "done" });
       await dialog.waitFor({ state: "hidden", timeout: 5000 });
       check(await preview.locator(".board-details[open]").count() === 1, "Card refresh closed Connected apps");
@@ -1114,7 +1183,7 @@ async function main() {
     }
     await call("update", { workstream_id: staleId, line: "Working again" });
     await stale.waitFor({ state: "detached" });
-    await page.getByText("Working again", { exact: true }).waitFor();
+    await page.locator(".live-line", { hasText: "Working again" }).waitFor();
 
     await pool.query("UPDATE cards SET updated_at=now()-interval '29 minutes 30 seconds' WHERE id=$1", [freshId]);
     const timerPage = await chrome!.newPage({ storageState: await page.context().storageState() });

@@ -152,6 +152,62 @@ test("invalid status and oversized tool arguments are rejected without changing 
   });
 });
 
+test("structured fields accept their limits and reject invalid calls before writing", async () => {
+  const h = await f.human(59);
+  const { client } = await f.bot(h);
+  const goal = "g".repeat(200);
+  const workstream_id = (await call(client, "start_workstream", { subject: "Guide", goal })).result.id;
+  const fields = { goal, summary: "s".repeat(600), next: "n".repeat(200), deliverable: "d".repeat(8000) };
+  const args = { workstream_id, line: "Written", ...fields };
+  expect((await call(client, "update", args)).result.id).toBe(workstream_id);
+  const before = await f.board(h);
+  for (const [field, value] of Object.entries(fields)) {
+    const invalid = [value + "x", value + " ", "bad\0text"];
+    if (field !== "deliverable") invalid.push("", "  ");
+    for (const text of invalid) {
+      const response = await client.callTool({ name: "update", arguments: { ...args, [field]: text } });
+      expect(response.isError, field).toBe(true);
+      const error = (response.content as { text: string }[])[0].text;
+      expect(error).toContain(field);
+      if (text.length > value.length) expect(error).toContain(String(value.length));
+    }
+  }
+  for (const invalid of ["", goal + "x"]) {
+    expect((await client.callTool({ name: "start_workstream", arguments: { subject: "Guide", goal: invalid } })).isError).toBe(true);
+  }
+  expect((await client.callTool({ name: "update", arguments: { workstream_id, ...fields } })).isError).toBe(true);
+  expect(await f.board(h)).toEqual(before);
+});
+
+test("structured cards and their history escape plain text and render safe Markdown", async () => {
+  const h = await f.human(60);
+  const { client } = await f.bot(h);
+  const { result } = await call(client, "start_workstream", { subject: "Guide", name: "<author>" });
+  await call(client, "update", {
+    workstream_id: result.id, line: "*Previous* <script> [bad](data:text/html,test)",
+    goal: "**Plain** <goal>", summary: "**Done** <svg> [bad](javascript:alert(1))",
+    next: "[Plain](https://example.org) <next>", stages: ["<stage>"],
+    deliverable: "<img src=x onerror=alert(1)> [bad](data:text/html,test) [file](https://example.org/file) [mail](mailto:a@example.org)",
+  });
+  await call(client, "update", { workstream_id: result.id, line: "Updated" });
+  await call(client, "set_status", { workstream_id: result.id, status: "input", need: "Publish?" });
+  const page = await (await f.req("/", { headers: { cookie: h.cookie } })).text();
+  const card = page.match(/<article\b.*?<\/article>/s)![0];
+  const [content, history] = card.split(">History<");
+  for (const part of [content, history]) {
+    expect(part).toContain("**Plain** &lt;goal&gt;");
+    expect(part).toContain("<strong>Done</strong> &lt;svg&gt;");
+    expect(part).toContain("[Plain](https://example.org) &lt;next&gt;");
+  }
+  expect(content).toMatch(/Publish\?.*>Next<.*>Result</s);
+  expect(content).toContain("&lt;img src=x onerror=alert(1)&gt;");
+  expect(content).toContain('href="https://example.org/file"');
+  expect(history).toContain("&lt;author&gt;");
+  expect(history).toContain("&lt;stage&gt;");
+  expect(history).toMatch(/Updated.*<em>Previous<\/em> &lt;script&gt;/s);
+  expect(card).not.toMatch(/<svg>|<(script|img|goal|next|author|stage)\b|href="(javascript|data|mailto):/i);
+});
+
 test("stores multiline updates and renders Markdown in card subtext", async () => {
   const h = await f.human(58);
   const { client: c } = await f.bot(h);
@@ -300,7 +356,11 @@ test("discovery exposes the tools, instructions, setup prompt and schema", async
   expect(tools.find(tool => tool.name === "list_unhandled_answers")?.annotations?.readOnlyHint).toBe(true);
   const update = tools.find(tool => tool.name === "update")!;
   expect(update.inputSchema.required).toEqual(["workstream_id", "line"]);
-  expect(update.inputSchema.properties).toMatchObject({ stages: expect.any(Object), stage: expect.any(Object) });
+  expect(update.inputSchema.properties).toMatchObject({
+    stages: expect.any(Object), stage: expect.any(Object), goal: expect.any(Object),
+    summary: expect.any(Object), next: expect.any(Object), deliverable: expect.any(Object),
+  });
+  expect(tools.find(tool => tool.name === "start_workstream")?.inputSchema.properties).toHaveProperty("goal");
   expect(tools.find((tool) => tool.name === "set_avatar")?.description).toBe(
     "Send your app icon as a PNG. Call this when check_answers returns avatar_missing, or when the user asks you to update your sima icon.",
   );

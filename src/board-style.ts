@@ -58,6 +58,17 @@ main.board-columns { display: grid; flex: 1 1 auto; min-height: 0; min-width: 0;
 .board .card-project { margin: 0 0 4px; color: var(--text-muted); font-size: calc(12px * var(--font-scale, 1)); }
 .board article h3 { font-size: calc(14px * var(--font-scale, 1)); line-height: 1.4; margin: 0; font-weight: 650; }
 .live-line { margin: 4px 0 0; color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
+.card-goal, .card-next { margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
+:is(.card-goal, .live-line, .card-next, .history) b { color: var(--text); font-weight: 600; margin-right: 3px; }
+.result, .history { margin-top: 8px; border-top: 1px solid var(--border); font-size: calc(13px * var(--font-scale, 1)); }
+:is(.result, .history) summary { padding-top: 7px; font-weight: 600; cursor: pointer; }
+.result > div, .history > ol { margin: 6px 0 0; max-height: min(40dvh, 24rem); overflow: auto; scrollbar-width: thin; }
+.history > ol { padding: 0; list-style: none; }
+.history > ol > li { padding-left: 10px; border-left: 2px solid var(--border); }
+.history > ol > li + li { margin-top: 12px; }
+.history small { display: block; color: var(--text-muted); font-size: .92em; }
+.history time { font-variant-numeric: tabular-nums; }
 .stages, .stages ol { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .stages { margin-top: 8px; font-size: calc(12px * var(--font-scale, 1)); color: var(--text-muted); }
 .stages ol { padding: 0; margin: 0; list-style: none; min-width: 0; }
@@ -81,11 +92,11 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   border-radius: var(--radius-card); background: var(--question-bg); color: var(--question-text); font-weight: 600; }
 .question-context { margin: 8px 0 0; color: var(--text-muted); font-size: calc(13px * var(--font-scale, 1)); }
 :is(.live-line, .question, .question-context) { overflow-wrap: anywhere; }
-:is(.live-line, .question, .question-context) :is(p, ul, ol) { margin: 0; }
-:is(.live-line, .question, .question-context) :is(p, ul, ol) + :is(p, ul, ol) { margin-top: 6px; }
-:is(.live-line, .question, .question-context) :is(ul, ol) { padding-inline-start: 1.5em; }
-:is(.live-line, .question, .question-context) a { color: inherit; text-decoration: underline; }
-:is(.live-line, .question, .question-context) code { background: var(--question-bg); border-radius: 3px; padding: 0 0.2em; font-size: 0.95em; }
+:is(.live-line, .question, .question-context, .result, .history div) :is(p, ul, ol) { margin: 0; }
+:is(.live-line, .question, .question-context, .result, .history div) :is(p, ul, ol) + :is(p, ul, ol) { margin-top: 6px; }
+:is(.live-line, .question, .question-context, .result, .history div) :is(ul, ol) { padding-inline-start: 1.5em; }
+:is(.live-line, .question, .question-context, .result, .history) a { color: inherit; text-decoration: underline; }
+:is(.live-line, .question, .question-context, .result, .history) code { background: var(--question-bg); border-radius: 3px; padding: 0 0.2em; font-size: 0.95em; }
 .board article form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .board article form:has(input:not([type=hidden])) { flex-wrap: nowrap; }
 .artifact-type { display: inline-block; padding: 1px 6px; margin-left: 4px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); }
@@ -145,7 +156,8 @@ ${Array.from({ length: 8 }, (_, i) => '.avatar-' + i + ' { background: var(--ava
   main.board-columns { grid-template-columns: repeat(4, 100%); scroll-snap-type: x mandatory; }
   .column-cards { padding-right: 8px; scrollbar-gutter: stable; }
   .board article :is(h3, .question, button, input:not([type=hidden])) { font-size: calc(16px * var(--font-scale, 1)); }
-  .board :is(.live-line, .stages, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark) { font-size: calc(14px * var(--font-scale, 1)); }
+  .board :is(.live-line, .stages, .card-footer, .creator, .age, .question-context, .bot-name, .context, .context-requested, .stale-mark, .card-goal, .card-next, .result, .history) { font-size: calc(14px * var(--font-scale, 1)); }
+  :is(.result, .history) summary { min-height: 44px; padding-block: 11px; }
   .board :is(.header-actions button, article button, article input:not([type=hidden]), .settings-close, .theme-option, .copy-button, .board-details summary, .board-panel button) {
     min-width: 44px; min-height: 44px;
   }

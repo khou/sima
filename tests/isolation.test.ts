@@ -8,6 +8,8 @@ test("workspace boundaries protect cards, questions, bots and answers", async ()
   const c = botA.client, d = botB.client;
   const workstream = (await call(c, "start_workstream", { subject: "Private workstream" })).result.id;
   const ownWork = (await call(d, "start_workstream", { subject: "B work" })).result.id;
+  await call(c, "update", { workstream_id: workstream, line: "Private history" });
+  await call(c, "update", { workstream_id: workstream, line: "Current" });
   for (const [name, args] of [
     ["update", { workstream_id: workstream, line: "foreign" }],
     ["set_status", { workstream_id: workstream, status: "done" }],
@@ -16,6 +18,16 @@ test("workspace boundaries protect cards, questions, bots and answers", async ()
   const q = (await call(c, "ask", question(workstream))).result.id;
   const before = await f.board(a);
   expect((await f.board(b)).cards.map((x: {id: string}) => x.id)).toEqual([ownWork]);
+  const html = async (cookie: string) => (await f.req("/", { headers: { cookie } })).text();
+  const owner = await html(a.cookie);
+  expect(owner).toContain("Private history");
+  expect(owner).not.toContain("foreign");
+  expect(await html(b.cookie)).not.toContain("Private history");
+  const { workspace_id } = (await f.board(b)).cards[0];
+  await expect(f.pool.query(
+    "INSERT INTO card_history(workspace_id,card_id,author,status) VALUES($1,$2,'B','progress')",
+    [workspace_id, workstream],
+  )).rejects.toMatchObject({ code: "23503" });
   expect((await f.api(b, "/questions/" + q + "/answer", { answer: "foreign" })).status).toBe(404);
   expect((await f.api(b, "/bots/" + botA.id, {}, "POST")).status).toBe(404);
   expect((await f.api(b, "/bots/" + botA.id)).status).toBe(404);

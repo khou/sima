@@ -95,6 +95,8 @@ The MCP tools are `start_workstream`, `update`, `set_status`, `ask`, `check_answ
 
 Use `update` to show the steps on a card. For example, include `"stages": ["Audit", "Edit", "Tests"]` and `"stage": "Edit"` with the live line. On the next update, use `"stage": 2` to select Tests. The first stage is 0. Use `"stages": null` or `"stages": []` to clear the list.
 
+You can give `start_workstream` a `goal`. Each `update` still needs a `line`. Add `goal`, `summary` (shown as **Done**), `next` or `deliverable` (shown under **Result**) as needed. Omitted fields keep their values. Send `"deliverable": null` to clear the result. Open **History** on the board or in Stream view to see the latest 100 entries.
+
 Select **Request update** on a workstream in progress or in review to ask the bot for a new status. The board shows the result for the Grok Bot relay only. For this relay, wait 5 minutes before you send another request on that card, even if sima cannot confirm delivery. You can try again immediately only if the webhook rejects the first attempt.
 
 ## MCP Events
@@ -152,7 +154,7 @@ export DATABASE_URL_TEST=postgres://localhost/sima_test   # a disposable databas
 npm test
 ```
 
-Test database names must end in `_test`. `npm run e2e` and `npm run test:browser` take `DATABASE_URL` (a `_test` database) and need Postgres reachable with it. The browser test uses Google Chrome at `/usr/bin/google-chrome`.
+Test database names must end in `_test`. `npm run e2e` and `npm run test:browser` take `DATABASE_URL` (a `_test` database) and need Postgres reachable with it. The browser test uses installed Google Chrome (`/usr/bin/google-chrome` on Linux). Set `SCREENSHOT_DIR` to save desktop and phone screenshots of the sample board.
 
 The UI embeds the Inter variable font (SIL OFL 1.1, license in `assets/inter-OFL.txt`).
 

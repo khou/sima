@@ -25,11 +25,12 @@ function link(label: string, destination: string): string {
   return '<a href="' + destination + '" target="_blank" rel="noopener noreferrer">' + label + "</a>";
 }
 
-function inline(text: string, links = true): string {
+function inline(text: string, links: "all" | "web" | false): string {
   return text.replace(inlineToken, (token: string, ...args) => {
     const { code, label, destination, bare, bold, asterisk, underscore } = args.at(-1) as Record<string, string | undefined>;
     if (code) return "<code>" + code.slice(1, -1) + "</code>";
-    if (label && destination !== undefined && links && safeDestination(destination))
+    if (label && destination !== undefined && links && safeDestination(destination) &&
+        (links === "all" || /^https?:/i.test(destination)))
       return link(inline(label, false), destination);
     if (bare && links && safeDestination(bare)) {
       const url = bare.replace(/[.,!?;:]+$/, "");
@@ -44,7 +45,7 @@ function inline(text: string, links = true): string {
 
 const listItem = /^(?:[-*]|(\d+)\.) (.+)$/;
 
-export function renderMarkdown(text: string): string {
+export function renderMarkdown(text: string, links: "all" | "web" = "all"): string {
   const paragraphs = escape(text).replace(/\r\n?/g, "\n").split(/\n(?:[^\S\n]*\n)+/);
   return paragraphs.map((paragraph) => {
     const blocks: string[] = [];
@@ -58,7 +59,7 @@ export function renderMarkdown(text: string): string {
         const items: string[] = [];
         let next = item;
         do {
-          items.push("<li>" + inline(next[2]!) + "</li>");
+          items.push("<li>" + inline(next[2]!, links) + "</li>");
           index++;
           const match = listItem.exec(lines[index] ?? "");
           if (!match || (match[1] !== undefined) !== ordered) break;
@@ -71,7 +72,7 @@ export function renderMarkdown(text: string): string {
           prose.push(lines[index]!);
           index++;
         } while (index < lines.length && !listItem.test(lines[index]!));
-        const html = inline(prose.join("\n")).replaceAll("\n", "<br>");
+        const html = inline(prose.join("\n"), links).replaceAll("\n", "<br>");
         if (html) blocks.push(paragraphs.length > 1 ? "<p>" + html + "</p>" : html);
       }
     }

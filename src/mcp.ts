@@ -50,6 +50,7 @@ export const clean = z
   .transform((s) => s.trim());
 export const required = (max: number) => clean.pipe(z.string().min(1).max(max));
 export const subject = required(200);
+const cardText = (max: number) => z.string().max(max).trim().min(1).refine(s => !s.includes("\0")).optional();
 const stageName = z.string().min(1).max(24)
   .regex(/^(?!\s*$)[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$/, "Use plain text without control characters.")
   .refine(s => !/\p{Surrogate}/u.test(s), "Use valid Unicode.")
@@ -190,7 +191,8 @@ export function mountMcp(
           contents: [
             {
               uri: "sima://schema",
-              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, stages, stage_index, stage_updated_at, status_requested_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
+              text: "Cards: id, workspace_id, kind (workstream), subject, status (progress/input/review/done), bot_id, bot_name, project, creator_kind, creator_name, live_line, live_line_at, goal, summary, next_step, deliverable, deliverable_at, stages, stage_index, stage_updated_at, status_requested_at, created_at, updated_at, done_at, context_requested_at, context_text, context_added_at. " +
+                "Card history (latest 100 per card): id, workspace_id, card_id, author, line, goal, summary, next_step, status, stage, created_at. Questions: id, workspace_id, card_id, bot_id, question, options, context, asked_at, answer, answered_at, delivered_at. Human answers move cards to progress; delivery does not change status. done_at is set when a card becomes done. Cleanup deletes done workstream cards 7 days later.\n" + statusMeanings +
                 "\nItem cards add artifact, artifact_type, expires_at, dedupe_key and acked_at. post_item creates an item in Needs your input. An answer or expiry moves it to Done for 7 days. Only get_decisions returns these decisions. Use ack_decision after handling each one.",
             },
           ],
@@ -339,26 +341,51 @@ export function mountMcp(
       const id = clean.pipe(z.uuid());
       const markdown = "You can use Markdown links, bullet and numbered lists, line breaks, bold, italic, and inline code.";
       const markdownSte = "Use ASD-STE100. " + markdown;
+      async function recordHistory(db: pg.PoolClient, cardId: string) {
+        await db.query(
+          `INSERT INTO card_history(workspace_id,card_id,author,line,goal,summary,next_step,status,stage,created_at)
+           SELECT workspace_id,id,COALESCE(bot_name,$4),live_line,goal,summary,next_step,status,stages[stage_index+1],statement_timestamp()
+           FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND id=$3`,
+          [w, b, cardId, name],
+        );
+        await db.query(
+          `DELETE FROM card_history WHERE workspace_id=$1 AND card_id=$2 AND id IN (
+             SELECT id FROM card_history WHERE workspace_id=$1 AND card_id=$2
+             ORDER BY created_at DESC,id DESC OFFSET 100
+           )`,
+          [w, cardId],
+        );
+      }
       tool(
         "start_workstream",
-        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project.",
-        { subject: subject.describe("Use ASD-STE100."), name: required(100).optional(), project: required(40).optional().describe("Optional short project name, so cards show their project.") },
-        async (db, a) =>
-          (
-            await db.query(
-              "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name,project) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5,$6) RETURNING id",
-              [w, a.subject, b, a.name ?? name, a.name ?? null, a.project ?? null],
-            )
-          ).rows[0],
+        "Start a workstream in In progress for each separate task or goal the human gives you. Pass your own bot name in name. Keep it current until done. Optional short project name, so cards show their project. Use goal to explain why the work matters (plain text, up to 200 characters).",
+        {
+          subject: subject.describe("Use ASD-STE100."), name: required(100).optional(),
+          project: required(40).optional().describe("Optional short project name, so cards show their project."),
+          goal: cardText(200),
+        },
+        async (db, a) => {
+          const card = (await db.query(
+            "INSERT INTO cards(workspace_id,kind,subject,status,bot_id,creator_kind,creator_name,bot_name,project,goal) VALUES($1,'thread',$2,'progress',$3,'bot',$4,$5,$6,$7) RETURNING id",
+            [w, a.subject, b, a.name ?? name, a.name ?? null, a.project ?? null, a.goal],
+          )).rows[0];
+          await recordHistory(db, card.id);
+          return card;
+        },
       );
       tool(
         "update",
         "Update the live line with the current status of a workstream you own. Pass your own bot name in name to claim a card that has no bot name. This does not change an existing bot name. Optional short project name, so cards show their project. " +
+        "Optionally set goal (why) and next (next step or decision) in plain text, up to 200 characters each. Use Markdown for summary (work done, up to 600) and deliverable (full result, up to 8000). Omit fields to keep them. Use null to clear deliverable. " +
         "Use stages to list 1 to 8 names in order. Use 1 to 24 plain text characters for each name. Omit stages to keep the list. Use null or [] to clear it. Set stage to the exact name or number of the current stage. The first stage is 0. " + markdown,
         {
           workstream_id: id,
           name: required(100).optional(),
           project: required(40).optional().describe("Optional short project name, so cards show their project."),
+          goal: cardText(200),
+          summary: cardText(600),
+          next: cardText(200),
+          deliverable: z.string().max(8000).refine(s => !s.includes("\0")).nullable().optional(),
           stages: z.array(stageName).max(8).nullable().optional(),
           stage: z.union([z.int().min(0).max(7), stageName]).optional(),
           line: z
@@ -370,7 +397,8 @@ export function mountMcp(
         },
         async (db, a) => {
           const scope = "workspace_id=$1 AND bot_id=$2 AND id=$3 AND kind='thread' AND status<>'todo'";
-          const params: unknown[] = [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null];
+          const params: unknown[] = [w, b, a.workstream_id, a.line, a.name ?? null, a.project ?? null,
+            a.goal, a.summary, a.next, a.deliverable !== undefined, a.deliverable];
           let progress = "";
           if (a.stages !== undefined || a.stage !== undefined) {
             const { rows: [card] } = await db.query(
@@ -387,13 +415,18 @@ export function mountMcp(
               return "Invalid stage. Use an exact name or a number from the stage list. The first stage is 0.";
             }
             params.push(stages.length ? stages : null, stages.length ? index : null, index !== retained);
-            progress = `,stages=$7,stage_index=$8,stage_updated_at=CASE
-              WHEN $8::int IS NULL THEN NULL WHEN $9 THEN now() ELSE stage_updated_at END`;
+            progress = `,stages=$12,stage_index=$13,stage_updated_at=CASE
+              WHEN $13::int IS NULL THEN NULL WHEN $14 THEN now() ELSE stage_updated_at END`;
           }
-          return (await db.query(
-            `UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),${claimCardName},project=COALESCE($6,project)${progress}
+          const card = (await db.query(
+            `UPDATE cards SET live_line=$4,live_line_at=now(),updated_at=now(),${claimCardName},project=COALESCE($6,project),
+             goal=COALESCE($7,goal),summary=COALESCE($8,summary),next_step=COALESCE($9,next_step),
+             deliverable=CASE WHEN $10 THEN $11 ELSE deliverable END,
+             deliverable_at=CASE WHEN NOT $10 THEN deliverable_at WHEN $11::text IS NULL THEN NULL ELSE now() END${progress}
              WHERE ${scope} RETURNING id`, params,
           )).rows[0];
+          if (card) await recordHistory(db, card.id);
+          return card;
         },
       );
       async function ask(db: pg.PoolClient, a: {
@@ -443,12 +476,14 @@ export function mountMcp(
         async (db, a) => {
           if (a.status === "input") {
             if (!a.need) return "need required";
-            return ask(db, {
+            const question = await ask(db, {
               workstream_id: a.workstream_id,
               question: a.need,
               options: ["Done"],
               context: "",
             });
+            if (question) await recordHistory(db, a.workstream_id);
+            return question;
           }
           if (a.need !== undefined) return "need only with input";
           const result = (
@@ -472,6 +507,7 @@ export function mountMcp(
               [w, b, a.workstream_id, line],
             );
           }
+          await recordHistory(db, a.workstream_id);
           return result;
         },
       );

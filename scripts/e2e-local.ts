@@ -273,7 +273,37 @@ async function main() {
     const card = (await board()).cards.find(c => c.id === workstream);
     check(card?.context_text === text && card.context_added_at && card.context_requested_at === null, "Missing context");
   });
-  const followup = await step("start follow-up", () => idCall("start_workstream", { subject: "Follow-up smoke test" }));
+  const followup = await step("start follow-up", () => idCall("start_workstream", { subject: "Follow-up smoke test", name: "Writer", goal: "Draft a guide" }));
+  async function cardHtml(id: string) {
+    const response = await browser("/");
+    check(response.ok, "Board HTML request failed");
+    const html = (await response.text()).match(/<article\b.*?<\/article>/gs)?.find(card => card.includes("/api/cards/" + id + "/"));
+    check(html, "Card missing from board");
+    return html;
+  }
+  await step("Legacy line and structured Done fallback", async () => {
+    const legacy = await cardHtml(workstream);
+    check(legacy.includes('<div class="live-line">' + line + '</div>') && legacy.includes(">History<"), "Missing legacy line or history");
+    check(!/>(Goal|Done|Next|Result)</.test(legacy), "Unexpected structured section on legacy card");
+    await call("update", { workstream_id: followup, line: "Outlined <draft>" });
+    const card = await cardHtml(followup);
+    check(/>Goal<.*Draft a guide.*>Done<.*Outlined &lt;draft&gt;.*>History</s.test(card), "Missing goal or Done fallback");
+  });
+  await step("Structured card renders safe Markdown, Result and newest history first", async () => {
+    await call("update", {
+      workstream_id: followup, line: "Finished draft", goal: "Explain <setup>",
+      summary: "**Wrote** <intro> [bad](javascript:alert(1))", next: "Review <steps>",
+      deliverable: "[Guide](https://example.org/guide) <script>alert(1)</script> [bad](data:text/html,test)",
+    });
+    const card = await cardHtml(followup);
+    const [fields, panels] = card.split(/<details[^>]*><summary>Result<\/summary>/);
+    check(panels, "Missing Result panel");
+    const [result, history] = panels.split(/<details[^>]*><summary>History<\/summary>/);
+    check(/>Goal<.*Explain &lt;setup&gt;.*>Done<.*<strong>Wrote<\/strong> &lt;intro&gt;.*>Next<.*Review &lt;steps&gt;/s.test(fields), "Incorrect structured fields");
+    check(result.includes('href="https://example.org/guide"') && result.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "Missing rendered result");
+    check(history?.split("</details>")[0].includes("Writer") && /Finished draft.*Outlined &lt;draft&gt;/s.test(history), "Incorrect history");
+    check(!/<(setup|intro|steps|draft|script)>|href="(javascript|data):/i.test(card), "Unsafe card HTML");
+  });
   await step("set_status done", async () => { check(await idCall("set_status", { workstream_id: workstream, status: "done" }) === workstream, "Wrong card"); });
   await step("Final board columns", async () => {
     const data = await board();

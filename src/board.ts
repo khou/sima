@@ -232,11 +232,30 @@ body.board:has(.stream-view) .board-details { margin-right: 54px; }
 }
 `;
 
-async function board(pool: pg.Pool, w: string) {
+type HistoryEntry = {
+  author: string;
+  created_at: string;
+  status: string;
+  stage: string | null;
+  line: string | null;
+  goal: string | null;
+  summary: string | null;
+  next_step: string | null;
+};
+
+async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all") {
   await expireItems(pool, w);
+  const history = historyScope ? `ARRAY(
+    SELECT row_to_json(entry) FROM (
+      SELECT author,created_at,status,stage,line,goal,summary,next_step
+      FROM card_history WHERE workspace_id=c.workspace_id AND card_id=c.id
+      ${historyScope === "active" ? "AND c.status<>'done'" : ""}
+      ORDER BY created_at DESC,id DESC LIMIT 100
+    ) entry
+  ) AS history,` : "";
   const cards = (
     await pool.query(
-      "SELECT c.*,COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,CASE WHEN q.answered_at IS NULL THEN q.id END AS question_id,q.answer,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND (q.answered_at IS NULL OR c.kind='item') WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id",
+      `SELECT c.*,${history}COALESCE(c.bot_name, b.name) AS bot_name,b.removed AS bot_removed,a.sha256 AS avatar_hash,a.color AS avatar_color,CASE WHEN q.answered_at IS NULL THEN q.id END AS question_id,q.answer,q.question,q.options,q.context,q.asked_at FROM cards c LEFT JOIN bots b ON b.workspace_id=c.workspace_id AND b.id=c.bot_id LEFT JOIN bot_avatars a ON a.workspace_id=c.workspace_id AND a.bot_name=COALESCE(c.bot_name,b.name) LEFT JOIN questions q ON q.workspace_id=c.workspace_id AND q.card_id=c.id AND (q.answered_at IS NULL OR c.kind='item') WHERE c.workspace_id=$1 AND c.status<>'todo' AND (c.status='done' OR b.removed IS NOT TRUE) AND (c.status<>'done' OR c.id IN (SELECT id FROM cards WHERE workspace_id=$1 AND status='done' ORDER BY updated_at DESC,id LIMIT 100)) ORDER BY GREATEST(c.updated_at,q.asked_at) DESC,c.id`,
       [w],
     )
   ).rows;
@@ -346,7 +365,9 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       `, true));
       return;
     }
-    const { cards, bots } = await board(pool, s.workspace_id);
+    const streamView = req.cookies.sima_stream !== "0";
+    const showDoneInStream = req.cookies.sima_stream_done === "1";
+    const { cards, bots } = await board(pool, s.workspace_id, streamView && !showDoneInStream ? "active" : "all");
     const theme = await readBoardTheme(pool, s.workspace_id);
     const setupUrl = e(config.PUBLIC_URL + "/mcp.");
     const setupText = e(setup(config.PUBLIC_URL)).replace(
@@ -388,8 +409,6 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       ["done", "Done", "Nothing finished yet"],
     ];
     const now = Date.now();
-    const streamView = req.cookies.sima_stream !== "0";
-    const showDoneInStream = req.cookies.sima_stream_done === "1";
     type Card = (typeof cards)[number];
     const isStale = (c: Card) => c.status === "progress" && now - c.updated_at.getTime() >= STALE_AFTER_MS;
     const renderStages = (c: Card) => {
@@ -402,6 +421,23 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       return '<div class="stages"><ol aria-label="Stages">' + steps.join("") + '</ol>' +
         '<small data-stage-at="' + c.stage_updated_at.getTime() + '">in stage ' + e(age) + '</small></div>';
     };
+    const renderHistory = (id: string, entries: HistoryEntry[]) => {
+      if (!entries.length || (entries.length === 1 && !entries[0].line && !entries[0].goal && entries[0].status === "progress")) return "";
+      const timeline = entries.map((entry, index) => {
+        const previous = entries[index + 1];
+        const time = new Date(entry.created_at).toISOString();
+        const status = columns.find(([key]) => key === entry.status)?.[1];
+        return '<li><small><b>' + e(entry.author) + '</b> · <time datetime="' + time + '">' +
+          time.slice(0, 16).replace("T", " ") + ' UTC</time></small>' +
+          '<small>' + e(status) + (entry.stage ? ' · ' + e(entry.stage) : '') + '</small>' +
+          (entry.line ? '<div>' + renderMarkdown(entry.line, "web") + '</div>' : '') +
+          (entry.goal && entry.goal !== previous?.goal ? '<div><b>Goal</b> ' + e(entry.goal) + '</div>' : '') +
+          (entry.summary && entry.summary !== previous?.summary ? '<div><b>Done</b> ' + renderMarkdown(entry.summary, "web") + '</div>' : '') +
+          (entry.next_step && entry.next_step !== previous?.next_step ? '<div><b>Next</b> ' + e(entry.next_step) + '</div>' : '') +
+          '</li>';
+      });
+      return '<details class="history" id="history-' + e(id) + '"><summary>History</summary><ol>' + timeline.join("") + '</ol></details>';
+    };
     const renderCard = (c: Card) => {
       const pendingContext = c.context_requested_at !== null;
       const item = c.kind === "item";
@@ -411,6 +447,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const requestedAt = pendingAt && now - pendingAt.getTime() >= STATUS_PENDING_SECONDS * 1000 ? pendingAt : c.status_requested_at;
       const retryMs = requestedAt ? requestedAt.getTime() + STATUS_COOLDOWN_SECONDS * 1000 - now : 0;
       const color = avatarColor.test(c.avatar_color ?? "") ? ' class="avatar-c-' + c.avatar_color.slice(1) + '"' : '';
+      const structured = c.goal || c.summary || c.next_step || c.deliverable !== null;
+      const done = c.summary || c.live_line;
       return '<article' + color + '>' +
       (c.project ? '<p class="card-project">' + e(c.project) +
         (item && c.artifact_type ? ' <span class="artifact-type">' + e(c.artifact_type) + '</span>' : '') + "</p>" : "") +
@@ -423,7 +461,8 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           '<button class="context-button" aria-label="Request context" title="Request context">' + contextIcon + '</button>')) +
       '</div>' +
       (canRequestContext && pendingContext ? '<span class="context-requested">Context requested</span>' : '') +
-      (c.live_line ? '<div class="live-line">' + renderMarkdown(c.live_line) + "</div>" : "") +
+      (c.goal ? '<div class="card-goal" title="' + e(c.goal) + '"><b>Goal</b> ' + e(c.goal) + '</div>' : '') +
+      (done ? '<div class="live-line">' + (structured ? '<b>Done</b> ' + renderMarkdown(done, "web") : renderMarkdown(done)) + '</div>' : '') +
       renderStages(c) +
       (c.question_id && !item ? '<div class="question">' + renderMarkdown(c.question) + '</div>' : '') +
       (c.question_id || item ? '<div class="question-context">' + renderMarkdown(c.context ?? "") + "</div>" : "") +
@@ -447,6 +486,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             '<input type="hidden" name="freeText" value="1"><input aria-label="Your answer" name="answer" required maxlength="2000" placeholder="Your answer"><button>Answer</button>',
           )
         : "") +
+      (c.next_step ? '<div class="card-next" title="' + e(c.next_step) + '"><b>Next</b> ' + e(c.next_step) + '</div>' : '') +
+      (c.deliverable !== null ? '<details class="result" id="result-' + e(c.id) + '"><summary>Result</summary><div>' +
+        renderMarkdown(c.deliverable, "web") + '</div></details>' : '') +
+      renderHistory(c.id, c.history) +
       (c.context_text !== null
         ? '<details class="context"><summary>Context</summary><p>' + e(c.context_text) + '</p></details>'
         : '') +
@@ -928,6 +971,20 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           layer.insertBefore(node, layer.querySelector(doneSelector));
           if (node.contains(focused)) focused.focus({preventScroll: true});
         };
+        const keepPanels = (current, next) => {
+          const focused = document.activeElement.closest('details[id] > summary')?.parentElement.id;
+          const scrollTops = new Map();
+          for (const panel of current.querySelectorAll('details[id][open]')) {
+            const replacement = next.querySelector('#' + panel.id);
+            if (!replacement) continue;
+            replacement.open = true;
+            scrollTops.set(replacement.lastElementChild, panel.lastElementChild.scrollTop);
+          }
+          return () => {
+            for (const [content, top] of scrollTops) content.scrollTop = top;
+            if (focused) current.querySelector('#' + focused + ' > summary')?.focus({preventScroll: true});
+          };
+        };
         // Moving the card would close the modal. Keep the answer input for the same question.
         const refreshOpenCard = (dialog, columns) => {
           const thought = dialog.parentElement;
@@ -937,7 +994,10 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
             return;
           }
           const focused = document.activeElement;
+          const restorePanels = keepPanels(dialog, next);
           const restoreFocus = () => {
+            restorePanels();
+            if (dialog.contains(document.activeElement)) return;
             const target = focused.matches('a') ? Array.from(dialog.querySelectorAll('a')).find(a => a.href === focused.href)
               : focused.matches('.status-request,.context-button') && dialog.querySelector('.' + focused.className + ':enabled');
             (target || dialog.querySelector('button')).focus({preventScroll: true});
@@ -947,6 +1007,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           // Leave the wrapper's layout status alone until refreshStream can move it.
           if (!dialog.querySelector('form[method=dialog]').isEqualNode(next.querySelector('form[method=dialog]')) ||
               question?.getAttribute('action') !== updatedQuestion?.getAttribute('action')) {
+            if (dialog.querySelector('.context[open]')) next.querySelector('.context')?.setAttribute('open', '');
             dialog.replaceChildren(...next.querySelector('dialog').childNodes);
             dialog.querySelectorAll('.status-request').forEach(restoreRequest);
             restoreFocus();
@@ -970,15 +1031,16 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const article = dialog.querySelector('article');
           const updated = next.querySelector('article');
           article.className = updated.className;
-          article.querySelectorAll('.card-project,.context-requested,.live-line,.stages,.stale-mark,.creator').forEach(node => node.remove());
+          article.querySelectorAll('.card-project,.context-requested,.card-goal,.live-line,.stages,.card-next,.result,.history,.stale-mark,.creator').forEach(node => node.remove());
           article.prepend(...updated.querySelectorAll('.card-project'));
           const heading = article.querySelector('.card-heading');
-          heading.after(...updated.querySelectorAll('.context-requested,.live-line,.stages'));
+          heading.after(...updated.querySelectorAll('.context-requested,.card-goal,.live-line,.stages'));
           const newHeading = updated.querySelector('.card-heading');
           if (!heading.isEqualNode(newHeading)) heading.replaceWith(newHeading);
           const footer = article.querySelector('.card-footer');
           const context = article.querySelector('.context');
           const newContext = updated.querySelector('.context');
+          (context || footer).before(...updated.querySelectorAll('.card-next,.result,.history'));
           if (context && newContext) context.querySelector('p').replaceWith(newContext.querySelector('p'));
           else if (newContext) footer.before(newContext);
           else context?.remove();
@@ -987,7 +1049,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           newFooter.querySelectorAll('.status-request').forEach(restoreRequest);
           if (!footer.isEqualNode(newFooter)) footer.replaceWith(newFooter);
           article.append(...updated.querySelectorAll('.creator'));
-          if (!dialog.contains(document.activeElement)) restoreFocus();
+          restoreFocus();
         };
         // Retain the scene, pause state and each button's animation phase even
         // when live updates reorder cards or move a thought between layers.
@@ -1021,7 +1083,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
           const dialog = document.querySelector('dialog[open]');
           if (dialog) return !allowCard || !dialog.matches('.stream-dialog');
           return document.querySelector('input:focus:not(.stream-dialog input),button:focus-visible:not(.settings-button,.stream-pause,.stream-item,.stream-dialog button),.copy-button.copied,.live-line :focus') ||
-            (!switching() && (document.querySelector('details[open]:not(dialog *)') || window.getSelection()?.toString() ||
+            (!switching() && (document.querySelector('details[open]:not(dialog *,.result,.history)') || window.getSelection()?.toString() ||
               (main.matches('.board-columns') && hasDraft())));
         };
         let clockOffset = Number(main.dataset.now) - Date.now();
@@ -1134,6 +1196,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               const target = columns.querySelector('form[action="' + action + '"] input[name=answer]');
               if (target) target.value = draft.value;
             }
+            const restorePanels = keepPanels(main, columns);
             if (main.matches('.stream-view') && columns.matches('.stream-view')) {
               refreshStream(columns);
             } else {
@@ -1141,6 +1204,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
               main.setAttribute('aria-label', columns.getAttribute('aria-label'));
               main.replaceChildren(...columns.childNodes);
             }
+            restorePanels();
             main.querySelectorAll('.status-request').forEach(restoreRequest);
             streamToggle.setAttribute('aria-checked', String(main.matches('.stream-view')));
             doneToggle.disabled = !main.matches('.stream-view');
