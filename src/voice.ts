@@ -109,7 +109,19 @@ export const voiceJs = `(() => {
         };
         speech.onerror = fail;
         speech.onend = () => finish();
-        session.stop = () => speech.stop();
+        session.stop = () => {
+          if (active !== session) return speech.abort();
+          if (session.stopping) return;
+          session.stopping = true;
+          clearTimeout(session.timer);
+          status.textContent = 'Finishing dictation…';
+          // Give final results time to arrive even if the browser never signals end.
+          session.timer = setTimeout(() => {
+            finish('Dictation timed out. Check your draft before sending.');
+            speech.abort();
+          }, 2500);
+          speech.stop();
+        };
         speech.start();
       } else {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });

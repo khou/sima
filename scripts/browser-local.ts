@@ -740,7 +740,11 @@ async function main() {
     });
     tab.setDefaultTimeout(10000);
     await watchCsp(tab);
-    tab.on("console", msg => { if (msg.type() === "error") boardErrors++; });
+    let testingFailedRefresh = false;
+    tab.on("console", msg => {
+      if (testingFailedRefresh && msg.location().url === base + "/" && msg.text().includes("503")) return;
+      if (msg.type() === "error") boardErrors++;
+    });
     tab.on("pageerror", () => { boardErrors++; });
     let submissions = 0;
     tab.on("request", req => { if (req.method() === "POST") submissions++; });
@@ -754,11 +758,17 @@ async function main() {
           Reflect.set(window, "recording", true);
         }
         stop() {
-          Reflect.set(window, "recording", false);
           const transcript = Reflect.get(window, "transcript");
-          this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal: true })] });
+          const result = () => this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript }], { isFinal: true })] });
+          if (Reflect.get(window, "stall")) {
+            setTimeout(result, 100);
+            return;
+          }
+          Reflect.set(window, "recording", false);
+          result();
           this.onend?.();
         }
+        abort() { Reflect.set(window, "recording", false); }
       }
       const speech = sessionStorage.getItem("unsupported") ? undefined : Recognition;
       Object.assign(window, { SpeechRecognition: phone ? undefined : speech, webkitSpeechRecognition: phone ? speech : undefined });
@@ -793,8 +803,14 @@ async function main() {
           el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth), "Expected a scrollable Markdown proposal");
         if (decision === "approve") {
           await screenshot(tab, "approval");
-          await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
-          check(await panel.evaluate(el => el.scrollTop > 0) && await select(button).evaluate(el => {
+          await panel.focus();
+          const top = await panel.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+          const line = "Checked the route at " + width;
+          await call("update", { workstream_id: legacy, line });
+          await tab.locator(".live-line", { hasText: line }).waitFor();
+          check(top > 0 && await panel.evaluate((el, y) => el.scrollTop === y && document.activeElement === el, top),
+            "Live update lost proposal scroll or focus");
+          check(await select(button).evaluate(el => {
             const box = el.getBoundingClientRect();
             return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
           }), "Scrolling the proposal hid the approval controls");
@@ -809,7 +825,12 @@ async function main() {
           await call("update", { workstream_id: legacy, line: edit ? "Checked the tire kit." : "Packed the water bottles." });
           await tab.waitForFunction(() => pending && !running);
           check(await draft.isVisible() && await draft.inputValue() === (edit ? edited : reason), "Live update lost the decision draft");
-          if (edit) await screenshot(tab, "edit");
+          if (edit) {
+            await screenshot(tab, "edit");
+            await select("Request context").click();
+            await card.locator(".context-requested").waitFor();
+            check(await draft.isVisible() && await draft.inputValue() === edited, "Request context lost the approval edit");
+          }
         }
         await checkControl(select(button));
         const [post] = await Promise.all([
@@ -860,6 +881,29 @@ async function main() {
     };
     const create = tab.getByRole("button", { name: "New task", exact: true });
     const task = tab.locator("dialog.task-dialog");
+    if (phone) await step("Stopping dictation without end or error keeps the draft and unblocks Send", async () => {
+      await tab.clock.install();
+      await tab.goto(base);
+      await tab.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
+      await tab.evaluate(() => { Object.assign(window, { stall: true, transcript: "the forecast." }); });
+      const form = tab.locator('form[action="/api/cards/' + ride + '/messages"]');
+      const note = form.locator("input[name=body]");
+      const mic = form.locator(".mic");
+      const send = form.getByRole("button", { name: "Send" });
+      const before = submissions;
+      await note.fill("Check");
+      await mic.press("Enter");
+      await mic.press("Enter");
+      await tab.clock.fastForward(1000);
+      await send.click();
+      await tab.clock.fastForward(2100);
+      check(!await tab.evaluate(() => Reflect.get(window, "recording")) && await mic.getAttribute("aria-pressed") === "false",
+        "Stalled recognizer still active after stopping");
+      check(await note.inputValue() === "Check the forecast." && submissions === before, "Lost or submitted the draft");
+      await send.click();
+      await tab.locator(".owner-note", { hasText: "Check the forecast." }).waitFor();
+      check(submissions === before + 1, "Expected one explicit Send");
+    });
     await step("Dictate and send a follow-up, answer and task at " + width, async () => {
       const question = await idCall("ask", { workstream_id: ride, question: "Which route?", options: ["River", "Hills"], context: "Choose a trail." });
       await tab.goto(base);
@@ -908,14 +952,16 @@ async function main() {
       await task.getByLabel("Title").fill("Typed title");
       check(!await task.locator("button.mic:visible").count() && !boardErrors && !cspViolations, "Unsupported browser mic or errors");
     });
-    if (phone) await step("Follow a revision and reopen a Stream edit after a live update", async () => {
+    if (phone) await step("Follow a revision and keep Stream drafts through a failed refresh and retry", async () => {
       const prior = await tab.locator(".column-done article:has(.proposal)").first().getAttribute("id");
       check(prior, "Missing prior approval");
       const action = "Share the revised plan";
       await call("post_item", { name: "Piper", routine: "Outdoors", ask: "Ready?", artifact, decision_kind: "approval",
         action, revision_of: prior.slice("item-".length) });
+      await tab.evaluate(() => sessionStorage.removeItem("unsupported"));
       await tab.context().addCookies([{ name: "sima_stream", value: "1", url: base }]);
       await tab.goto(base);
+      await tab.waitForFunction(() => stream.readyState === EventSource.OPEN && !pending && !running);
       const open = tab.locator(".stream-item", { hasText: action });
       await open.press("Enter");
       const dialog = tab.locator(".stream-dialog[open]");
@@ -923,14 +969,39 @@ async function main() {
       const [previous] = await Promise.all([tab.waitForEvent("popup"), link.click()]);
       await previous.locator(".column-done #" + prior + ":target").waitFor();
       await previous.close();
+      const closeAndRetry = async (line: string) => {
+        await tab.keyboard.press("Escape");
+        testingFailedRefresh = true;
+        await tab.route(base + "/", route => route.fulfill({ status: 503 }), { times: 1 });
+        const failed = tab.waitForResponse(r => r.url() === base + "/" && r.status() === 503);
+        await call("update", { workstream_id: legacy, line });
+        await failed;
+        await tab.locator(".stream-dialog .live-line", { hasText: line }).waitFor({ state: "attached", timeout: 4000 });
+        testingFailedRefresh = false;
+      };
       await dialog.getByRole("button", { name: "Edit", exact: true }).click();
       await dialog.locator("textarea[name=edited_text]").fill(edited);
-      await tab.keyboard.press("Escape");
-      await call("update", { workstream_id: legacy, line: "Checked the brakes." });
-      await tab.locator(".stream-dialog .live-line", { hasText: "Checked the brakes." }).waitFor({ state: "attached", timeout: 4000 });
+      await closeAndRetry("Checked the brakes.");
       await open.press("Enter");
-      check(await dialog.locator("textarea[name=edited_text]").inputValue() === edited, "Stream lost the draft");
+      check(await dialog.locator("textarea[name=edited_text]").inputValue() === edited, "Failed refresh lost the edit");
       await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.getByRole("button", { name: "Reject", exact: true }).click();
+      await dialog.locator("textarea[name=reason]").fill(reason);
+      await closeAndRetry("Checked the tires.");
+      await open.press("Enter");
+      check(await dialog.locator("textarea[name=reason]").inputValue() === reason, "Failed refresh lost the rejection reason");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await tab.keyboard.press("Escape");
+      const rideCard = tab.locator('[data-card-id="' + ride + '"] .stream-item');
+      await rideCard.press("Enter");
+      const note = dialog.locator("input[name=body]");
+      await dictate(note, "Pack the lights.", "click");
+      await closeAndRetry("Checked the lights.");
+      await rideCard.press("Enter");
+      check(await note.inputValue() === "Pack the lights." && await note.getAttribute("data-voice") !== null,
+        "Failed refresh lost the dictated note");
+      await tab.keyboard.press("Escape");
+      await open.press("Enter");
       await dialog.getByRole("button", { name: "Approve", exact: true }).click();
       await open.waitFor({ state: "detached" });
       check(!boardErrors && !cspViolations, "Revision console, page or CSP errors");

@@ -22,6 +22,8 @@ Postgres serializes tool transactions, so one or two app machines are both safe.
 
 ## Rolling back
 
+If you roll back to the release before approval cards, `get_decisions` reports approvals as `okay` and rejections as `dismiss` with any reason in `note`. For `approved with edits`, use the full replacement in `note`. Never use the original proposal for that decision. After you roll forward, replies submitted through the older board appear in `note` with a null `decision_action`. They do not authorize an action.
+
 Run `fly releases --image`, pick the previous image, and run `fly deploy --image <image>`. Rolling back the image does not undo migrations. Before you roll forward after a rollback to a release without `done_at`, run:
 
 ```sql

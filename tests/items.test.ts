@@ -59,6 +59,8 @@ test("post_item keeps the full approval text, validates revisions and preserves 
   await f.pool.query("UPDATE cards SET done_at=now()-interval '8 days' WHERE id=$1", [item_id]);
   await cleanup(f.pool);
   expect((await f.board(h)).cards).toMatchObject([{ id: next, revision_of: null, proposal_revision: 1 }, { id: thread }]);
+  expect((await call(client, "post_item", revision)).result).toEqual({ item_id: next });
+  expect((await call(client, "post_item", { ...revision, dedupe_key: "new" })).error).toBe("not found");
 });
 
 test("post_item rejects missing or oversized approval fields and keeps ordinary items limited to 2000", async () => {

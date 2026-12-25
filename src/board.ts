@@ -262,6 +262,12 @@ async function board(pool: pg.Pool, w: string, historyScope?: "active" | "all", 
       [w, linkedItem],
     )
   ).rows;
+  // Keep the board labels and show the full edit only in Approved text.
+  for (const card of cards) {
+    if (card.decision === "approve") card.answer = "Approved";
+    if (card.decision === "approve_edited") card.answer = "Approved with edits";
+    if (card.decision === "reject") card.answer = card.answer.replace(/^Dismiss/, "Rejected");
+  }
   const bots = (
     await pool.query(
       "SELECT b.id,b.name,a.sha256 AS avatar_hash,a.color AS avatar_color FROM bots b LEFT JOIN bot_avatars a ON a.workspace_id=b.workspace_id AND a.bot_name=b.name WHERE b.workspace_id=$1 AND NOT b.removed ORDER BY b.name",
@@ -520,7 +526,7 @@ export function mountBoard(app: Express, pool: pg.Pool, config: Config, events: 
       const link = c.revision_of && (streamView || !previous ? '/?item=' + c.revision_of : '') + '#item-' + c.revision_of;
       return (link ? '<a class="revision" href="' + e(link) + '"' + (link.startsWith('/') ? ' target="_blank" rel="noopener"' : '') +
         '>Revision of ' + e(previous?.subject ?? c.revision_of) + '</a>' : '') +
-        '<div class="proposal question-context" role="region" aria-label="Proposal" tabindex="0">' +
+        '<div class="proposal question-context" id="proposal-' + e(c.id) + '" role="region" aria-label="Proposal" tabindex="0">' +
         renderMarkdown(c.context, "web") + '</div>' +
         (c.question_id ? form("/api/items/" + c.id + "/decision", `
           <fieldset data-mode="choose">
@@ -764,7 +770,8 @@ ${e(c.artifact)}</textarea>
           const form = event.target;
           const task = composer.contains(form);
           const approval = form.matches('form[action$="/decision"]');
-          if (!task && !approval && !form.matches('form[action$="/messages"]')) return;
+          const contextDraft = form.matches('form[action$="/context-request"]') && form.closest('article').querySelector(approvalDraft);
+          if (!task && !approval && !contextDraft && !form.matches('form[action$="/messages"]')) return;
           event.preventDefault();
           if (form.ariaBusy === 'true') return;
           const { csrf, ...fields } = Object.fromEntries(new FormData(form, event.submitter));
@@ -774,7 +781,7 @@ ${e(c.artifact)}</textarea>
             if (name) fields.bot_name = name;
             if (!fields.goal) delete fields.goal;
           }
-          const error = form.querySelector('[role=alert]');
+          const error = (contextDraft ? contextDraft.form : form).querySelector('[role=alert]');
           error.textContent = '';
           form.ariaBusy = 'true';
           const controls = Array.from(form.elements).filter(control => !control.disabled);
@@ -797,7 +804,13 @@ ${e(c.artifact)}</textarea>
               newTaskForm = 'form[action="/api/cards/' + result.workstream_id + '/messages"]';
               composer.close();
             }
-            if (approval) {
+            if (contextDraft) {
+              const badge = document.createElement('span');
+              badge.className = 'context-requested';
+              badge.textContent = 'Context requested';
+              form.closest('.card-heading').after(badge);
+              form.remove();
+            } else if (approval) {
               const article = form.closest('article');
               article.querySelector('.proposal').hidden = false;
               form.replaceWith('Decision recorded');
@@ -1188,20 +1201,24 @@ ${e(c.artifact)}</textarea>
         };
         const keepPanels = (current, next) => {
           const focused = document.activeElement;
-          const panelId = focused.closest('details[id]')?.id;
+          const panelId = focused.closest('details[id],.proposal')?.id;
           const scrollTops = new Map();
-          for (const panel of current.querySelectorAll('details[id][open]')) {
+          for (const panel of current.querySelectorAll('details[id][open],.proposal')) {
+            if (panel.matches('.proposal') && !panel.scrollTop) continue;
             const replacement = next.querySelector('#' + panel.id);
             if (!replacement) continue;
-            replacement.open = true;
-            scrollTops.set(replacement.lastElementChild, panel.lastElementChild.scrollTop);
+            if (panel.matches('.proposal')) scrollTops.set(replacement, panel.scrollTop);
+            else {
+              replacement.open = true;
+              scrollTops.set(replacement.lastElementChild, panel.lastElementChild.scrollTop);
+            }
           }
           return () => {
             for (const [content, top] of scrollTops) content.scrollTop = top;
             const panel = panelId && current.querySelector('#' + panelId);
             if (!panel) return;
             const link = focused.matches('a') && matchingLink(panel, focused);
-            (link || panel.querySelector('summary')).focus({preventScroll: true});
+            (link || panel.querySelector('summary') || panel).focus({preventScroll: true});
           };
         };
         // Moving the card would close the modal. Keep the answer input for the same question.
@@ -1426,7 +1443,8 @@ ${e(c.artifact)}</textarea>
               }
             }
             if (!response.ok || (response.redirected && new URL(response.url).pathname === '/login') || !columns || !bots || !summary) {
-              location.reload();
+              if (hasDraft()) pending = true;
+              else location.reload();
               return;
             }
             const themeLink = root => root.querySelector('link[href^="/board-theme.css"]')?.getAttribute('href');
@@ -1791,8 +1809,10 @@ ${e(c.artifact)}</textarea>
       const item = card.kind === "item";
       let answer: string;
       if (approval) {
-        answer = { approve: "Approved", approve_edited: "Approved with edits", reject: "Rejected" }[input.decision];
-        if (input.reason) answer += "\n\n" + input.reason;
+        // Older releases read only answer. Never authorize the original with Okay after an edit.
+        answer = { approve: "Okay", approve_edited: "Approved with edits", reject: "Dismiss" }[input.decision];
+        const note = input.edited_text ?? input.reason;
+        if (note) answer += "\n\n" + note;
       } else {
         answer = input.answer;
         if (item && (input.freeText || (answer !== "Okay" && answer !== "Dismiss"))) {

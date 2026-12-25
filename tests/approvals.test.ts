@@ -8,6 +8,45 @@ const proposal = {
 };
 const path = (id: string) => "/items/" + id + "/decision";
 
+test("the previous get_decisions parser can read approvals before acknowledging them", async () => {
+  const h = await f.human(5);
+  const { client } = await f.bot(h);
+  const edited_text = "  Revised first line\n\nKeep this paragraph.\n";
+  const reason = "Wait.\n\nCheck the date.";
+  for (const [input, expected] of [
+    [{ decision: "approve_edited", edited_text }, { decision: "approved with edits", note: edited_text }],
+    [{ decision: "approve" }, { decision: "okay", note: null }],
+    [{ decision: "reject", reason }, { decision: "dismiss", note: reason }],
+  ] as const) {
+    const { item_id } = (await call(client, "post_item", proposal)).result;
+    expect((await f.api(h, path(item_id), input)).status).toBe(200);
+    // The previous release reads only answer and splits at the first blank line.
+    const { rows: [row] } = await f.pool.query(
+      "SELECT q.answer FROM cards c JOIN questions q ON q.card_id=c.id WHERE c.id=$1 AND c.status='done' AND c.acked_at IS NULL AND q.answered_at IS NOT NULL",
+      [item_id],
+    );
+    const [decision, ...note] = row.answer.split("\n\n");
+    expect({ decision: decision === "Note" ? null : decision.toLowerCase(), note: note.join("\n\n") || null }).toEqual(expected);
+    expect((await call(client, "ack_decision", { name: proposal.name, item_id })).result).toEqual({ item_id });
+  }
+});
+
+test("answers from the previous release never authorize an open approval", async () => {
+  const h = await f.human(6);
+  const { client } = await f.bot(h);
+  const text = "Okay for review.\n\nDo not publish.";
+  // The old answer route prefixed typed replies with Note. Its API also accepted Okay directly.
+  for (const [answer, note] of [["Note\n\n" + text, text], ["Okay", "Okay"]]) {
+    const { item_id } = (await call(client, "post_item", proposal)).result;
+    await f.pool.query("UPDATE questions SET answer=$2,answered_at=now() WHERE card_id=$1 AND answered_at IS NULL", [item_id, answer]);
+    await f.pool.query("UPDATE cards SET status='done',done_at=now() WHERE id=$1 AND status='input'", [item_id]);
+    expect((await call(client, "get_decisions", { name: proposal.name })).result).toEqual([{
+      item_id, decision_kind: "approval", decision: null, decision_action: null, edited_text: null, note, decided_at: expect.any(String),
+    }]);
+    await call(client, "ack_decision", { name: proposal.name, item_id });
+  }
+});
+
 test("only the signed-in workspace can decide, and only through the matching route", async () => {
   const h = await f.human(1);
   const { client } = await f.bot(h);

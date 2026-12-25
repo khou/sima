@@ -64,7 +64,8 @@ const canClaimCard = `($5::text IS NULL OR $5=COALESCE(bot_name,(SELECT name FRO
     SELECT 1 FROM owner_messages WHERE workspace_id=$1 AND bot_id=$2 AND card_id=$3 AND delivered_at IS NULL
   ))))`;
 const cardOwnerScope = (parameter: number) => `CASE WHEN $${parameter}::text IS NULL THEN c.bot_name IS NULL ELSE COALESCE(c.bot_name,b.name)=$${parameter} END`;
-const itemNote = (answer: string) => answer.split("\n\n").slice(1).join("\n\n") || null;
+const itemNote = (answer: string, action: string | null) =>
+  action === "approve_edited" ? null : answer.split("\n\n").slice(1).join("\n\n") || null;
 export function mountMcp(
   app: Express,
   pool: pg.Pool,
@@ -243,7 +244,7 @@ export function mountMcp(
         if (rows.some(row => row.kind === "follow_up" && !row.sent_call)) await notifyBoard(db, w);
         return {
           owner_messages: rows.filter(row => row.kind !== "task").map(({ goal, sent_call, decision_kind, decision_action, edited_text, answer, ...note }) =>
-            decision_kind ? { ...note, decision_kind, decision_action, edited_text, note: itemNote(answer) } : note),
+            decision_kind ? { ...note, decision_kind, decision_action, edited_text, note: itemNote(answer, decision_action) } : note),
           new_tasks: rows.filter(row => row.kind === "task").map(({ workstream_id, subject, goal, created_at }) =>
             ({ workstream_id, subject, goal, created_at })),
         };
@@ -592,6 +593,14 @@ export function mountMcp(
           if (!approval && (a.action || a.revision_of)) return "action and revision_of require approval";
           const artifact = approval ? a.artifact : a.artifact.trim();
           if (artifact.length > (approval ? 8000 : 2000)) return "artifact too long";
+          if (a.dedupe_key) {
+            await expireItems(db, w);
+            const existing = (await db.query(
+              "SELECT id AS item_id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND bot_name=$3 AND kind='item' AND status='input' AND dedupe_key=$4",
+              [w, b, a.name, a.dedupe_key],
+            )).rows[0];
+            if (existing) return existing;
+          }
           let revision = 0;
           if (a.revision_of) {
             const prior = (await db.query(
@@ -600,14 +609,6 @@ export function mountMcp(
             )).rows[0];
             if (!prior) return "not found";
             revision = prior.proposal_revision + 1;
-          }
-          if (a.dedupe_key) {
-            await expireItems(db, w);
-            const existing = (await db.query(
-              "SELECT id AS item_id FROM cards WHERE workspace_id=$1 AND bot_id=$2 AND bot_name=$3 AND kind='item' AND status='input' AND dedupe_key=$4",
-              [w, b, a.name, a.dedupe_key],
-            )).rows[0];
-            if (existing) return existing;
           }
           const item = (await db.query(
             `INSERT INTO cards(workspace_id,bot_id,bot_name,creator_kind,creator_name,kind,status,subject,project,artifact,artifact_type,expires_at,dedupe_key,
@@ -644,8 +645,11 @@ export function mountMcp(
           );
           return rows.map(({ item_id, answer, decided_at, decision_kind, decision_action, edited_text }) => {
             const [decision] = answer.split("\n\n", 1);
-            return { item_id, decision: decision_action || decision === "Note" ? null : decision.toLowerCase(),
-              note: itemNote(answer), decided_at, ...(decision_kind ? { decision_kind, decision_action, edited_text } : {}) };
+            // An older board could close an approval without recording an action.
+            const legacyReply = decision_kind && !decision_action && answer !== "expired";
+            return { item_id, decision: decision_action || legacyReply || decision === "Note" ? null : decision.toLowerCase(),
+              note: legacyReply ? answer.replace(/^Note\n\n/, "") : itemNote(answer, decision_action),
+              decided_at, ...(decision_kind ? { decision_kind, decision_action, edited_text } : {}) };
           });
         },
       );

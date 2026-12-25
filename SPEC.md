@@ -164,7 +164,7 @@ Use `decision_kind: "approval"` and an `action` title of 1 to 80 characters on `
 | `approve_edited` | The required `edited_text` of 1 to 8,000 characters. The bot must use this version. |
 | `reject` | No approval. The optional `reason` of up to 2,000 characters appears in `note`. |
 
-Sima records the decision and moves the item to Done. It never executes the action. The usual `answer` push and `card.answered` event omit the proposal, edits and reason. Refresh preserves open edits and rejection drafts.
+Sima records the decision and moves the item to Done. It never executes the action. The usual `answer` push and `card.answered` event omit the proposal, edits and reason. Live updates keep the proposal's scroll position and keyboard focus. Requesting context on the same card preserves an open edit or rejection draft.
 
 For approvals, `get_decisions` returns `decision_kind: "approval"`, the choice in `decision_action`, and `edited_text` or null. The original `decision` field is null unless the item expired. Expiry returns `decision: "expired"` and a null `decision_action`. Handle the item only once across all delivery paths. Call `ack_decision` after handling it.
 
@@ -195,6 +195,8 @@ Every successful tool response, including a sweep, delivers the following lists 
 ## Voice input
 
 Hold the microphone to dictate, or toggle it with a tap or keyboard. Browser speech recognition uses the browser language. A transcript adds text to an answer, follow-up, task title or goal without submitting it. Dictated notes and tasks use `source=voice`. The page sends `Permissions-Policy: microphone=(self)`. The content security policy stays unchanged.
+
+After you stop, the board waits up to 2.5 seconds for the browser to finish dictation. If the browser stops responding, the board ends the session and keeps the text it received. Check the draft before sending.
 
 If browser recognition is unavailable, the microphone is hidden unless recording is supported and both `SIMA_TRANSCRIBE_URL` and `SIMA_TRANSCRIBE_API_KEY` are set. If either setting is missing, `POST /api/transcribe` returns 404.
 
@@ -255,6 +257,7 @@ The three optional context fields are `context_requested_at`, `context_text`, an
 - Connected apps is a `<details>` element that is closed by default.
 - The board pauses full refreshes while a dialog or Connected apps is open, an input has focus or contains text, a card button has keyboard focus, text is selected, or the copy button shows Copied.
 - While a draft pauses a full refresh, sending a note or creating a task still shows the receipt or new card in place.
+- If a background refresh fails while a draft exists, the board retries without reloading the page. This includes edits, rejection reasons and dictated notes in closed Stream dialogs.
 - In Stream view, an open card also refreshes while Connected apps is open. It shows changes to the bot, project, context, status, live line, stages, update time and question. It keeps your draft and focus for the same question. If the card leaves the Stream, the dialog closes. When full refreshes resume, active cards appear before Done cards.
 
 ## Who writes what
